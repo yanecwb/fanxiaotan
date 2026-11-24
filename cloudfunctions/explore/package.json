@@ -1,0 +1,11 @@
+{
+  "name": "explore",
+  "version": "0.1.0",
+  "main": "index.js",
+  "type": "commonjs",
+  "dependencies": {
+    "@cloudbase/node-sdk": "4.2.1",
+    "fanxao-tan": "file:../..",
+    "wx-server-sdk": "3.0.1"
+  }
+}

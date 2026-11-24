@@ -1,0 +1,16 @@
+{
+  "name": "饭小探来啦",
+  "appid": "",
+  "description": "查看博主探过的门店",
+  "versionName": "0.1.0",
+  "versionCode": "100",
+  "transformPx": false,
+  "mp-weixin": {
+    "appid": "wx86ae469b370e9e91",
+    "setting": { "urlCheck": true },
+    "usingComponents": true,
+    "permission": { "scope.userLocation": { "desc": "在地图上显示你所在的位置或选择门店点位" } },
+    "requiredPrivateInfos": ["getLocation", "chooseLocation"],
+    "__usePrivacyCheck__": true
+  }
+}

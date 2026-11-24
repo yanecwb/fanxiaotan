@@ -1,0 +1,138 @@
+export type ContentStatus = 'draft' | 'published' | 'archived'
+export type VerifyStatus = 'pending' | 'verified' | 'suspect'
+export type TaskStatus = 'pending' | 'working' | 'done'
+export type FeedbackType = 'address' | 'phone' | 'closed' | 'other'
+
+export interface Blogger {
+  id: string
+  name: string
+  platform: string
+  avatar?: string
+  color?: string
+  bio?: string
+}
+
+export interface Shop {
+  id: string
+  name: string
+  city: string
+  cityCode?: string
+  category?: string
+  address: string
+  lat: number
+  lng: number
+  avgPrice?: number
+  verifyStatus: VerifyStatus
+  photo?: string
+}
+
+export interface ManagedShop extends Shop {
+  phone?: string
+  hours?: string
+  poiId?: string
+  checks?: boolean[]
+  verifyTime?: string
+  updatedAt?: string
+  status: ContentStatus
+}
+
+export interface ManagedBlogger extends Blogger {
+  ownContent: boolean
+  evidence?: string
+  profile?: string
+  status: 'active' | 'archived'
+}
+
+export interface Video {
+  id: string
+  title: string
+  platform: string
+  visitDate: string
+  summary?: string
+  cover: string
+  blogger: Blogger
+}
+
+export interface VideoDetail extends Video {
+  shops: (Shop & { phone?: string })[]
+  sourceUrl: string
+  appId?: string
+  path?: string
+}
+
+export interface Offer {
+  id: string
+  shopId: string
+  platform: 'meituan'
+  title: string
+  price: number
+  originalPrice?: number
+  appId: string
+  path: string
+  expireAt: string
+  status: 'active' | 'paused'
+}
+
+export interface ShopDetail extends Shop {
+  phone?: string
+  hours?: string
+  verifyTime?: string
+  images: string[]
+  videos: Video[]
+  offers: Offer[]
+}
+
+export interface ShopPoint extends Shop { bloggers: Blogger[]; photoFileId?: string }
+export interface CityPoint { name: string; cityCode?: string; count: number; lat: number; lng: number }
+export interface Bounds { north: number; south: number; east: number; west: number }
+export interface MapData { total: number; cities: CityPoint[]; shops: ShopPoint[]; next?: number | null }
+export type SearchResult = (Shop | Blogger) & { count?: number }
+
+export interface Comment { id: string; body: string; createdAt: string }
+export interface PhotoInput { uploadId: string; thumbUploadId: string; url: string }
+export interface PageResult<T> { rows: T[]; next: number | null }
+export interface AdminChoice { id: string; name: string; city?: string; platform?: string }
+
+export interface Task {
+  id: string
+  kind: 'feedback' | 'request'
+  shopId?: string
+  type?: FeedbackType
+  note?: string
+  name?: string
+  city?: string
+  source?: string
+  status: TaskStatus
+  createdAt: string
+  reviewedAt?: string
+  resolution?: string
+}
+
+export interface Poi {
+  id: string
+  name: string
+  address: string
+  phone?: string
+  lat: number
+  lng: number
+}
+
+export type ApiResult<T> = { ok: true; data: T } | { ok: false; code?: string; message: string }
+
+export const verificationLabels: Record<VerifyStatus, string> = {
+  verified: '已核验', pending: '待核验', suspect: '信息存疑',
+}
+
+export const feedbackLabels: Record<FeedbackType, string> = {
+  address: '地址错误', phone: '电话错误', closed: '已停业', other: '其他',
+}
+
+export const verificationChecks = ['点位与门牌一致', '电话可拨通', '营业时间已核对', '探店记录对应本店']
+
+export function chinaDate(date?: string) {
+  if (!date) return ''
+  if (date.length === 10) return date
+  const timestamp = Date.parse(date)
+  if (!Number.isFinite(timestamp)) return ''
+  return new Date(timestamp + 8 * 60 * 60 * 1000).toISOString().slice(0, 10)
+}

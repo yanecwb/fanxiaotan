@@ -1,0 +1,17 @@
+import { fileURLToPath } from 'node:url'
+import { defineConfig, loadEnv } from 'vite'
+import uni from '@dcloudio/vite-plugin-uni'
+
+const uniPlugin = typeof uni === 'function' ? uni : (uni as { default: typeof uni }).default
+const projectDirectory = fileURLToPath(new URL('.', import.meta.url))
+
+export default defineConfig(({ mode }) => {
+  const { VITE_CLOUD_ENV } = loadEnv(mode, projectDirectory, 'VITE_')
+  if (!VITE_CLOUD_ENV?.trim()) throw new Error('请在项目的 .env 中配置 VITE_CLOUD_ENV 后再编译')
+  return {
+    plugins: [uniPlugin()],
+    define: {
+      __WECHAT_CLOUD_ENV__: JSON.stringify(VITE_CLOUD_ENV.trim()),
+    },
+  }
+})

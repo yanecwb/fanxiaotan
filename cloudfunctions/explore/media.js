@@ -1,0 +1,87 @@
+const { randomUUID } = require('node:crypto')
+const { get } = require('node:https')
+const { fail, oneOf, mustFind } = require('./validation')
+
+const kinds = ['shop', 'thumb', 'video', 'avatar']
+const imageLimit = 5 * 1024 * 1024
+const pngHeader = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
+
+function validHeader(header) {
+  return header.subarray(0, 8).equals(pngHeader) ||
+    (header[0] === 255 && header[1] === 216 && header[2] === 255) ||
+    (header.toString('ascii', 0, 4) === 'RIFF' && header.toString('ascii', 8, 12) === 'WEBP')
+}
+
+function inspectImage(url, requestImage) {
+  if (!url) return Promise.resolve(false)
+  return new Promise((resolve, reject) => {
+    const request = requestImage(url, { headers: { Range: 'bytes=0-11', 'Accept-Encoding': 'identity' } }, (response) => {
+      const size = Number(response.statusCode === 206
+        ? response.headers['content-range']?.match(/^bytes 0-\d+\/(\d+)$/)?.[1]
+        : response.headers['content-length'])
+      if (![200, 206].includes(response.statusCode) || !(size >= 12 && size <= imageLimit)) {
+        resolve(false)
+        response.destroy()
+        return
+      }
+      let header = Buffer.alloc(0)
+      response.on('data', (chunk) => {
+        header = Buffer.concat([header, chunk.subarray(0, 12 - header.length)])
+        if (header.length === 12) {
+          resolve(validHeader(header))
+          response.destroy()
+        }
+      })
+      response.on('end', () => resolve(false))
+      response.on('error', reject)
+    })
+    request.setTimeout(1200, () => request.destroy(new Error('图片检查超时')))
+    request.on('error', reject)
+  })
+}
+
+function createMedia(storage, repo, requestImage = get) {
+  return {
+    async prepare({ kind, extension }, operator) {
+      oneOf(kind, kinds, '图片用途')
+      oneOf(extension, ['jpg', 'png', 'webp'], '图片格式')
+      const id = randomUUID()
+      const path = 'fanxao-media/' + kind + '/' + id + '.' + extension
+      const { data } = await storage.getUploadMetadata({ cloudPath: path })
+      if (!data?.fileId) fail('云存储暂时无法准备上传', 'UNAVAILABLE')
+      await repo.put('uploads', { id, kind, operator, fileId: data.fileId, status: 'pending', updatedAt: new Date().toISOString() })
+      return { id, path, fileId: data.fileId }
+    },
+    async complete(id, operator) {
+      const entry = mustFind(await repo.get('uploads', id), '图片上传记录')
+      if (entry.operator !== operator) fail('图片上传记录无效', 'UNAUTHORIZED')
+      const url = (await this.urls([entry.fileId]))[entry.fileId] || ''
+      if (entry.status !== 'ready') {
+        if (!await inspectImage(url, requestImage)) fail('请上传不超过 5 MB 的 JPG、PNG 或 WebP 图片')
+        await repo.put('uploads', { ...entry, status: 'ready' })
+      }
+      return { id, fileId: entry.fileId, url }
+    },
+    async asset(id, kind, operator, existingId) {
+      const item = mustFind(await repo.get('uploads', id), '图片')
+      if (item.status !== 'ready' || item.kind !== kind || (item.operator !== operator && item.id !== existingId)) fail('请上传本次使用的图片')
+      return item
+    },
+    async urls(fileIds) {
+      const ids = [...new Set(fileIds.filter(Boolean))]
+      if (!ids.length) return {}
+      const chunks = []
+      for (let offset = 0; offset < ids.length; offset += 40) chunks.push(ids.slice(offset, offset + 40))
+      const pages = await Promise.all(chunks.map(async (fileList) => {
+        try { return (await storage.getTempFileURL({ fileList })).fileList || [] }
+        catch (error) {
+          console.error('图片签名失败', { code: error.code })
+          return []
+        }
+      }))
+      return Object.fromEntries(pages.flat().filter((entry) => entry.tempFileURL).map((entry) => [entry.fileID, entry.tempFileURL]))
+    },
+  }
+}
+
+module.exports = { createMedia }

@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.fanxao-local/
+.env.local
+.env.*.local
+*.log
+project.private.config.json
+.playwright-mcp/
