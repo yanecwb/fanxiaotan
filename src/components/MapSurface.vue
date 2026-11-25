@@ -6,7 +6,7 @@ import { placeCovers, projectMapPoint, type Anchor } from '../../shared/map-layo
 export interface Pin { id: number; title: string; lat: number; lng: number; city?: boolean; selected?: boolean; photoFileId?: string; photo?: string }
 export interface Camera { lat: number; lng: number; zoom: number }
 
-const props = defineProps<{ pins: Pin[]; camera: Camera; showNational: boolean }>()
+const props = defineProps<{ pins: Pin[]; camera: Camera; minZoom: number; showNational: boolean }>()
 const emit = defineEmits<{ pick: [id: number]; region: [zoom: number, bounds: Bounds]; national: []; locate: [] }>()
 const instance = getCurrentInstance()?.proxy as { $scope?: WechatMiniprogram.Component.TrivialInstance } | undefined
 const photoWidth = 60
@@ -18,7 +18,7 @@ const coverStyle = { width: photoWidth + 'px', height: photoHeight + 'px' }
 const photoPaths = ref<Record<string, string>>({})
 const imageCache = new Map<string, { url: string; expiresAt: number }>()
 let map: WechatMiniprogram.MapContext
-let zoom = 3
+let zoom = props.camera.zoom
 let generation = 0
 let moving = false
 let bounds: Bounds | undefined
@@ -160,6 +160,7 @@ watch(() => props.pins, () => { void layoutCovers() }, { flush: 'post' })
 
 <template>
   <map id="native-explore-map" class="map-surface" :latitude="camera.lat" :longitude="camera.lng" :scale="camera.zoom"
+    :min-scale="minZoom"
     :markers="markers" :enable-poi="true" :enable-rotate="false" :enable-overlooking="false"
     @markertap="pick" @labeltap="pick" @callouttap="pick" @regionchange="region">
     <cover-view slot="callout">

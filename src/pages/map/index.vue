@@ -7,9 +7,9 @@ import MapSurface, { type Camera, type Pin } from '../../components/MapSurface.v
 import { api, errorMessage } from '../../lib/api'
 import { headerPadding } from '../../lib/layout'
 
-const national = { lat: 35, lng: 104, zoom: 3 }
+const national = { lat: 34, lng: 110, zoom: 4 }
 const camera = ref<Camera>({ ...national })
-const scale = ref(3)
+const scale = ref(national.zoom)
 const summary = ref<MapData>()
 const nearby = ref<ShopPoint[]>([])
 const filter = ref<Blogger>()
@@ -193,7 +193,7 @@ onUnload(() => {
       <button v-if="filter" class="filter" @click="clearBlogger">{{ filter.name }} <text>×</text></button>
     </view>
     <view class="map-frame">
-      <MapSurface :camera="camera" :pins="pins" :show-national="scale >= 9"
+      <MapSurface :camera="camera" :pins="pins" :min-zoom="national.zoom" :show-national="scale >= 9"
         @pick="pick" @region="regionChanged" @national="move(national)" @locate="locate()" />
       <cover-view v-if="error" class="map-error" @click="loadMap(true)">{{ error }} · 重试</cover-view>
     </view>
