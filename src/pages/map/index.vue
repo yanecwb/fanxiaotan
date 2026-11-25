@@ -47,6 +47,7 @@ const pins = computed<Pin[]>(() => scale.value < 9
   ? (summary.value?.cities || []).map((city, index) => ({ ...city, id: index + 1, title: city.name + ' ' + city.count, city: true }))
   : locationGroups.value.map((group, index) => ({
     id: index + 1, lat: group[0].lat, lng: group[0].lng, photoFileId: group.length === 1 ? group[0].photoFileId : undefined,
+    photo: group.length === 1 ? group[0].photo : undefined,
     title: group.length === 1 ? group[0].name : group.length + ' 家门店',
     selected: selected.value.some(({ id }) => group.some((shop) => shop.id === id)),
   })))
@@ -209,13 +210,19 @@ onUnload(() => {
     <view class="creators-panel">
       <text class="panel-title">探店博主</text>
       <scroll-view class="creators-scroll" scroll-y :show-scrollbar="false" @scrolltolower="loadCreators()">
-        <view class="creators-grid">
+        <view v-if="creatorLoading && !creators.length" class="creators-grid" aria-label="正在加载探店博主">
+          <view v-for="slot in 10" :key="slot" class="creator">
+            <view class="avatar-border"><view class="creator-skeleton-avatar skeleton" /></view>
+            <view class="creator-skeleton-name skeleton" />
+          </view>
+        </view>
+        <view v-else-if="creators.length" class="creators-grid">
           <button v-for="blogger in creators" :key="blogger.id" class="creator" :class="{ active: filter?.id === blogger.id }" @click="toggleCreator(blogger)">
             <view class="avatar-border"><CreatorAvatar :blogger="blogger" /></view><text>{{ blogger.name }}</text>
           </button>
         </view>
-        <view v-if="!creators.length" class="creator-empty">
-          <text v-if="creatorLoading">加载中…</text><button v-else-if="creatorError" class="quiet-link" @click="loadCreators(true)">加载失败，点此重试</button><text v-else>暂无已收录博主</text>
+        <view v-else class="creator-empty">
+          <button v-if="creatorError" class="quiet-link" @click="loadCreators(true)">加载失败，点此重试</button><text v-else>暂无已收录博主</text>
         </view>
       </scroll-view>
     </view>
@@ -248,7 +255,7 @@ onUnload(() => {
 .map-frame { position: relative; height: 53vh; min-height: 520rpx; background: #dfe7d7; }
 .map-error { position: absolute; top: 12rpx; left: 20rpx; right: 20rpx; padding: 14rpx; border-radius: 12rpx; background-color: #fff1e8; color: #742d19; font-size: 24rpx; }
 .cities { white-space: nowrap; padding: 13rpx 24rpx 2rpx; box-sizing: border-box; }
-.city-chip { display: inline-flex; margin-right: 10rpx; border-radius: 99rpx; background: var(--green-soft); color: var(--green); padding: 4rpx 14rpx; font-size: 22rpx; }
+.city-chip { display: none; margin-right: 10rpx; border-radius: 99rpx; background: var(--green-soft); color: var(--green); padding: 4rpx 14rpx; font-size: 22rpx; }
 .empty-map { padding: 14rpx 26rpx; color: var(--muted); font-size: 24rpx; }
 .selected-shops { max-height: 250rpx; overflow-y: auto; margin: 12rpx 23rpx 0; border: 1px solid var(--line); border-radius: 17rpx; background: var(--surface); }
 .selected-shop { display: flex; align-items: center; text-align: left; gap: 16rpx; min-height: 85rpx; padding: 13rpx 22rpx; background: transparent; line-height: 1.35; }
@@ -257,7 +264,7 @@ onUnload(() => {
 .selected-shop text { display: block; }
 .creators-panel, .recommend-panel { margin: 20rpx 24rpx 0; }
 .panel-title { display: block; font-size: 34rpx; font-weight: 780; margin: 0 0 14rpx 2rpx; line-height: 1.25; }
-.creators-scroll { height: 282rpx; box-sizing: border-box; }
+.creators-scroll { height: 190rpx; box-sizing: border-box; }
 .creators-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); margin: 0 6rpx; gap: 10rpx; height: 100%; }
 .creator { display: flex; align-items: center; flex-direction: column; justify-content: center; height: 136rpx; padding: 5rpx 3rpx; background: transparent; line-height: 1.25; color: var(--muted); font-size: 22rpx; }
 .creator > text { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; width: 100%; margin-top: 6rpx; }
@@ -265,6 +272,8 @@ onUnload(() => {
 .avatar-border { border: 3rpx solid transparent; border-radius: 50%; padding: 3rpx; }
 .creator.active .avatar-border { border-color: var(--green); }
 .avatar-border :deep(.avatar) { width: 90rpx; height: 90rpx; }
+.creator-skeleton-avatar { width: 90rpx; height: 90rpx; border-radius: 50%; }
+.creator-skeleton-name { width: 64%; height: 14rpx; margin: 13rpx 0 7rpx; border-radius: 7rpx; }
 .creator-empty { display: flex; align-items: center; justify-content: center; height: 245rpx; font-size: 24rpx; }
 .quiet-link { color: var(--green); background: transparent; font-size: 25rpx; }
 .recommend-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 17rpx; }

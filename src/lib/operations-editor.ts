@@ -11,7 +11,7 @@ export interface Field {
 }
 
 const status: Field = { name: 'status', label: '发布状态', kind: 'select', options: publishOptions }
-const address: Field = { name: 'address', label: '分店地址' }
+const address: Field = { name: 'address', label: '店铺地址' }
 const location: Field[] = [{ name: 'lat', label: '纬度', kind: 'digit' }, { name: 'lng', label: '经度', kind: 'digit' }]
 const phone: Field = { name: 'phone', label: '联系电话' }
 
@@ -20,8 +20,8 @@ export const reviewFields: Field[] = [address, ...location, phone]
 export function catalogFields(section: Section, shops: AdminChoice[], bloggers: AdminChoice[], ownContent: boolean): Field[] {
   switch (section) {
     case 'shops': return [
-      { name: 'name', label: '门店名称' }, { name: 'city', label: '城市' }, { name: 'category', label: '品类' },
-      address, ...location, phone, { name: 'hours', label: '营业时间' }, { name: 'avgPrice', label: '人均消费', kind: 'digit' }, status,
+      { name: 'category', label: '品类' }, phone, { name: 'hours', label: '营业时间' },
+      { name: 'avgPrice', label: '人均消费', kind: 'digit' }, status,
     ]
     case 'bloggers': return [
       { name: 'name', label: '博主昵称' }, { name: 'platform', label: '主要平台' }, { name: 'bio', label: '简介', kind: 'multiline' },
@@ -37,7 +37,7 @@ export function catalogFields(section: Section, shops: AdminChoice[], bloggers: 
       { name: 'visitDate', label: '探店日期', kind: 'date' }, { name: 'summary', label: '视频简介', kind: 'multiline' }, status,
     ]
     case 'offers': return [
-      { name: 'shopId', label: '实际分店', kind: 'select', options: shops.map(({ id, name, city }) => ({ label: (city ? city + ' · ' : '') + name, value: id })) },
+      { name: 'shopId', label: '实际店铺', kind: 'select', options: shops.map(({ id, name, city }) => ({ label: (city ? city + ' · ' : '') + name, value: id })) },
       { name: 'title', label: '套餐名称' }, { name: 'price', label: '现价', kind: 'digit' },
       { name: 'originalPrice', label: '原价', kind: 'digit' }, { name: 'expireAt', label: '有效期', kind: 'date' },
       { name: 'appId', label: '目标小程序 AppID' }, { name: 'path', label: '套餐推广路径' },

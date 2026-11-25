@@ -112,9 +112,19 @@ export interface Poi {
   id: string
   name: string
   address: string
+  city: string
+  cityCode?: string
+  district?: string
+  category?: string
   phone?: string
   lat: number
   lng: number
+}
+
+export interface PoiSearchResult {
+  rows: Poi[]
+  cities: { name: string; count: number }[]
+  next: number | null
 }
 
 export type ApiResult<T> = { ok: true; data: T } | { ok: false; code?: string; message: string }

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
-import type { AdminChoice, ManagedShop, PageResult, PhotoInput, Poi, Task } from '../../../shared/domain'
+import type { AdminChoice, ManagedShop, PageResult, PhotoInput, Poi, PoiSearchResult, Task } from '../../../shared/domain'
 import { chinaDate, feedbackLabels, verificationChecks } from '../../../shared/domain'
 import OpsField from '../../components/OpsField.vue'
 import { api, errorMessage } from '../../lib/api'
@@ -26,9 +26,15 @@ const uploading = ref(false)
 const error = ref('')
 const busy = ref(false)
 const checks = ref<boolean[]>([false, false, false, false])
+const poiKeyword = ref('')
+const poiCity = ref('')
+const showPoiSearch = ref(true)
 const poiResults = ref<Poi[]>([])
+const poiCities = ref<PoiSearchResult['cities']>([])
+const poiNext = ref<number | null>(null)
 const poiMessage = ref('')
 const looking = ref(false)
+let poiRequest = 0
 const applyReview = ref(false)
 const closeShop = ref(false)
 const resolution = ref('')
@@ -36,6 +42,7 @@ const batchInput = ref('')
 const action = computed(() => sections.find(({ key }) => key === section.value)!)
 const editorFields = computed(() => catalogFields(section.value, shops.value, bloggers.value, form.value.ownContent === true))
 const parsedOffers = computed(() => parseOfferBatch(batchInput.value, shops.value))
+const hasMapPoint = computed(() => Boolean(form.value.name && form.value.address && Number.isFinite(form.value.lat) && Number.isFinite(form.value.lng)))
 
 async function options(type: 'shops' | 'bloggers') {
   let cursor: number | null = 0
@@ -67,6 +74,11 @@ async function load() {
     task.value = section.value === 'tasks' ? existing as unknown as Task : undefined
     if (task.value?.shopId) relatedShop.value = await api<ManagedShop>('adminRecord', { section: 'shops', id: task.value.shopId })
     form.value = section.value === 'tasks' ? { ...relatedShop.value } : { ...defaults[section.value], ...existing }
+    if (section.value === 'shops') {
+      poiKeyword.value = String(form.value.name || '')
+      poiCity.value = String(form.value.city || '')
+      showPoiSearch.value = !hasMapPoint.value
+    }
     photos.value = Array.isArray(existing?.photos) ? existing.photos : []
     shopIds.value = Array.isArray(existing?.shopIds) ? existing.shopIds : []
     preview.value = String(existing?.coverUrl || existing?.avatar || '')
@@ -96,10 +108,10 @@ function setChecks(event: { detail: { value: string[] } }) {
 function changeSuspect(event: unknown) { form.value.verifyStatus = controlValue<boolean>(event) ? 'suspect' : 'pending' }
 function changeReview(event: unknown) { applyReview.value = controlValue<boolean>(event) }
 function changeClosed(event: unknown) { closeShop.value = controlValue<boolean>(event) }
-function chooseCity(event: { detail: { value: string[]; code?: string[] } }) {
+function chooseShopCity(event: { detail: { value: string[]; code?: string[] } }) {
   form.value.city = event.detail.value[1] || event.detail.value[0]
   const code = event.detail.code?.[1] || event.detail.code?.[0]
-  form.value.cityCode = code ? code.slice(0, 4) + '00' : ''
+  form.value.cityCode = code && code.slice(2, 4) !== '90' ? code.slice(0, 4) + '00' : code || ''
 }
 function changeShops(event: unknown) { shopIds.value = controlValue<string[]>(event) }
 
@@ -133,38 +145,79 @@ function reorderPhoto(index: number, change: number) {
 }
 
 function choosePoint() {
+  resetPoiResults()
   uni.chooseLocation({
-    success(point) {
-      if (!form.value.name && point.name) setField('name', point.name)
-      if (point.address) setField('address', point.address)
-      setField('lat', point.latitude)
-      setField('lng', point.longitude)
-      form.value.poiId = ''
+    async success(point) {
+      if (!point.name || !point.address) { poiMessage.value = '请在地图的搜索结果中选中一家门店'; return }
+      const request = ++poiRequest
+      looking.value = true
+      try {
+        const location = await api<{ city: string; cityCode: string }>('locateCity', {
+          lat: point.latitude, lng: point.longitude,
+        }).catch(() => undefined)
+        if (request !== poiRequest) return
+        usePoi({ id: '', name: point.name, address: point.address, city: location?.city || '',
+          cityCode: location?.cityCode, lat: point.latitude, lng: point.longitude })
+      } finally { if (request === poiRequest) looking.value = false }
     },
-    fail(error) { if (!error.errMsg.includes('cancel')) uni.showToast({ title: '可手动填写地址与经纬度', icon: 'none' }) },
+    fail(failure) {
+      if (failure.errMsg.includes('cancel')) return
+      poiMessage.value = failure.errMsg.includes('api scope is not declared')
+        ? '地图选店需要微信公众平台的「选择的位置信息」声明生效'
+        : '无法打开微信地图，请确认当前小程序已获位置权限'
+    },
   })
 }
 
-async function lookupPoi() {
-  if (looking.value) return
-  looking.value = true
+function resetPoiResults() {
+  ++poiRequest
+  looking.value = false
   poiResults.value = []
+  poiCities.value = []
+  poiNext.value = null
+  poiMessage.value = ''
+}
+
+function setPoiKeyword(event: unknown) { poiKeyword.value = controlValue<string>(event); resetPoiResults() }
+function setPoiCity(value: string) { poiCity.value = value; resetPoiResults() }
+function chooseSearchCity(event: { detail: { value: string[] } }) {
+  setPoiCity(event.detail.value[1] || event.detail.value[0])
+}
+
+function searchInCity(city: string) { setPoiCity(city); void lookupPoi() }
+
+async function lookupPoi(pageIndex = 1) {
+  const keyword = poiKeyword.value.trim()
+  if (looking.value || !keyword) return
+  if (pageIndex === 1) resetPoiResults()
+  const request = ++poiRequest
+  looking.value = true
   poiMessage.value = ''
   try {
-    poiResults.value = await api<Poi[]>('adminPoi', { keyword: form.value.name, city: form.value.city })
-    if (!poiResults.value.length) poiMessage.value = '未找到匹配的点位'
-  } catch (failure) { poiMessage.value = errorMessage(failure) }
-  finally { looking.value = false }
+    const result = await api<PoiSearchResult>('adminPoi', { keyword, city: poiCity.value, pageIndex })
+    if (request !== poiRequest) return
+    poiResults.value = [...new Map([...poiResults.value, ...result.rows].map((point) => [point.id, point])).values()]
+    poiCities.value = result.cities
+    poiNext.value = result.next
+    if (!poiResults.value.length && !poiCities.value.length) poiMessage.value = '没有找到门店，可试试分店名或换个城市'
+  } catch (failure) { if (request === poiRequest) poiMessage.value = errorMessage(failure) }
+  finally { if (request === poiRequest) looking.value = false }
 }
 
 function usePoi(point: Poi) {
+  const changed = point.id !== form.value.poiId || point.lat !== form.value.lat || point.lng !== form.value.lng
   setField('name', point.name)
+  setField('city', point.city)
   setField('address', point.address)
   setField('lat', point.lat)
   setField('lng', point.lng)
-  if (point.phone) setField('phone', point.phone)
+  if (changed || !form.value.category) setField('category', (point.category || '').slice(0, 40))
+  if (changed || !form.value.phone) setField('phone', (point.phone || '').split(/[;,，、]/)[0].trim().slice(0, 30))
+  form.value.cityCode = point.cityCode || ''
   form.value.poiId = point.id
-  poiResults.value = []
+  error.value = ''
+  showPoiSearch.value = false
+  resetPoiResults()
 }
 
 function copyText(data: string) { uni.setClipboardData({ data }) }
@@ -175,6 +228,10 @@ function openRequestedShop() {
 
 async function save(statusOverride?: string) {
   if (busy.value || uploading.value) return
+  if (section.value === 'shops' && (!hasMapPoint.value || !form.value.city)) {
+    error.value = '请先选择门店和所在城市'
+    return
+  }
   busy.value = true
   error.value = ''
   const status = statusOverride ?? form.value.status
@@ -250,25 +307,52 @@ onLoad((query) => {
         <text class="helper">{{ chinaDate(String(form.createdAt || '')) }}</text>
       </view>
 
-      <view v-else class="editor-card">
-        <OpsField v-for="field in editorFields" :key="field.name" :field="field" :model-value="form[field.name]" @update:model-value="setField(field.name, $event)" />
-        <template v-if="section === 'shops'">
+      <template v-else-if="section === 'shops'">
+        <view v-if="showPoiSearch" class="editor-card">
+          <text class="section-title">搜索腾讯地图门店</text>
           <view class="inline-actions">
-            <picker mode="region" @change="chooseCity"><view class="button small secondary">选择城市</view></picker>
-            <button class="button small secondary" :disabled="looking || !form.name || !form.city" @click="lookupPoi">{{ looking ? '查询中…' : '搜索地图 POI' }}</button>
-            <button class="button small quiet" @click="choosePoint">在地图选点</button>
+            <picker mode="region" level="city" @change="chooseSearchCity">
+              <view class="button small secondary">{{ poiCity || '全国' }} ▾</view>
+            </picker>
+            <button v-if="poiCity" class="button small quiet" @click="setPoiCity('')">搜索全国</button>
+          </view>
+          <view class="poi-search">
+            <input class="field" :value="poiKeyword" placeholder="输入店名或分店名" maxlength="64" confirm-type="search"
+              @input="setPoiKeyword" @confirm="lookupPoi()" />
+            <button class="button small" :loading="looking" :disabled="looking || !poiKeyword.trim()" @click="lookupPoi()">搜索</button>
           </view>
           <text v-if="poiMessage" class="helper">{{ poiMessage }}</text>
-          <button v-for="point in poiResults" :key="point.id" class="poi" @click="usePoi(point)"><text>{{ point.name }}</text><text class="micro">{{ point.address }}</text></button>
-        </template>
+          <view v-if="poiCities.length" class="poi-cities">
+            <text class="field-label">选择分店所在城市</text>
+            <button v-for="city in poiCities" :key="city.name" class="button small secondary" @click="searchInCity(city.name)">{{ city.name }} {{ city.count }}</button>
+          </view>
+          <button v-for="point in poiResults" :key="point.id" class="poi" @click="usePoi(point)">
+            <text class="poi-name">{{ point.name }}</text>
+            <text class="micro">{{ [point.city, point.district, point.category].filter(Boolean).join(' · ') }}</text>
+            <text class="micro">{{ point.address }}</text>
+          </button>
+          <button v-if="poiNext" class="button small quiet" :disabled="looking" @click="lookupPoi(poiNext)">加载更多门店</button>
+          <button class="button small quiet" :disabled="looking" @click="choosePoint">在微信地图内搜索门店</button>
+        </view>
+        <view v-if="hasMapPoint" class="editor-card">
+          <view class="compact-row"><text class="section-title">{{ form.name }}</text><button v-if="!showPoiSearch" class="text-button" @click="showPoiSearch = true">更换门店</button></view>
+          <text class="helper">{{ [form.city, form.address].filter(Boolean).join(' · ') }}</text>
+          <picker v-if="!form.poiId || !form.city" mode="region" level="city" @change="chooseShopCity">
+            <view class="button small secondary">{{ form.city ? '更换门店城市' : '确认门店所在城市' }}</view>
+          </picker>
+        </view>
+      </template>
+
+      <view v-if="!batch && !task && section !== 'comments' && (section !== 'shops' || hasMapPoint)" class="editor-card">
+        <OpsField v-for="field in editorFields" :key="field.name" :field="field" :model-value="form[field.name]" @update:model-value="setField(field.name, $event)" />
       </view>
 
       <view v-if="section === 'videos'" class="editor-card">
-        <text class="section-title">关联分店</text>
+        <text class="section-title">关联店铺</text>
         <text v-if="!shops.length" class="helper">请先录入门店</text>
         <checkbox-group @change="changeShops"><label v-for="shop in shops" :key="shop.id" class="check-item"><text>{{ shop.city }} · {{ shop.name }}</text><checkbox :value="shop.id" :checked="shopIds.includes(shop.id)" color="#164b39"/></label></checkbox-group>
       </view>
-      <view v-if="['shops', 'videos', 'bloggers'].includes(section)" class="editor-card">
+      <view v-if="section === 'shops' ? hasMapPoint : section === 'videos' || section === 'bloggers'" class="editor-card">
         <text class="section-title">{{ section === 'shops' ? '门店图片' : section === 'videos' ? '视频封面' : '博主头像' }}</text>
         <text v-if="section === 'shops'" class="helper">第一张为封面，发布前至少上传一张。</text>
         <view v-if="section === 'shops'" v-for="(photo, index) in photos" :key="photo.uploadId" class="photo-item">
@@ -282,7 +366,7 @@ onLoad((query) => {
         <button class="button small secondary" :loading="uploading" :disabled="uploading || (section === 'shops' && photos.length >= 9)" @click="upload">{{ uploading ? '上传中…' : '从相册或相机上传' }}</button>
       </view>
 
-      <view v-if="section === 'shops' || (relatedShop && applyReview && task?.status !== 'done')" class="editor-card checklist">
+      <view v-if="(section === 'shops' && hasMapPoint) || (relatedShop && applyReview && task?.status !== 'done')" class="editor-card checklist">
         <text class="section-title">核验清单</text>
         <checkbox-group @change="setChecks">
           <label v-for="(label, index) in verificationChecks" :key="label" class="check-item"><text>{{ label }}</text><checkbox :value="String(index)" :checked="checks[index]" color="#164b39" /></label>
@@ -291,7 +375,7 @@ onLoad((query) => {
       </view>
 
       <view v-if="error" class="editor-error" role="alert">{{ error }}</view>
-      <view v-if="task?.status !== 'done'" class="save-row">
+      <view v-if="task?.status !== 'done' && (section !== 'shops' || hasMapPoint)" class="save-row">
         <template v-if="task">
           <button class="button secondary" :disabled="busy" @click="save('working')">保存进度</button>
           <button class="button" :disabled="busy" :loading="busy" @click="save('done')">完成处理</button>
@@ -301,7 +385,7 @@ onLoad((query) => {
           <button v-if="form.status === 'pending' || form.status === 'hidden' || form.status === 'rejected'" class="button" :disabled="busy" @click="save('approved')">审核通过</button>
           <button v-if="form.status === 'approved'" class="button secondary" :disabled="busy" @click="save('hidden')">下架</button>
         </template>
-        <button v-else class="button" :disabled="busy || uploading" :loading="busy" @click="save()">{{ batch ? '确认导入' : '保存' }}</button>
+        <button v-else class="button" :disabled="busy || uploading || (section === 'shops' && !form.city)" :loading="busy" @click="save()">{{ batch ? '确认导入' : '保存' }}</button>
       </view>
     </template>
   </view>
@@ -321,8 +405,14 @@ onLoad((query) => {
 .compact-row { margin-bottom: 9rpx; }
 .save-row, .inline-actions { display: flex; gap: 14rpx; }
 .save-row button { flex: 1; }
+.poi-search { display: flex; align-items: stretch; gap: 12rpx; margin-top: 14rpx; }
+.poi-search input { flex: 1; min-width: 0; }
+.poi-search button { flex: none; }
+.poi-cities { display: flex; flex-wrap: wrap; gap: 10rpx; margin-top: 16rpx; }
+.poi-cities .field-label { width: 100%; }
 .editor-error { color: #8d381b; background: var(--orange-soft); border-radius: 16rpx; padding: 17rpx; margin-bottom: 16rpx; }
 .poi { display: flex; flex-direction: column; width: 100%; align-items: flex-start; justify-content: center; padding: 13rpx 17rpx; margin-top: 12rpx; background: var(--green-soft); color: var(--green); font-size: 25rpx; line-height: 1.45; }
+.poi-name { font-weight: 700; }
 .text-button { font-size: 24rpx; background: none; color: var(--green); }
 .photo-item { display: flex; align-items: center; gap: 11rpx; margin: 13rpx 0; }
 .photo-item image { width: 112rpx; height: 78rpx; border-radius: 10rpx; flex: none; }

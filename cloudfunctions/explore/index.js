@@ -3,29 +3,30 @@ const tcb = require('@cloudbase/node-sdk')
 const { existsSync } = require('node:fs')
 const { join } = require('node:path')
 const { createDatabase } = require('./database')
-const { createMedia } = require('./media')
+const { createMedia, createOriginSigner } = require('./media')
 const { catalog } = require('./catalog')
 const { operations } = require('./operations')
 const { AppError, fail, idFor, text } = require('./validation')
 
 wx.init({ env: wx.DYNAMIC_CURRENT_ENV })
 const repo = createDatabase(wx.database())
-const media = createMedia(tcb.init({ env: tcb.SYMBOL_CURRENT_ENV }), repo)
+const storage = tcb.init({ env: tcb.SYMBOL_CURRENT_ENV })
 const deploymentPath = join(__dirname, 'deployment.json')
 const deployedAppId = existsSync(deploymentPath) ? require(deploymentPath).appid : undefined
 const expectedApp = process.env.WECHAT_APP_ID || deployedAppId
 const configuredOperatorIds = new Set((process.env.WECHAT_OPERATOR_OPENIDS ?? '').split(',').map((id) => id.trim()).filter(Boolean))
 const supports = (actions, action) => Object.prototype.hasOwnProperty.call(actions, action)
 
-exports.main = async (event = {}) => {
+exports.main = async (event = {}, runtime = {}) => {
   try {
     if (event.version !== 2) fail('请更新小程序后继续操作', 'UPGRADE_REQUIRED')
-    const { APPID, OPENID } = wx.getWXContext()
+    const { APPID, OPENID, ENV } = wx.getWXContext()
     const actor = APPID === expectedApp && OPENID
     if (!actor) fail('请从饭小探小程序打开', 'UNAUTHORIZED')
     const action = text(event.action, 35, '操作')
     const input = event.input ?? {}
     if (!input || typeof input !== 'object' || Array.isArray(input)) fail('参数无效')
+    const media = createMedia(storage, repo, undefined, createOriginSigner(runtime, ENV || process.env.TCB_ENV || process.env.SCF_NAMESPACE))
     const context = { repo, media, actor, now: new Date().toISOString(), poiKey: process.env.TENCENT_MAP_KEY }
     if (supports(catalog, action)) return { ok: true, data: await catalog[action](input, context) }
 

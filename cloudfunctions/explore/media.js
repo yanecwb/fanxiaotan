@@ -1,10 +1,42 @@
 const { randomUUID } = require('node:crypto')
 const { get } = require('node:https')
-const { fail, oneOf, mustFind } = require('./validation')
+const { AppError, fail, oneOf, mustFind } = require('./validation')
 
 const kinds = ['shop', 'thumb', 'video', 'avatar']
 const imageLimit = 5 * 1024 * 1024
 const pngHeader = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
+const storedImage = /^cloud:\/\/([a-z0-9-]+)\.([a-z0-9-]+)\/(fanxao-media\/(?:shop|thumb|video|avatar)\/[a-f0-9-]{36}\.(?:jpg|png|webp))$/
+
+function createOriginSigner(runtime, environment) {
+  const region = runtime.tencentcloud_region || process.env.TENCENTCLOUD_REGION
+  const credentials = {
+    SecretId: runtime.TENCENTCLOUD_SECRETID || process.env.TENCENTCLOUD_SECRETID,
+    SecretKey: runtime.TENCENTCLOUD_SECRETKEY || process.env.TENCENTCLOUD_SECRETKEY,
+    SecurityToken: runtime.TENCENTCLOUD_SESSIONTOKEN || process.env.TENCENTCLOUD_SESSIONTOKEN,
+  }
+  if (!environment || !/^ap-[a-z0-9-]+$/.test(region || '') || Object.values(credentials).some((value) => !value)) return () => ''
+
+  let cos
+  return (fileId) => {
+    const reference = storedImage.exec(fileId)
+    if (!reference || reference[1] !== environment) return ''
+    if (!cos) {
+      const COS = require('cos-nodejs-sdk-v5')
+      cos = new COS(credentials)
+    }
+    const [, , Bucket, Key] = reference
+    return new Promise((resolve) => {
+      cos.getObjectUrl({
+        Bucket, Region: region, Key, Protocol: 'https:', Method: 'GET', Sign: true, Expires: 900,
+        Query: { 'response-content-disposition': 'inline' },
+        Headers: { host: Bucket + '.cos.' + region + '.myqcloud.com' },
+      }, (error, result) => {
+        if (error) console.error('图片对象签名失败', { code: error.code })
+        resolve(result?.Url || '')
+      })
+    })
+  }
+}
 
 function validHeader(header) {
   return header.subarray(0, 8).equals(pngHeader) ||
@@ -16,6 +48,11 @@ function inspectImage(url, requestImage) {
   if (!url) return Promise.resolve(false)
   return new Promise((resolve, reject) => {
     const request = requestImage(url, { headers: { Range: 'bytes=0-11', 'Accept-Encoding': 'identity' } }, (response) => {
+      if (response.statusCode === 567) {
+        reject(new AppError('UNAVAILABLE', '云存储拦截了图片读取（567），请待云端恢复后重试'))
+        response.destroy()
+        return
+      }
       const size = Number(response.statusCode === 206
         ? response.headers['content-range']?.match(/^bytes 0-\d+\/(\d+)$/)?.[1]
         : response.headers['content-length'])
@@ -40,7 +77,7 @@ function inspectImage(url, requestImage) {
   })
 }
 
-function createMedia(storage, repo, requestImage = get) {
+function createMedia(storage, repo, requestImage = get, signOrigin = () => '') {
   return {
     async prepare({ kind, extension }, operator) {
       oneOf(kind, kinds, '图片用途')
@@ -70,8 +107,10 @@ function createMedia(storage, repo, requestImage = get) {
     async urls(fileIds) {
       const ids = [...new Set(fileIds.filter(Boolean))]
       if (!ids.length) return {}
+      const origin = Object.fromEntries((await Promise.all(ids.map(async (id) => [id, await signOrigin(id)]))).filter(([, url]) => url))
+      const remaining = ids.filter((id) => !origin[id])
       const chunks = []
-      for (let offset = 0; offset < ids.length; offset += 40) chunks.push(ids.slice(offset, offset + 40))
+      for (let offset = 0; offset < remaining.length; offset += 40) chunks.push(remaining.slice(offset, offset + 40))
       const pages = await Promise.all(chunks.map(async (fileList) => {
         try { return (await storage.getTempFileURL({ fileList })).fileList || [] }
         catch (error) {
@@ -79,9 +118,9 @@ function createMedia(storage, repo, requestImage = get) {
           return []
         }
       }))
-      return Object.fromEntries(pages.flat().filter((entry) => entry.tempFileURL).map((entry) => [entry.fileID, entry.tempFileURL]))
+      return { ...origin, ...Object.fromEntries(pages.flat().filter((entry) => entry.tempFileURL).map((entry) => [entry.fileID, entry.tempFileURL])) }
     },
   }
 }
 
-module.exports = { createMedia }
+module.exports = { createMedia, createOriginSigner }

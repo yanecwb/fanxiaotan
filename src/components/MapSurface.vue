@@ -3,7 +3,7 @@ import { computed, getCurrentInstance, onBeforeUnmount, onMounted, ref, watch } 
 import type { Bounds } from '../../shared/domain'
 import { placeCovers, projectMapPoint, type Anchor } from '../../shared/map-layout'
 
-export interface Pin { id: number; title: string; lat: number; lng: number; city?: boolean; selected?: boolean; photoFileId?: string }
+export interface Pin { id: number; title: string; lat: number; lng: number; city?: boolean; selected?: boolean; photoFileId?: string; photo?: string }
 export interface Camera { lat: number; lng: number; zoom: number }
 
 const props = defineProps<{ pins: Pin[]; camera: Camera; showNational: boolean }>()
@@ -16,7 +16,7 @@ const pinWidth = 19
 const pinHeight = 22
 const coverStyle = { width: photoWidth + 'px', height: photoHeight + 'px' }
 const photoPaths = ref<Record<string, string>>({})
-const imageCache = new Map<string, string>()
+const imageCache = new Map<string, { url: string; expiresAt: number }>()
 let map: WechatMiniprogram.MapContext
 let zoom = 3
 let generation = 0
@@ -27,11 +27,11 @@ let viewRevision = 0
 let viewTimer: ReturnType<typeof setTimeout> | undefined
 
 function coverKey(pin: Pin) {
-  return pin.photoFileId + '/' + pin.lat + '/' + pin.lng
+  return (pin.photoFileId || pin.photo?.split('?')[0]) + '/' + pin.lat + '/' + pin.lng
 }
 
 function coverPath(pin: Pin) {
-  return !pin.city && pin.photoFileId ? photoPaths.value[coverKey(pin)] : undefined
+  return !pin.city && pin.photo ? photoPaths.value[coverKey(pin)] : undefined
 }
 
 const covers = computed(() => props.pins.flatMap((pin) => {
@@ -54,24 +54,22 @@ const markers = computed(() => props.pins.map((pin) => {
   }
 }))
 
-function download(fileID: string): Promise<string> {
-  const old = imageCache.get(fileID)
-  if (old) return Promise.resolve(old)
-  return new Promise((resolve) => {
-    wx.cloud.downloadFile({ fileID, success(response) {
-      if (!response.tempFilePath) { resolve(''); return }
-      if (imageCache.size >= 60) imageCache.delete(imageCache.keys().next().value!)
-      imageCache.set(fileID, response.tempFilePath)
-      resolve(response.tempFilePath)
-    }, fail: () => resolve('') })
-  })
+function stableCoverUrl(pin: Pin) {
+  const key = coverKey(pin)
+  const now = Date.now()
+  const previous = imageCache.get(key)
+  if (previous && previous.expiresAt > now) return previous.url
+  if (imageCache.size >= 60) imageCache.delete(imageCache.keys().next().value!)
+  const url = pin.photo || ''
+  imageCache.set(key, { url, expiresAt: now + 10 * 60 * 1000 })
+  return url
 }
 
 async function layoutCovers() {
   const revision = ++generation
   const viewport = bounds
   if (!viewport || moving || pendingCamera) return
-  const candidates = new Map(props.pins.filter((pin) => !pin.city && pin.photoFileId).slice(0, 60).map((pin) => [pin.id, pin]))
+  const candidates = new Map(props.pins.filter((pin) => !pin.city && pin.photo).slice(0, 60).map((pin) => [pin.id, pin]))
   if (zoom < 12 || !candidates.size) { photoPaths.value = {}; return }
   const size = await new Promise<{ width: number; height: number } | undefined>((resolve) => {
     const query = wx.createSelectorQuery()
@@ -93,10 +91,10 @@ async function layoutCovers() {
     if (candidates.has(pin.id)) points.push({ id: pin.id, selected: pin.selected, x, y: y - pinHeight - photoGap })
   }
   const shown = placeCovers(points, width, height, exclusions, photoWidth, photoHeight)
-  const paths = await Promise.all(shown.map(async (id) => {
+  const paths = shown.map((id) => {
     const pin = candidates.get(id)!
-    return [coverKey(pin), await download(pin.photoFileId!)] as const
-  }))
+    return [coverKey(pin), stableCoverUrl(pin)] as const
+  })
   if (revision === generation) photoPaths.value = Object.fromEntries(paths.filter(([, path]) => path))
 }
 

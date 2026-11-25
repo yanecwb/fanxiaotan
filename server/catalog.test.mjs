@@ -6,6 +6,7 @@ import { placeCovers, projectMapPoint } from '../shared/map-layout.ts'
 import { catalog } from '../cloudfunctions/explore/catalog.js'
 import { operations } from '../cloudfunctions/explore/operations.js'
 import { createMedia } from '../cloudfunctions/explore/media.js'
+import { poi } from '../cloudfunctions/explore/tencent-location.js'
 
 function memory() {
   let state = {}
@@ -139,16 +140,19 @@ test('图片上传确认校验文件用途、归属、大小与文件头', async
   }
   let length = 6 * 1024 * 1024
   let header = Buffer.from('hello world!')
+  let status = 567
   const media = createMedia(storage, repo, (_url, { headers }, receive) => {
     assert.equal(headers.Range, 'bytes=0-11')
     const request = Object.assign(new EventEmitter(), { setTimeout() {} })
     const response = Readable.from([header])
-    Object.assign(response, { statusCode: 206, headers: { 'content-range': 'bytes 0-11/' + length } })
+    Object.assign(response, { statusCode: status, headers: { 'content-range': 'bytes 0-11/' + length } })
     queueMicrotask(() => receive(response))
     return request
   })
   const ticket = await media.prepare({ kind: 'video', extension: 'jpg' }, 'operator')
   await assert.rejects(media.complete(ticket.id, 'visitor'), { code: 'UNAUTHORIZED' })
+  await assert.rejects(media.complete(ticket.id, 'operator'), { code: 'UNAVAILABLE', message: /567/ })
+  status = 206
   await assert.rejects(media.complete(ticket.id, 'operator'), /不超过 5 MB/)
   length = 1000
   await assert.rejects(media.complete(ticket.id, 'operator'), /JPG、PNG 或 WebP/)
@@ -166,6 +170,22 @@ test('地图封面避开屏幕边缘、控件和其它封面', () => {
   assert.deepEqual(rendered, [3, 5])
 })
 
+test('已签名的文件从存储源站读取，其余文件继续使用微信云存储链接', async () => {
+  const directId = 'cloud://direct-id'
+  const legacyId = 'cloud://legacy-id'
+  const storage = {
+    async getTempFileURL({ fileList }) {
+      assert.deepEqual(fileList, [legacyId])
+      return { fileList: [{ fileID: legacyId, tempFileURL: 'https://storage.example/legacy.jpg' }] }
+    },
+  }
+  const media = createMedia(storage, memory(), undefined, async (id) => id === directId ? 'https://cos.example/photo.jpg' : '')
+  assert.deepEqual(await media.urls([directId, legacyId, directId]), {
+    [directId]: 'https://cos.example/photo.jpg',
+    [legacyId]: 'https://storage.example/legacy.jpg',
+  })
+})
+
 test('地图封面使用当前视野投影，视野外的标记不会挤进屏幕', () => {
   const bounds = { north: 23, south: 22, west: 114, east: 115 }
   assert.deepEqual(projectMapPoint(23, 114, bounds, 400, 300), { x: 0, y: 0 })
@@ -174,4 +194,24 @@ test('地图封面使用当前视野投影，视野外的标记不会挤进屏�
   const outside = projectMapPoint(22.5, 115.2, bounds, 400, 300)
   assert.deepEqual(placeCovers([{ id: 1, ...center }, { id: 2, ...outside }], 400, 300, [], 60, 45), [1])
   assert.equal(projectMapPoint(22, 114, { ...bounds, east: 114 }, 400, 300), null)
+})
+
+test('腾讯地图分店搜索保留点位信息，支持全国城市统计及分店分页', async () => {
+  const cityPage = await poi({ keyword: '连锁店', pageIndex: 1 }, 'test', async (endpoint) => {
+    assert.equal(new URL(endpoint).searchParams.get('boundary'), 'region(全国)')
+    return { status: 0, count: 40, cluster: [{ title: '济源市', count: 22 }], data: [] }
+  })
+  assert.deepEqual(cityPage, { rows: [], cities: [{ name: '济源市', count: 22 }], next: null })
+  const branches = await poi({ keyword: '连锁店', city: '济源市', pageIndex: 1 }, 'test', async (endpoint) => {
+    assert.equal(new URL(endpoint).searchParams.get('boundary'), 'region(济源市,0)')
+    return { status: 0, count: 22, data: [
+      { id: 'branch', title: '连锁店（东街店）', address: '东街 1 号', tel: '12345', category: '美食:中餐厅',
+        location: { lat: 35, lng: 112 }, ad_info: { city: '', province: '河南省', district: '济源市', adcode: 419001 } },
+      { title: '没有地图点位的结果' },
+    ] }
+  })
+  assert.deepEqual(branches, {
+    cities: [], next: 2, rows: [{ id: 'branch', name: '连锁店（东街店）', address: '东街 1 号', lat: 35, lng: 112,
+      city: '济源市', cityCode: '419001', district: '济源市', category: '中餐厅', phone: '12345' }],
+  })
 })
