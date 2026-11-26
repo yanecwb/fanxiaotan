@@ -1,11 +1,11 @@
-import type { AdminChoice } from '../../shared/domain'
+import type { AdminChoice, PhotoInput } from '../../shared/domain'
 import { publishOptions, type Section } from './operations'
 
 export interface Option { label: string; value: string }
 export interface Field {
   name: string
   label: string
-  kind?: 'digit' | 'multiline' | 'date' | 'select' | 'toggle'
+  kind?: 'digit' | 'multiline' | 'date' | 'time-range' | 'select' | 'toggle'
   hint?: string
   options?: Option[]
 }
@@ -14,19 +14,23 @@ const status: Field = { name: 'status', label: '发布状态', kind: 'select', o
 const address: Field = { name: 'address', label: '店铺地址' }
 const location: Field[] = [{ name: 'lat', label: '纬度', kind: 'digit' }, { name: 'lng', label: '经度', kind: 'digit' }]
 const phone: Field = { name: 'phone', label: '联系电话' }
+export const platformOptions: Option[] = ['哔哩哔哩', '抖音'].map((label) => ({ label, value: label }))
+export const platformField: Field = { name: 'platform', label: '主要平台', kind: 'select', options: platformOptions }
+export function displayPlatform(value: unknown) {
+  return typeof value === 'string' && ['B站', 'B 站', 'bilibili'].includes(value) ? '哔哩哔哩' : value
+}
 
 export const reviewFields: Field[] = [address, ...location, phone]
 
-export function catalogFields(section: Section, shops: AdminChoice[], bloggers: AdminChoice[], ownContent: boolean): Field[] {
+export function catalogFields(section: Section, shops: AdminChoice[], bloggers: AdminChoice[]): Field[] {
   switch (section) {
     case 'shops': return [
-      { name: 'category', label: '品类' }, phone, { name: 'hours', label: '营业时间' },
+      { name: 'category', label: '品类' }, phone, { name: 'hours', label: '营业时间', kind: 'time-range' },
       { name: 'avgPrice', label: '人均消费', kind: 'digit' }, status,
     ]
     case 'bloggers': return [
-      { name: 'name', label: '博主昵称' }, { name: 'platform', label: '主要平台' }, { name: 'bio', label: '简介', kind: 'multiline' },
-      { name: 'profile', label: '主页链接', hint: 'https://' }, { name: 'ownContent', label: '团队自有内容', kind: 'toggle' },
-      ...(ownContent ? [] : [{ name: 'evidence', label: '授权凭证', kind: 'multiline' as const }]),
+      { name: 'name', label: '博主昵称' }, platformField, { name: 'bio', label: '简介', kind: 'multiline' },
+      { name: 'profile', label: '主页链接', hint: 'https://' },
       { name: 'status', label: '公开状态', kind: 'select', options: [{ label: '可发布', value: 'active' }, { label: '已撤回', value: 'archived' }] },
     ]
     case 'videos': return [
@@ -34,7 +38,7 @@ export function catalogFields(section: Section, shops: AdminChoice[], bloggers: 
       { name: 'bloggerId', label: '博主', kind: 'select', options: bloggers.map(({ id, name, platform }) => ({ label: name + (platform ? ' · ' + platform : ''), value: id })) },
       { name: 'platform', label: '来源平台', hint: '例如抖音、B 站' }, { name: 'sourceUrl', label: '原视频链接', hint: 'https://' },
       { name: 'appId', label: '直达小程序 AppID（选填）' }, { name: 'path', label: '直达播放页路径（选填）' },
-      { name: 'visitDate', label: '探店日期', kind: 'date' }, { name: 'summary', label: '视频简介', kind: 'multiline' }, status,
+      { name: 'visitDate', label: '视频发布日期', kind: 'date' }, { name: 'summary', label: '视频简介', kind: 'multiline' }, status,
     ]
     case 'offers': return [
       { name: 'shopId', label: '实际店铺', kind: 'select', options: shops.map(({ id, name, city }) => ({ label: (city ? city + ' · ' : '') + name, value: id })) },
@@ -45,6 +49,10 @@ export function catalogFields(section: Section, shops: AdminChoice[], bloggers: 
     ]
     default: return []
   }
+}
+
+export function shopPhotoInputs(photos: PhotoInput[]) {
+  return photos.map(({ uploadId, thumbUploadId }) => ({ uploadId, thumbUploadId }))
 }
 
 export const offerTemplate = '门店编号\t套餐名称\t现价\t原价\t目标AppID\t页面路径\t有效期'

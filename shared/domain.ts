@@ -3,6 +3,12 @@ export type VerifyStatus = 'pending' | 'verified' | 'suspect'
 export type TaskStatus = 'pending' | 'working' | 'done'
 export type FeedbackType = 'address' | 'phone' | 'closed' | 'other'
 
+export interface UserProfile {
+  nickname: string
+  avatar: string
+  hasAvatar: boolean
+}
+
 export interface Blogger {
   id: string
   name: string
@@ -37,8 +43,6 @@ export interface ManagedShop extends Shop {
 }
 
 export interface ManagedBlogger extends Blogger {
-  ownContent: boolean
-  evidence?: string
   profile?: string
   status: 'active' | 'archived'
 }
@@ -50,6 +54,7 @@ export interface Video {
   visitDate: string
   summary?: string
   cover: string
+  coverFileId?: string
   blogger: Blogger
 }
 
@@ -92,6 +97,35 @@ export interface Comment { id: string; body: string; createdAt: string }
 export interface PhotoInput { uploadId: string; thumbUploadId: string; url: string }
 export interface PageResult<T> { rows: T[]; next: number | null }
 export interface AdminChoice { id: string; name: string; city?: string; platform?: string }
+export interface VisitShopChoice extends AdminChoice {
+  address: string
+  status: ContentStatus
+  hasCover: boolean
+  poiId?: string
+}
+export interface VisitBloggerChoice extends AdminChoice { profile?: string; status: ManagedBlogger['status'] }
+export interface BiliVideoInfo {
+  bv: string
+  sourceUrl: string
+  title: string
+  summary: string
+  coverUrl: string
+  author: string
+  authorProfile: string
+  authorId: number | null
+  authorAvatarUrl: string
+  aid: number | null
+  cid: number | null
+  categoryId: number | null
+  category: string
+  durationSeconds: number | null
+  partCount: number | null
+  copyright: number | null
+  publishedAt: string
+  submittedAt: string
+  fetchedAt: string
+  stats: Partial<Record<'view' | 'danmaku' | 'reply' | 'favorite' | 'coin' | 'share' | 'like', number>>
+}
 
 export interface Task {
   id: string

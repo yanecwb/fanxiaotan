@@ -1,0 +1,545 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import { onLoad } from '@dcloudio/uni-app'
+import AppButton from '../../components/AppButton.vue'
+import AppSearch from '../../components/AppSearch.vue'
+import OpsField from '../../components/OpsField.vue'
+import OpsShopForm from '../../components/OpsShopForm.vue'
+import PhotoPicker from '../../components/PhotoPicker.vue'
+import VisitShopPicker from '../../components/VisitShopPicker.vue'
+import type { BiliVideoInfo, ContentStatus, ManagedShop, PageResult, PhotoInput, Poi, VerifyStatus, VisitBloggerChoice, VisitShopChoice } from '../../../shared/domain'
+import { chinaDate } from '../../../shared/domain'
+import { api, errorMessage } from '../../lib/api'
+import { markSectionsChanged } from '../../lib/content-revisions'
+import { uploadCover, uploadShopPhoto } from '../../lib/media'
+import { catalogFields, displayPlatform, platformField, shopPhotoInputs, type Field } from '../../lib/operations-editor'
+
+interface VideoForm {
+  id?: string
+  updatedAt?: string
+  status?: ContentStatus
+  sourceUrl: string
+  platform: string
+  title: string
+  summary: string
+  coverUploadId: string
+  coverUrl?: string
+  coverBv?: string
+  bilibili?: BiliVideoInfo
+  visitDate?: string
+  appId?: string
+  path?: string
+  bloggerId?: string
+  shopIds?: string[]
+}
+type ShopDetails = {
+  category: string
+  phone: string
+  hours: string
+  avgPrice: string
+  status: ContentStatus | 'follow'
+  verifyStatus: VerifyStatus
+  checks: boolean[]
+}
+interface ShopRecord extends ManagedShop { photos: PhotoInput[]; coverImageId?: string }
+interface ShopSelection {
+  key: string
+  name: string
+  address: string
+  city?: string
+  existing?: VisitShopChoice
+  point?: Poi
+  photos: PhotoInput[]
+  details?: ShopDetails
+  updatedAt?: string
+  initial?: string
+  loading?: boolean
+  loadError?: string
+}
+interface ExistingVideo { id: string; title: string }
+const emptyBlogger = () => ({ name: '', platform: '', profile: '', bio: '', avatarUploadId: '' })
+const video = ref<VideoForm>({ sourceUrl: '', platform: '', title: '', summary: '', coverUploadId: '' })
+const blogger = ref<VisitBloggerChoice>()
+const newBlogger = ref(emptyBlogger())
+const addBlogger = ref(false)
+const bloggers = ref<VisitBloggerChoice[]>([])
+const bloggerQuery = ref('')
+const bloggerNext = ref<number | null>(null)
+const bloggerLoading = ref(false)
+const bloggerSearched = ref(false)
+let bloggerSerial = 0
+const shops = ref<ShopSelection[]>([])
+const editingShopKey = ref('')
+const showShopSearch = ref(true)
+const selectingShop = ref(false)
+const cover = ref('')
+const avatar = ref('')
+const duplicate = ref<ExistingVideo | null>(null)
+const showMore = ref(false)
+const checking = ref(false)
+const loading = ref(false)
+const uploading = ref('')
+const saving = ref(false)
+const error = ref('')
+const sourceNotice = ref('')
+let submitId = ''
+let entryId = ''
+
+const sourcePlatformField: Field = { ...platformField, label: '视频平台' }
+const videoFields = catalogFields('videos', [], [])
+const mainVideoFields = videoFields.filter((field) => ['title', 'summary'].includes(field.name))
+const extraVideoFields = videoFields.filter((field) => ['appId', 'path'].includes(field.name))
+const publicationDateField = videoFields.find((field) => field.name === 'visitDate')!
+const bloggerFields = catalogFields('bloggers', [], []).filter(({ name }) => name !== 'status')
+const loadingShops = computed(() => shops.value.some((shop) => shop.loading))
+const isBili = computed(() => video.value.platform === '哔哩哔哩')
+const formLabel = { fontWeight: '650', color: '#202b24' }
+const metadata = computed(() => video.value.bilibili)
+const sourcePublicationDate = computed(() => chinaDate(metadata.value?.publishedAt))
+const statLabels = { view: '播放', like: '点赞', coin: '投币', favorite: '收藏', share: '分享', reply: '评论', danmaku: '弹幕' } as const
+const videoStats = computed(() => Object.entries(statLabels).flatMap(([key, label]) => {
+  const value = metadata.value?.stats[key as keyof typeof statLabels]
+  return typeof value === 'number' ? [{ label, value }] : []
+}))
+
+watch(() => [video.value.sourceUrl, video.value.platform], ([source, platform], [previousSource, previousPlatform]) => {
+  duplicate.value = null
+  sourceNotice.value = ''
+  if (loading.value) return
+  const info = metadata.value
+  if (platform === '哔哩哔哩' && (source === info?.sourceUrl || source === info?.bv)) return
+  if (previousSource.trim() && (source.trim() !== previousSource.trim() || platform !== previousPlatform)) video.value.visitDate = ''
+  if (info && video.value.title === info.title.slice(0, 150)) video.value.title = ''
+  if (info && video.value.summary === info.summary.slice(0, 500)) video.value.summary = ''
+  video.value.bilibili = undefined
+  if (video.value.coverBv) {
+    video.value.coverBv = ''
+    video.value.coverUploadId = ''
+    cover.value = ''
+  }
+}, { flush: 'sync' })
+
+function setVideoField(name: string, value: string | boolean) {
+  if (typeof value === 'string') Object.assign(video.value, { [name]: value })
+}
+function setBloggerField(name: string, value: string | boolean) { Object.assign(newBlogger.value, { [name]: value }) }
+
+async function checkSource() {
+  const source = video.value.sourceUrl.trim()
+  if (!source || checking.value) return
+  const platform = video.value.platform
+  checking.value = true
+  sourceNotice.value = ''
+  duplicate.value = null
+  try {
+    if (isBili.value) {
+      const result = await api<BiliVideoInfo>('adminBiliVideo', { source })
+      if (video.value.sourceUrl.trim() !== source || !isBili.value) return
+      video.value.bilibili = result
+      video.value.sourceUrl = result.sourceUrl
+      if (!video.value.title) video.value.title = result.title.slice(0, 150)
+      if (!video.value.summary) video.value.summary = result.summary.slice(0, 500)
+      if (!blogger.value && !addBlogger.value && result.author) {
+        bloggerQuery.value = result.author
+        void searchBloggers()
+      }
+    }
+    await checkDuplicate()
+    if (isBili.value && metadata.value && !duplicate.value && !video.value.coverUploadId) await loadBiliCover(metadata.value)
+  } catch (failure) {
+    if (video.value.sourceUrl.trim() !== source || video.value.platform !== platform) return
+    sourceNotice.value = errorMessage(failure)
+    if (isBili.value) await checkDuplicate(true)
+  } finally { checking.value = false }
+}
+
+async function checkDuplicate(quiet = false) {
+  const { sourceUrl, id, platform } = video.value
+  try {
+    const found = await api<ExistingVideo | null>('adminFindVisit', { source: sourceUrl, id })
+    if (video.value.sourceUrl === sourceUrl && video.value.platform === platform) duplicate.value = found
+  } catch (failure) {
+    if (!quiet && video.value.sourceUrl === sourceUrl && video.value.platform === platform) sourceNotice.value = errorMessage(failure)
+  }
+}
+
+function openDuplicate() {
+  if (!duplicate.value) return
+  wx.redirectTo({ url: '/pages/ops/visit?id=' + encodeURIComponent(duplicate.value.id) })
+}
+
+function resetBloggerSearch() {
+  ++bloggerSerial
+  bloggers.value = []
+  bloggerNext.value = null
+  bloggerLoading.value = false
+  bloggerSearched.value = false
+}
+
+function updateBloggerQuery(value: string) {
+  if (bloggerQuery.value === value) return
+  bloggerQuery.value = value
+  resetBloggerSearch()
+}
+async function searchBloggers(more = false) {
+  if (bloggerLoading.value || (more && bloggerNext.value === null)) return
+  if (!more) resetBloggerSearch()
+  const request = ++bloggerSerial
+  bloggerLoading.value = true
+  error.value = ''
+  try {
+    const result = await api<PageResult<VisitBloggerChoice>>('adminOptions', { type: 'bloggers', query: bloggerQuery.value, cursor: bloggerNext.value ?? 0 })
+    if (request !== bloggerSerial) return
+    bloggers.value = [...bloggers.value, ...result.rows]
+    bloggerNext.value = result.next
+    bloggerSearched.value = true
+  } catch (failure) { if (request === bloggerSerial) error.value = errorMessage(failure) }
+  finally { if (request === bloggerSerial) bloggerLoading.value = false }
+}
+function chooseBlogger(person: VisitBloggerChoice) {
+  blogger.value = person
+  addBlogger.value = false
+  error.value = ''
+}
+function startBlogger() {
+  blogger.value = undefined
+  if (!newBlogger.value.name) newBlogger.value.name = metadata.value?.author || bloggerQuery.value
+  if (!newBlogger.value.platform) newBlogger.value.platform = video.value.platform
+  if (!newBlogger.value.profile && metadata.value?.authorProfile) newBlogger.value.profile = metadata.value.authorProfile
+  addBlogger.value = true
+}
+
+function shopDetails(source: Partial<ManagedShop> = {}): ShopDetails {
+  return {
+    category: (source.category || '').slice(0, 40), phone: (source.phone || '').trim().slice(0, 30),
+    hours: source.hours || '', avgPrice: source.avgPrice == null ? '' : String(source.avgPrice),
+    status: source.status === 'published' || source.status === 'archived' ? source.status : 'follow',
+    verifyStatus: source.verifyStatus || 'pending', checks: Array.from({ length: 4 }, (_, index) => source.checks?.[index] === true),
+  }
+}
+
+function shopSnapshot(shop: ShopSelection) {
+  return JSON.stringify([shop.details, shopPhotoInputs(shop.photos)])
+}
+
+function fillShop(shop: ShopSelection, record: ShopRecord) {
+  const { id, name, address, city, status, poiId } = record
+  Object.assign(shop, { name, address, city, existing: { id, name, address, city, status, poiId, hasCover: Boolean(record.coverImageId) } })
+  shop.details = shopDetails(record)
+  shop.photos = record.photos || []
+  shop.updatedAt = record.updatedAt
+  shop.initial = shopSnapshot(shop)
+}
+
+function linkShop(shop: VisitShopChoice, record?: ShopRecord) {
+  if (shops.value.some((item) => item.existing?.id === shop.id || (shop.poiId && item.point?.id === shop.poiId))) {
+    error.value = '这家门店已关联'
+    return
+  }
+  if (shops.value.length >= 12) { error.value = '最多关联 12 家门店'; return }
+  const selection: ShopSelection = { key: shop.id, name: shop.name, address: shop.address, city: shop.city, existing: shop, photos: [] }
+  if (record) fillShop(selection, record)
+  shops.value.push(selection)
+  showShopSearch.value = false
+}
+
+async function loadShopDetails(shop: ShopSelection) {
+  if (!shop.existing || shop.details || shop.loading) return
+  shop.loading = true
+  shop.loadError = ''
+  try { fillShop(shop, await api<ShopRecord>('adminRecord', { section: 'shops', id: shop.existing.id })) }
+  catch (failure) { shop.loadError = errorMessage(failure) }
+  finally { shop.loading = false }
+}
+
+function toggleShopDetails(shop: ShopSelection) {
+  editingShopKey.value = editingShopKey.value === shop.key ? '' : shop.key
+  if (editingShopKey.value) void loadShopDetails(shop)
+}
+
+function setShopField(shop: ShopSelection, name: string, value: string | boolean) {
+  if (shop.details) Object.assign(shop.details, { [name]: value })
+}
+
+function shopEdited(shop: ShopSelection) { return !!shop.details && shopSnapshot(shop) !== shop.initial }
+
+function shopStatus(shop: ShopSelection, visitStatus: ContentStatus): ContentStatus {
+  const status = shop.details?.status
+  if (status && status !== 'follow') return status
+  const existing = shop.existing?.status ?? 'draft'
+  return existing === 'draft' && visitStatus === 'published' ? 'published' : existing
+}
+
+function shopInput(shop: ShopSelection) {
+  if (!shop.details || !shopEdited(shop)) return { id: shop.existing?.id }
+  const { status, ...fields } = shop.details
+  const details = { ...fields, status: status === 'follow' ? undefined : status }
+  const photos = shopPhotoInputs(shop.photos)
+  if (shop.existing) return { id: shop.existing.id, updatedAt: shop.updatedAt, details, photos }
+  return { ...shop.point, id: undefined, poiId: shop.point?.id, ...details, photos }
+}
+async function selectPoint(point: Poi) {
+  if (selectingShop.value) return
+  if (!point.city) { error.value = '请限定城市后重新选择该门店'; return }
+  selectingShop.value = true
+  error.value = ''
+  try {
+    const existing = await api<VisitShopChoice | null>('adminMatchPoi', { poiId: point.id, name: point.name, address: point.address, city: point.city })
+    if (existing) { linkShop(existing); return }
+    if (shops.value.some((item) => item.point?.id === point.id || item.existing?.poiId === point.id)) {
+      error.value = '这家门店已关联'
+      return
+    }
+    if (shops.value.length >= 12) { error.value = '最多关联 12 家门店'; return }
+    const details = shopDetails({ category: point.category, phone: (point.phone || '').split(/[;,，、]/)[0] })
+    shops.value.push({ key: point.id, name: point.name, address: point.address, city: point.city, point, photos: [], details })
+    editingShopKey.value = point.id
+    showShopSearch.value = false
+  } catch (failure) { error.value = errorMessage(failure) }
+  finally { selectingShop.value = false }
+}
+
+async function upload(role: 'video' | 'avatar' | 'shop', paths: string[], shop?: ShopSelection) {
+  if (uploading.value || !paths.length) return
+  uploading.value = shop?.key || role
+  error.value = ''
+  try {
+    if (role === 'shop' && shop) {
+      for (const path of paths) shop.photos.push(await uploadShopPhoto(path))
+    } else if (role === 'video') {
+      const image = await uploadCover(paths[0], 'video')
+      video.value.coverUploadId = image.id
+      video.value.coverBv = ''
+      cover.value = image.url
+    } else if (role === 'avatar') {
+      const image = await uploadCover(paths[0], 'avatar')
+      newBlogger.value.avatarUploadId = image.id
+      avatar.value = image.url
+    }
+  } catch (failure) {
+    if (!String((failure as { errMsg?: string })?.errMsg || '').includes('cancel')) error.value = errorMessage(failure)
+  } finally { uploading.value = '' }
+}
+async function loadBiliCover(info: BiliVideoInfo) {
+  if (uploading.value || video.value.coverUploadId) return
+  if (!info.coverUrl) { sourceNotice.value = 'B站未提供封面，可以从相册上传'; return }
+  uploading.value = 'video'
+  try {
+    const image = await api<{ id: string; url: string }>('adminBiliCover', { bv: info.bv, url: info.coverUrl })
+    if (metadata.value !== info) return
+    video.value.coverUploadId = image.id
+    video.value.coverBv = info.bv
+    cover.value = image.url || info.coverUrl
+  } catch (failure) {
+    if (metadata.value === info) sourceNotice.value = errorMessage(failure)
+  }
+  finally { uploading.value = '' }
+}
+async function load() {
+  loading.value = true
+  error.value = ''
+  try {
+    const item = await api<VideoForm>('adminRecord', { section: 'videos', id: entryId })
+    video.value = { ...item, platform: String(displayPlatform(item.platform) || '') }
+    cover.value = item.coverUrl || ''
+    const [person, records] = await Promise.all([
+      item.bloggerId ? api<VisitBloggerChoice>('adminRecord', { section: 'bloggers', id: item.bloggerId }) : undefined,
+      Promise.all((item.shopIds || []).map((id) => api<ShopRecord>('adminRecord', { section: 'shops', id }))),
+    ])
+    if (person) chooseBlogger(person)
+    shops.value = []
+    records.forEach((shop) => linkShop({ ...shop, hasCover: Boolean(shop.coverImageId) }, shop))
+  } catch (failure) { error.value = errorMessage(failure) }
+  finally { loading.value = false }
+}
+
+async function save(status: ContentStatus) {
+  if (saving.value || uploading.value || selectingShop.value || checking.value || loadingShops.value) return
+  error.value = ''
+  if (!video.value.sourceUrl.trim() || !video.value.platform) { error.value = '请填写原视频链接或BV号，并选择平台'; return }
+  if (status !== 'archived' && isBili.value && !duplicate.value && (!metadata.value || !video.value.coverUploadId)) {
+    const source = video.value.sourceUrl
+    await checkSource()
+    if (video.value.sourceUrl !== source && metadata.value?.sourceUrl !== video.value.sourceUrl) return
+  }
+  if (duplicate.value) { error.value = '请打开已录入的视频'; return }
+  if (status === 'published') {
+    if (!video.value.title.trim() || !video.value.coverUploadId) { error.value = '请填写视频标题并添加封面'; return }
+    if ((!blogger.value && !addBlogger.value) || blogger.value?.status === 'archived') { error.value = '请选择可公开的博主'; return }
+    if (!shops.value.length) { error.value = '请关联至少一家门店'; return }
+    const unpublished = shops.value.find((shop) => shopStatus(shop, status) !== 'published')
+    if (unpublished) { error.value = '请将「' + unpublished.name + '」的发布状态设为已发布'; return }
+  }
+  const missingPhoto = shops.value.find((shop) => shopStatus(shop, status) === 'published' && (status === 'published' || shopEdited(shop)) &&
+    !(shop.details ? shop.photos.length : shop.existing?.hasCover))
+  if (missingPhoto) { error.value = '请为「' + missingPhoto.name + '」添加门店照片'; return }
+  if (addBlogger.value && (!newBlogger.value.name.trim() || !newBlogger.value.platform)) {
+    error.value = '请填写新博主的昵称和主要平台，或先收起新增博主'
+    return
+  }
+  saving.value = true
+  try {
+    const addedBlogger = addBlogger.value && !blogger.value
+    const changedShops = shops.value.some((shop) => shopEdited(shop) || (status === 'published' && shop.existing?.status === 'draft'))
+    await api('adminSaveVisit', { requestId: submitId, video: { ...video.value, status, visitDate: sourcePublicationDate.value || video.value.visitDate }, shops: shops.value.map(shopInput),
+      blogger: blogger.value ? { id: blogger.value.id } : addedBlogger ? newBlogger.value : null })
+    markSectionsChanged('videos')
+    if (addedBlogger) markSectionsChanged('bloggers')
+    if (changedShops) markSectionsChanged('shops')
+    wx.navigateBack()
+  } catch (failure) {
+    error.value = errorMessage(failure)
+    if (error.value.includes('该视频已录入')) await checkDuplicate(true)
+  } finally { saving.value = false }
+}
+function archive() {
+  wx.showModal({ title: '下架探店视频', content: '下架后，公众将无法查看这条视频。', success: ({ confirm }) => { if (confirm) void save('archived') } })
+}
+
+onLoad((query) => {
+  entryId = query?.id || ''
+  submitId = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2)
+  if (entryId) { wx.setNavigationBarTitle({ title: '编辑探店' }); void load() }
+})
+</script>
+
+<template>
+  <view class="content-shell visit-page">
+    <view v-if="loading" class="state"><up-loading-icon text="加载探店资料…" /></view>
+    <view v-else-if="entryId && !video.id" class="visit-load-error"><up-alert type="error" :description="error" show-icon /><AppButton size="small" variant="secondary" @click="load()">重试</AppButton></view>
+    <template v-else>
+      <scroll-view scroll-y class="visit-scroll">
+        <view class="visit-form">
+          <view class="visit-section">
+            <text class="section-title">探店视频</text>
+            <up-form :model="video" label-position="top" label-width="100%" :label-style="formLabel">
+              <OpsField :field="sourcePlatformField" :model-value="video.platform" @update:model-value="setVideoField('platform', $event)" />
+              <up-form-item label="原视频" prop="sourceUrl">
+                <view class="source-row">
+                  <up-input v-model="video.sourceUrl" class="source-input" clearable :placeholder="isBili ? '粘贴B站视频链接或BV号' : '粘贴原视频链接'"
+                    confirm-type="search" :maxlength="1200" @confirm="checkSource" />
+                  <AppButton variant="secondary" size="small" :loading="checking" :disabled="checking || !video.sourceUrl.trim()" @click="checkSource">{{ isBili ? '读取资料' : '查重' }}</AppButton>
+                </view>
+              </up-form-item>
+              <up-alert v-if="sourceNotice" type="warning" :description="sourceNotice" show-icon />
+              <view v-if="duplicate" class="visit-selection"><view><text>已录入</text><text class="micro">{{ duplicate.title }}</text></view><AppButton variant="secondary" size="small" @click="openDuplicate">打开原记录</AppButton></view>
+              <text v-if="metadata?.author" class="visit-notice">B站 UP 主 · {{ metadata.author }}</text>
+              <up-form-item v-if="sourcePublicationDate" label="视频发布日期" prop="visitDate">
+                <text>{{ sourcePublicationDate }}</text>
+              </up-form-item>
+              <OpsField v-else :field="publicationDateField" :model-value="video.visitDate" @update:model-value="setVideoField('visitDate', $event)" />
+              <OpsField v-for="field in mainVideoFields" :key="field.name" :field="field"
+                :model-value="video[field.name as keyof VideoForm]" @update:model-value="setVideoField(field.name, $event)" />
+              <view class="visit-actions media-actions">
+                <up-image v-if="cover" :src="cover" mode="aspectFill" width="190rpx" height="130rpx" radius="14rpx" />
+                <PhotoPicker :remaining="1" :label="cover ? '更换封面' : '上传封面'" :disabled="!!uploading || checking"
+                  :loading="uploading === 'video'" @select="upload('video', $event)" @error="error = $event" />
+              </view>
+              <AppButton size="small" variant="quiet" :icon="showMore ? 'arrow-up' : 'arrow-down'" @click="showMore = !showMore">{{ showMore ? '收起更多设置' : '更多设置' }}</AppButton>
+              <template v-if="showMore">
+                <view v-if="metadata" class="visit-notice">
+                  <view>{{ [metadata.bv, metadata.category].filter(Boolean).join(' · ') }}</view>
+                  <view v-if="videoStats.length" class="visit-stats"><text v-for="stat in videoStats" :key="stat.label">{{ stat.label }} {{ stat.value }}</text></view>
+                </view>
+                <OpsField v-for="field in extraVideoFields" :key="field.name" :field="field"
+                  :model-value="video[field.name as keyof VideoForm]" @update:model-value="setVideoField(field.name, $event)" />
+              </template>
+            </up-form>
+          </view>
+
+          <view class="visit-section">
+            <text class="section-title">博主</text>
+            <view v-if="blogger" class="visit-selection">
+              <view><text>{{ blogger.name }}</text><text class="micro">{{ blogger.platform }}{{ blogger.status === 'archived' ? ' · 已撤回' : '' }}</text></view>
+              <AppButton size="small" variant="quiet" @click="blogger = undefined">更换</AppButton>
+            </view>
+            <template v-else-if="addBlogger">
+              <up-form :model="newBlogger" label-position="top" label-width="100%" :label-style="formLabel">
+                <OpsField v-for="field in bloggerFields" :key="field.name" :field="field"
+                  :model-value="newBlogger[field.name as keyof typeof newBlogger]" @update:model-value="setBloggerField(field.name, $event)" />
+              </up-form>
+              <view class="visit-actions media-actions">
+                <up-avatar v-if="avatar" :src="avatar" :size="46" />
+                <PhotoPicker :remaining="1" label="上传头像" :disabled="!!uploading" :loading="uploading === 'avatar'"
+                  @select="upload('avatar', $event)" @error="error = $event" />
+                <AppButton variant="secondary" size="small" @click="addBlogger = false">选择已有博主</AppButton>
+              </view>
+            </template>
+            <template v-else>
+              <AppSearch :model-value="bloggerQuery" placeholder="搜索已有博主" action-text="搜索"
+                @update:model-value="updateBloggerQuery" @submit="searchBloggers()" />
+              <up-loading-icon v-if="bloggerLoading && !bloggers.length" text="正在搜索" class="visit-notice" />
+              <up-cell v-for="person in bloggers" :key="person.id" :title="person.name" :label="person.platform"
+                :value="metadata?.authorProfile && person.profile === metadata.authorProfile ? '同一B站账号' : ''" is-link @click="chooseBlogger(person)" />
+              <up-empty v-if="bloggerSearched && !bloggers.length" mode="search" text="没有匹配的博主" icon-size="28" />
+              <view class="visit-actions">
+                <AppButton v-if="bloggerNext !== null" size="small" variant="quiet" :loading="bloggerLoading" @click="searchBloggers(true)">加载更多</AppButton>
+                <AppButton variant="secondary" icon="plus" size="small" @click="startBlogger">新增博主</AppButton>
+              </view>
+            </template>
+          </view>
+
+          <view class="visit-section">
+            <view class="visit-heading"><text class="section-title">关联门店</text><AppButton v-if="!showShopSearch" size="small" variant="secondary" icon="plus" @click="showShopSearch = true">添加门店</AppButton></view>
+            <view v-for="(shop, index) in shops" :key="shop.key" class="visit-shop">
+              <view class="visit-selection">
+                <view><text>{{ shop.name }}</text><text class="micro">{{ [shop.city, shop.address].filter(Boolean).join(' · ') }}</text></view>
+                <AppButton size="small" variant="quiet" :disabled="saving || !!uploading" @click="shops.splice(index, 1)">移除</AppButton>
+              </view>
+              <AppButton size="small" variant="secondary" :disabled="saving"
+                :icon="editingShopKey === shop.key ? 'arrow-up' : 'arrow-down'" @click="toggleShopDetails(shop)">
+                {{ editingShopKey === shop.key ? '收起门店资料' : '编辑门店资料' }}
+              </AppButton>
+              <view v-if="editingShopKey === shop.key" class="visit-shop-details">
+                <up-loading-icon v-if="shop.loading" text="正在读取门店资料" />
+                <template v-else-if="shop.loadError">
+                  <up-alert type="error" :description="shop.loadError" show-icon />
+                  <AppButton size="small" variant="secondary" @click="loadShopDetails(shop)">重试</AppButton>
+                </template>
+                <OpsShopForm v-else-if="shop.details" embedded :form="shop.details" v-model:checks="shop.details.checks" v-model:photos="shop.photos"
+                  :uploading="uploading === shop.key" :disabled="saving || (!!uploading && uploading !== shop.key)"
+                  @field="(name, value) => setShopField(shop, name, value)" @upload="upload('shop', $event, shop)" @error="error = $event" />
+              </view>
+            </view>
+            <VisitShopPicker v-if="showShopSearch" @existing="linkShop" @new-point="selectPoint" />
+          </view>
+        </view>
+      </scroll-view>
+
+      <view class="visit-footer">
+        <up-alert v-if="error" class="visit-error" type="error" :description="error" show-icon />
+        <view class="visit-actions">
+          <AppButton v-if="video.status !== 'published'" class="footer-button" variant="secondary" :disabled="saving || !!uploading || loadingShops" @click="save('draft')">保存草稿</AppButton>
+          <AppButton v-else class="footer-button" variant="secondary" :disabled="saving || !!uploading || loadingShops" @click="archive">下架</AppButton>
+          <AppButton class="footer-button" :loading="saving" :disabled="saving || !!uploading || loadingShops" @click="save('published')">{{ video.status === 'published' ? '保存修改' : '发布' }}</AppButton>
+        </view>
+      </view>
+    </template>
+  </view>
+</template>
+
+<style scoped>
+.visit-page { display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+.visit-scroll { flex: 1; height: 0; min-height: 0; }
+.visit-form { padding: 24rpx 24rpx 8rpx; }
+.visit-section { margin-bottom: 18rpx; padding: 24rpx; background: var(--surface); border: 1px solid var(--line); border-radius: 22rpx; }
+.visit-section .section-title { display: block; margin-bottom: 17rpx; }
+.visit-heading, .visit-selection { display: flex; align-items: center; justify-content: space-between; gap: 12rpx; }
+.visit-heading .section-title { margin: 0; }
+.visit-selection, .visit-shop { margin: 12rpx 0; padding: 13rpx; background: var(--paper); border-radius: 12rpx; }
+.visit-shop .visit-selection { padding: 0; margin: 0 0 14rpx; }
+.visit-selection text { display: block; }
+.source-row, .visit-actions { display: flex; gap: 12rpx; align-items: center; }
+.source-row { width: 100%; }
+.source-input { flex: 1; min-width: 0; }
+.visit-actions { flex-wrap: wrap; margin-top: 14rpx; }
+.media-actions { margin-bottom: 16rpx; }
+.visit-shop-details { margin-top: 13rpx; }
+.visit-notice { display: block; margin: 8rpx 0 14rpx; font-size: 24rpx; color: var(--muted); }
+.visit-stats { display: flex; flex-wrap: wrap; gap: 8rpx 18rpx; margin-top: 8rpx; }
+.visit-footer { flex: none; background: var(--paper); border-top: 2rpx solid var(--line); padding: 11rpx 24rpx calc(16rpx + env(safe-area-inset-bottom)); }
+.visit-footer .visit-actions { margin: 0; }
+.footer-button { flex: 1; }
+.visit-error { display: block; margin-bottom: 10rpx; }
+.visit-load-error { padding: 24rpx; }
+</style>

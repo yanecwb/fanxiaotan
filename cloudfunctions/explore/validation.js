@@ -40,6 +40,12 @@ function day(value, label) {
   return value
 }
 
+function chinaDate(value) {
+  if (typeof value !== 'string') return ''
+  const local = new Date(Date.parse(value) + 8 * 60 * 60 * 1000)
+  return Number.isFinite(local.getTime()) && local.getUTCFullYear() <= 9999 ? local.toISOString().slice(0, 10) : ''
+}
+
 function page(input, limit = 20) {
   const offset = input.cursor ?? 0
   if (!Number.isSafeInteger(offset) || offset < 0 || offset > 10000) fail('分页参数无效')
@@ -51,4 +57,4 @@ function nameKey(value) { return value.normalize('NFKC').toLowerCase().replace(/
 function mustFind(record, label) { return record || fail(label + '已下架或不存在', 'NOT_FOUND') }
 const contentStates = ['draft', 'published', 'archived']
 
-module.exports = { AppError, fail, text, required, oneOf, number, url, day, page, idFor, nameKey, mustFind, contentStates }
+module.exports = { AppError, fail, text, required, oneOf, number, url, day, chinaDate, page, idFor, nameKey, mustFind, contentStates }

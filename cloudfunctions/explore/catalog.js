@@ -1,5 +1,5 @@
 const { randomInt } = require('node:crypto')
-const { fail, text, required, number, page, oneOf, idFor, nameKey, mustFind } = require('./validation')
+const { fail, text, required, number, page, oneOf, idFor, nameKey, mustFind, chinaDate } = require('./validation')
 const { readyShop, readyBlogger, validOffer } = require('./operations')
 const { geocode } = require('./tencent-location')
 
@@ -44,8 +44,9 @@ function publicBlogger({ id, name, platform, bio, avatarFileId }, urls) {
 function publicShop({ id, name, city, cityCode, category, address, lat, lng, avgPrice, verifyStatus }, cover = '') {
   return { id, name, city, cityCode, category, address, lat, lng, avgPrice, verifyStatus, photo: cover }
 }
-function publicVideo({ id, title, platform, summary, visitDate, publishedAt, coverFileId }, urls, blogger) {
-  return { id, title, platform, summary, visitDate: visitDate || publishedAt?.slice(0, 10) || '', cover: urls[coverFileId] || '', blogger }
+function publicVideo({ id, title, platform, summary, visitDate, bilibili, coverFileId }, urls, blogger) {
+  return { id, title, platform, summary, visitDate: chinaDate(bilibili?.publishedAt) || visitDate || '',
+    cover: urls[coverFileId] || '', coverFileId, blogger }
 }
 
 async function shopGraph(repo, shops, bloggerId) {

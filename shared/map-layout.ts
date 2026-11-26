@@ -2,11 +2,44 @@ import type { Bounds } from './domain'
 
 export interface Rectangle { left: number; top: number; right: number; bottom: number }
 export interface Anchor { id: number; x: number; y: number; selected?: boolean }
+export interface Camera { lat: number; lng: number; zoom: number }
 
 function mercatorLatitude(latitude: number) {
   const limit = 85.05112878
   const radians = Math.max(-limit, Math.min(limit, latitude)) * Math.PI / 180
   return Math.asinh(Math.tan(radians))
+}
+
+export function cameraStops(from: Camera, to: Camera): Camera[] {
+  const panning = Math.hypot(from.lat - to.lat, from.lng - to.lng) > 0.00001
+  if (!panning || Math.abs(from.zoom - to.zoom) <= 0.05) return [to]
+  return [to.zoom > from.zoom ? { ...to, zoom: from.zoom } : { ...from, zoom: to.zoom }, to]
+}
+
+function geographicLatitude(mercator: number) {
+  return Math.atan(Math.sinh(mercator)) * 180 / Math.PI
+}
+
+export function viewportCamera(bounds: Bounds, zoom: number): Camera {
+  return {
+    lat: geographicLatitude((mercatorLatitude(bounds.north) + mercatorLatitude(bounds.south)) / 2),
+    lng: (bounds.west + bounds.east) / 2,
+    zoom,
+  }
+}
+
+export function cameraFrame(bounds: Bounds, zoom: number, target: Camera) {
+  const ratio = 2 ** (zoom - target.zoom)
+  const latitudeSpan = (mercatorLatitude(bounds.north) - mercatorLatitude(bounds.south)) * ratio / 2
+  const longitudeSpan = (bounds.east - bounds.west) * ratio / 2
+  const latitude = mercatorLatitude(target.lat)
+  const west = target.lng - longitudeSpan
+  const east = target.lng + longitudeSpan
+  if (latitudeSpan <= 0 || longitudeSpan <= 0 || west < -180 || east > 180) return
+  return [
+    { latitude: geographicLatitude(latitude - latitudeSpan), longitude: west },
+    { latitude: geographicLatitude(latitude + latitudeSpan), longitude: east },
+  ]
 }
 
 export function projectMapPoint(lat: number, lng: number, bounds: Bounds, width: number, height: number) {

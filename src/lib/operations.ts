@@ -10,9 +10,6 @@ export const sections = [
 ] as const
 
 export type Section = typeof sections[number]['key']
-export function controlValue<T>(event: unknown): T {
-  return (event as { detail: { value: T } }).detail.value
-}
 
 export const taskStates: { key: TaskStatus; label: string }[] = [
   { key: 'pending', label: '待处理' }, { key: 'working', label: '处理中' }, { key: 'done', label: '已处理' },

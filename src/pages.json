@@ -1,14 +1,25 @@
 {
+  "easycom": {
+    "autoscan": true,
+    "custom": {
+      "^up-(.*)": "uview-plus/components/u-$1/u-$1.vue",
+      "^u--(.*)": "uview-plus/components/u-$1/u-$1.vue",
+      "^u-([^-].*)": "uview-plus/components/u-$1/u-$1.vue"
+    }
+  },
   "pages": [
-    { "path": "pages/map/index", "style": { "navigationStyle": "custom" } },
+    { "path": "pages/map/index", "style": { "navigationStyle": "custom", "enablePullDownRefresh": false } },
+    { "path": "pages/bloggers/index", "style": { "navigationBarTitleText": "全部博主", "disableScroll": true } },
     { "path": "pages/search/index", "style": { "navigationBarTitleText": "搜索" } },
     { "path": "pages/shop/index", "style": { "navigationBarTitleText": "门店详情" } },
     { "path": "pages/blogger/index", "style": { "navigationBarTitleText": "探店博主" } },
     { "path": "pages/video/index", "style": { "navigationBarTitleText": "探店视频" } },
     { "path": "pages/profile/index", "style": { "navigationBarTitleText": "个人中心" } },
+    { "path": "pages/profile/editor", "style": { "navigationBarTitleText": "编辑资料" } },
     { "path": "pages/submit/index", "style": { "navigationBarTitleText": "信息反馈" } },
-    { "path": "pages/ops/index", "style": { "navigationBarTitleText": "运营管理" } },
-    { "path": "pages/ops/editor", "style": { "navigationBarTitleText": "运营编辑" } }
+    { "path": "pages/ops/index", "style": { "navigationBarTitleText": "运营管理", "enablePullDownRefresh": true } },
+    { "path": "pages/ops/editor", "style": { "navigationBarTitleText": "运营编辑" } },
+    { "path": "pages/ops/visit", "style": { "navigationBarTitleText": "录入探店" } }
   ],
   "globalStyle": {
     "navigationBarTextStyle": "black",

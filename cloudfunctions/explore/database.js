@@ -1,7 +1,7 @@
 const collections = Object.freeze({
   shops: 'shops', images: 'shop_images', bloggers: 'bloggers', videos: 'videos', links: 'video_shops',
   comments: 'comments', offers: 'group_buy_offers', tasks: 'operation_tasks', logs: 'audit_logs',
-  operators: 'operators', settings: 'settings', uploads: 'media_uploads',
+  operators: 'operators', settings: 'settings', uploads: 'media_uploads', profiles: 'user_profiles',
 })
 
 const indexes = {

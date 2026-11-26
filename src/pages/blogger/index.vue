@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import { onLoad, onReachBottom } from '@dcloudio/uni-app'
 import type { Blogger, Video } from '../../../shared/domain'
+import AppButton from '../../components/AppButton.vue'
 import CreatorAvatar from '../../components/CreatorAvatar.vue'
 import VideoCard from '../../components/VideoCard.vue'
 import { api, errorMessage } from '../../lib/api'
@@ -45,16 +46,20 @@ onReachBottom(() => { void load() })
 
 <template>
   <view class="content-shell profile-page">
-    <view v-if="!profile" class="state"><view>{{ error || '加载博主…' }}</view><button v-if="error" class="button secondary" @click="load">重试</button></view>
+    <view v-if="!profile" class="state">
+      <up-loading-icon v-if="!error" text="加载博主…" />
+      <template v-else><up-alert type="error" :description="error" show-icon /><AppButton class="map-link" variant="secondary" @click="load">重试</AppButton></template>
+    </view>
     <template v-else>
       <view class="profile-header">
         <view class="identity"><CreatorAvatar :blogger="profile" /><view><text class="profile-name">{{ profile.name }}</text><text class="platform">{{ profile.platform }}</text></view></view>
         <text v-if="profile.bio" class="bio">{{ profile.bio }}</text>
-        <view v-if="cities.length" class="city-list"><text v-for="city in cities" :key="city">{{ city }}</text></view>
-        <button class="button map-link" @click="showMap">查看探店地图</button>
+        <view v-if="cities.length" class="city-list"><up-tag v-for="city in cities" :key="city" :text="city" size="mini" shape="circle" bg-color="#e6efe2" border-color="#e6efe2" color="#164b39" /></view>
+        <AppButton class="map-link" variant="quiet" icon="map" @click="showMap">查看探店地图</AppButton>
       </view>
       <view class="video-list"><text class="section-title">探店视频</text><view class="video-grid"><VideoCard v-for="video in videos" :key="video.id" :video="video"/></view>
-        <view v-if="!videos.length" class="state">暂无已发布视频</view><button v-else-if="cursor !== null" class="button quiet more" @click="load">{{ busy ? '加载中…' : error || '查看更多' }}</button>
+        <up-empty v-if="!videos.length" mode="list" text="暂无已发布视频" icon-size="45" />
+        <up-loadmore v-else-if="cursor !== null" :status="busy ? 'loading' : 'loadmore'" :loadmore-text="error || '查看更多'" @loadmore="load" />
       </view>
     </template>
   </view>
@@ -69,9 +74,7 @@ onReachBottom(() => { void load() })
 .platform, .bio { display: block; margin-top: 8rpx; color: #dfeadc; font-size: 26rpx; }
 .bio { margin-top: 16rpx; line-height: 1.5; }
 .city-list { display: flex; flex-wrap: wrap; gap: 9rpx; margin-top: 15rpx; }
-.city-list text { border: 1px solid #8da991; border-radius: 90rpx; font-size: 22rpx; padding: 4rpx 14rpx; }
-.map-link { margin-top: 25rpx; background: #e6efe2; color: #164b39; }
+.map-link { display: block; margin-top: 22rpx; }
 .video-list { margin-top: 27rpx; }
 .video-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13rpx; margin-top: 14rpx; }
-.more { margin-top: 20rpx; }
 </style>

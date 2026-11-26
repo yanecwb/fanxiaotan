@@ -2,11 +2,13 @@ import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { Readable } from 'node:stream'
 import test from 'node:test'
-import { placeCovers, projectMapPoint } from '../shared/map-layout.ts'
+import { cameraFrame, cameraStops, placeCovers, projectMapPoint, viewportCamera } from '../shared/map-layout.ts'
 import { catalog } from '../cloudfunctions/explore/catalog.js'
 import { operations } from '../cloudfunctions/explore/operations.js'
+import { profiles } from '../cloudfunctions/explore/profiles.js'
 import { createMedia } from '../cloudfunctions/explore/media.js'
 import { poi } from '../cloudfunctions/explore/tencent-location.js'
+import { normalizedSource, videoInfo } from '../cloudfunctions/explore/bilibili.js'
 
 function memory() {
   let state = {}
@@ -34,7 +36,22 @@ function memory() {
       point(lng, lat) { return { lng, lat } },
       async transaction(work) {
         const staged = structuredClone(read())
-        const result = await work(repository(() => staged, () => {}))
+        const transaction = repository(() => staged, () => {})
+        let busy = false
+        const guarded = { ...transaction }
+        for (const method of ['get', 'put', 'remove']) {
+          guarded[method] = async (...args) => {
+            if (busy) throw new Error('TransactionBusy')
+            busy = true
+            try {
+              await new Promise((resolve) => setImmediate(resolve))
+              return await transaction[method](...args)
+            } finally {
+              busy = false
+            }
+          }
+        }
+        const result = await work(guarded)
         apply(staged)
         return result
       },
@@ -58,7 +75,7 @@ function fixture() {
 
 const photo = (name) => ({ uploadId: 'shop-' + name, thumbUploadId: 'thumb-' + name })
 const shopFields = { city: '成都', cityCode: '510100', name: '巷口面馆', address: '中心路 1 号', lat: 30.65, lng: 104.06, status: 'published', photos: [photo('cover'), photo('inside')] }
-const bloggerFields = { name: '食记', platform: '抖音', status: 'active', ownContent: true }
+const bloggerFields = { name: '食记', platform: '抖音', status: 'active' }
 
 async function published(context) {
   const first = await operations.adminSaveShop(shopFields, context)
@@ -67,7 +84,7 @@ async function published(context) {
   const nextAuthor = await operations.adminSaveBlogger({ ...bloggerFields, name: '饭点' }, context)
   const videoFields = { title: '两家店一起吃', bloggerId: author.id, platform: 'B 站', sourceUrl: 'https://example.com/video', coverUploadId: 'video-cover', shopIds: [first.id, second.id, first.id], status: 'published' }
   const firstVideo = await operations.adminSaveVideo(videoFields, context)
-  const secondVideo = await operations.adminSaveVideo({ ...videoFields, bloggerId: nextAuthor.id, title: '巷口面馆试吃', shopIds: [first.id] }, context)
+  const secondVideo = await operations.adminSaveVideo({ ...videoFields, sourceUrl: 'https://example.com/second-video', bloggerId: nextAuthor.id, title: '巷口面馆试吃', shopIds: [first.id] }, context)
   return { first, second, author, nextAuthor, firstVideo, secondVideo }
 }
 
@@ -78,6 +95,132 @@ test('发布门店需要封面，视频草稿也需要原片链接', async () =>
   assert.equal((await context.repo.get('shops', shop.id)).coverImageId, '')
   await assert.rejects(operations.adminSaveVideo({ title: '缺原片', status: 'draft' }, context), /原视频链接/)
   assert.equal(await context.repo.total('videos'), 0)
+})
+
+test('统一录入可先建草稿，再一次发布视频、博主、门店及关联', async () => {
+  const context = fixture()
+  const { repo } = context
+  const bv = 'BV17x411w7KC'
+  const draft = await operations.adminSaveVisit({ requestId: 'draft', video: { status: 'draft', sourceUrl: bv }, shops: [] }, context)
+  const draftVideo = await repo.get('videos', draft.id)
+  assert.equal(draftVideo.status, 'draft')
+  const shop = await operations.adminSaveShop({ ...shopFields, status: 'draft', poiId: 'old-point' }, context)
+  const visit = {
+    requestId: 'publish',
+    video: { ...draftVideo, status: 'published', title: '两家面馆', coverUploadId: 'video-cover' },
+    blogger: { ...bloggerFields, platform: '哔哩哔哩', profile: 'https://space.bilibili.com/123/' },
+    shops: [{ id: shop.id }, { ...shopFields, name: '第二家店', address: '中心路 2 号', poiId: 'new-point',
+      category: '面馆', phone: '028-12345678', hours: '10:30–23:00', avgPrice: '38.5', checks: [true, false, true, true], photos: [] }],
+  }
+  await assert.rejects(operations.adminSaveVisit(visit, context), /至少一张图片/)
+  assert.equal(await repo.total('bloggers'), 0)
+  assert.equal(await repo.total('shops'), 1)
+  assert.equal(await repo.total('links'), 0)
+  assert.equal((await repo.get('shops', shop.id)).status, 'draft')
+  visit.shops[1].photos = [photo('second-shop')]
+  assert.deepEqual(await operations.adminSaveVisit(visit, context), draft)
+  assert.deepEqual(await operations.adminSaveVisit(visit, context), draft)
+  assert.equal(await repo.total('bloggers'), 1)
+  assert.equal(await repo.total('shops'), 2)
+  assert.equal(await repo.total('videos'), 1)
+  assert.equal(await repo.total('links'), 2)
+  assert.equal((await catalog.getVideo({ id: draft.id }, context)).shops.length, 2)
+  const newShop = await operations.adminMatchPoi({ poiId: 'new-point' }, context)
+  assert.equal(newShop.name, '第二家店')
+  const savedShop = await operations.adminRecord({ section: 'shops', id: newShop.id }, context)
+  assert.deepEqual([savedShop.category, savedShop.phone, savedShop.hours, savedShop.avgPrice], ['面馆', '028-12345678', '10:30–23:00', 38.5])
+  assert.deepEqual(savedShop.checks, [true, false, true, true])
+  assert.equal(savedShop.verifyStatus, 'verified')
+  const source = 'https://m.bilibili.com/video/' + bv + '/?share_source=copy_web'
+  assert.equal((await operations.adminFindVisit({ source }, context)).id, draft.id)
+  await assert.rejects(operations.adminSaveVisit({ requestId: 'duplicate', video: { status: 'draft', sourceUrl: source }, shops: [] }, context), /已录入/)
+  await assert.rejects(operations.adminSaveBlogger({ ...visit.blogger, profile: 'https://space.bilibili.com/123?share=1' }, context), /博主已收录/)
+})
+
+test('探店草稿同步更新已有门店，保留未编辑的照片并检查门店版本', async () => {
+  const context = fixture()
+  const { id } = await operations.adminSaveShop({ ...shopFields, poiId: 'known-point', category: '简餐' }, context)
+  const original = await operations.adminRecord({ section: 'shops', id }, context)
+  context.now = '2026-11-24T02:00:00.000Z'
+  const visit = {
+    requestId: 'shop-details', video: { status: 'draft', platform: '抖音', sourceUrl: 'https://example.com/visit-one' },
+    shops: [{ id, updatedAt: original.updatedAt, details: {
+      category: '面馆', phone: '028-12345678', hours: '18:00–02:00', avgPrice: '36', checks: [true, true, true, false], verifyStatus: 'suspect',
+    } }],
+  }
+  await operations.adminSaveVisit(visit, context)
+  const updated = await operations.adminRecord({ section: 'shops', id }, context)
+  assert.deepEqual([updated.category, updated.phone, updated.hours, updated.avgPrice], ['面馆', '028-12345678', '18:00–02:00', 36])
+  assert.deepEqual(updated.checks, [true, true, true, false])
+  assert.equal(updated.verifyStatus, 'suspect')
+  assert.equal(updated.status, 'published')
+  assert.deepEqual(updated.photos, original.photos)
+  await assert.rejects(operations.adminSaveVisit({ ...visit, requestId: 'stale', video: { ...visit.video, sourceUrl: 'https://example.com/visit-two' } }, context), /已有新修改/)
+
+  const { photos } = await operations.adminRecord({ section: 'shops', id }, context)
+  await operations.adminSaveVisit({ ...visit, requestId: 'draft-and-reorder', video: { ...visit.video, sourceUrl: 'https://example.com/visit-three' },
+    shops: [{ id, updatedAt: updated.updatedAt, details: { status: 'draft' }, photos: [...photos].reverse() }] }, context)
+  const draft = await operations.adminRecord({ section: 'shops', id }, context)
+  assert.equal(draft.status, 'draft')
+  assert.deepEqual(draft.photos, [...photos].reverse())
+  assert.equal(draft.hours, '18:00–02:00')
+})
+
+test('B站短链接与BV号共用视频标识，解析返回公开资料', async () => {
+  const bv = 'BV17x411w7KC'
+  const sourceUrl = 'https://www.bilibili.com/video/' + bv
+  const metadata = await videoInfo({ source: '分享 https://b23.tv/abc123' }, async (url) => {
+    if (url === 'https://b23.tv/abc123') return { statusCode: 302, headers: { location: sourceUrl + '?share=1' } }
+    assert.equal(url, 'https://api.bilibili.com/x/web-interface/view?bvid=' + bv)
+    return { statusCode: 200, body: JSON.stringify({ code: 0, data: {
+      bvid: bv, aid: 170001, cid: 456, title: '视频标题', desc: '视频简介', pic: 'http://i0.hdslb.com/bfs/archive/cover.jpg',
+      tid: 76, tname: '美食', duration: 123, videos: 2, copyright: 1, pubdate: 1700000000, ctime: 1699999999,
+      owner: { mid: 123, name: 'UP主', face: 'http://i0.hdslb.com/bfs/face/author.jpg' },
+      stat: { view: 1234, danmaku: 3, reply: 0, favorite: 15, coin: 1, share: 2, like: 100, evaluation: 'ignored' },
+    } }) }
+  }, '2026-11-25T00:00:00.000Z')
+  assert.deepEqual(metadata, {
+    bv, sourceUrl, title: '视频标题', summary: '视频简介', coverUrl: 'https://i0.hdslb.com/bfs/archive/cover.jpg',
+    author: 'UP主', authorId: 123, authorProfile: 'https://space.bilibili.com/123', authorAvatarUrl: 'https://i0.hdslb.com/bfs/face/author.jpg',
+    aid: 170001, cid: 456, categoryId: 76, category: '美食', durationSeconds: 123, partCount: 2, copyright: 1,
+    publishedAt: '2023-11-14T22:13:20.000Z', submittedAt: '2023-11-14T22:13:19.000Z', fetchedAt: '2026-11-25T00:00:00.000Z',
+    stats: { view: 1234, danmaku: 3, reply: 0, favorite: 15, coin: 1, share: 2, like: 100 },
+  })
+  assert.equal(normalizedSource(sourceUrl + '/?share=1').key, normalizedSource(bv).key)
+})
+
+test('自动导入的B站封面和来源快照随视频保存，编辑时保留同一BV的快照', async () => {
+  const context = fixture()
+  const bv = 'BV17x411w7KC'
+  const otherBv = 'BV1xx411c7m9'
+  const fileId = 'cloud://test-cover'
+  const media = createMedia({
+    async uploadFile({ cloudPath, fileContent }) {
+      assert.match(cloudPath, /^fanxao-media\/video\/.+\.jpg$/)
+      assert.equal(fileContent[0], 255)
+      return { fileID: fileId }
+    },
+  }, context.repo, undefined, () => 'https://images.example/cover.jpg')
+  context.media = media
+  const { id: coverUploadId } = await media.importVideoCover(Buffer.from([255, 216, 255, 225, 0, 24, 0, 0, 0, 0, 0, 0]), context.operator, bv)
+  const input = { sourceUrl: bv, coverUploadId, status: 'draft', title: '运营标题', visitDate: '2026-11-26',
+    bilibili: { bv, title: '原视频标题', publishedAt: '2023-11-14T22:13:20Z', stats: { view: 42, coin: -1 } }, shopIds: [] }
+  const { id } = await operations.adminSaveVisit({ requestId: 'metadata', video: input, shops: [] }, context)
+  const video = await context.repo.get('videos', id)
+  assert.equal(video.title, '运营标题')
+  assert.equal(video.bilibili.title, '原视频标题')
+  assert.deepEqual(video.bilibili.stats, { view: 42 })
+  assert.equal(video.coverFileId, fileId)
+  assert.equal(video.coverBv, bv)
+  assert.equal(video.visitDate, '2023-11-15')
+  const edit = { ...input, id, updatedAt: video.updatedAt, bilibili: undefined, visitDate: undefined }
+  await operations.adminSaveVideo(edit, context)
+  assert.deepEqual((await context.repo.get('videos', id)).bilibili, video.bilibili)
+  assert.equal((await context.repo.get('videos', id)).visitDate, '2023-11-15')
+  await assert.rejects(operations.adminSaveVideo({ ...edit, sourceUrl: otherBv }, context), /重新读取视频封面/)
+  await operations.adminSaveVideo({ ...edit, sourceUrl: otherBv, coverUploadId: '', bilibili: video.bilibili }, context)
+  assert.equal((await context.repo.get('videos', id)).bilibili, undefined)
+  assert.equal((await context.repo.get('videos', id)).visitDate, '')
 })
 
 test('视频两侧关系独立，博主和门店筛选去重', async () => {
@@ -96,6 +239,22 @@ test('视频两侧关系独立，博主和门店筛选去重', async () => {
   assert.equal(detail.videos.length, 2)
   assert.deepEqual(detail.images, ['https://images.example/shop-cover', 'https://images.example/shop-inside'])
   assert.deepEqual((await catalog.getVideo({ id: firstVideo.id }, context)).shops.map(({ id }) => id), [first.id, second.id])
+})
+
+test('门店探店卡片显示来源发布日期，签名失败时仍提供云端封面文件', async () => {
+  const context = fixture()
+  const { first, firstVideo, secondVideo } = await published(context)
+  const row = await context.repo.get('videos', firstVideo.id)
+  await context.repo.put('videos', { ...row, sourceUrl: 'https://www.bilibili.com/video/BV17x411w7KC',
+    visitDate: '2026-11-23', bilibili: { bv: 'BV17x411w7KC', publishedAt: '2023-11-14T22:13:20.000Z' } })
+  context.media.urls = async () => ({})
+  const result = await catalog.getShopDetail({ id: first.id }, context)
+  const imported = result.videos.find(({ id }) => id === firstVideo.id)
+  const undated = result.videos.find(({ id }) => id === secondVideo.id)
+  assert.equal(imported.visitDate, '2023-11-15')
+  assert.equal(imported.cover, '')
+  assert.equal(imported.coverFileId, row.coverFileId)
+  assert.equal(undated.visitDate, '')
 })
 
 test('换封面与审核评论只更新各自业务记录', async () => {
@@ -160,6 +319,67 @@ test('图片上传确认校验文件用途、归属、大小与文件头', async
   assert.equal((await media.complete(ticket.id, 'operator')).fileId, 'cloud://test-image')
   await assert.rejects(media.asset(ticket.id, 'avatar', 'operator'), /本次/)
   assert.equal((await media.asset(ticket.id, 'video', 'operator')).fileId, 'cloud://test-image')
+})
+
+test('个人资料按调用者隔离，改名保留头像，替换或恢复默认时清理旧文件', async () => {
+  const context = fixture()
+  const image = Buffer.from([255, 216, 255, 225, 0, 24, 0, 0, 0, 0, 0, 0])
+  const avatarBase64 = image.toString('base64')
+  const files = new Set()
+  context.media = createMedia({
+    async uploadFile({ cloudPath, fileContent }) {
+      assert.match(cloudPath, /^fanxao-profile-avatars\/[a-f0-9-]+\.jpg$/)
+      assert.deepEqual(fileContent, image)
+      const fileID = 'cloud://test-env.test-bucket/' + cloudPath
+      files.add(fileID)
+      return { fileID }
+    },
+    async getTempFileURL({ fileList }) {
+      return { fileList: fileList.filter((fileID) => files.has(fileID)).map((fileID) =>
+        ({ fileID, tempFileURL: 'https://storage.example/' + fileID.split('/').at(-1) })) }
+    },
+    async deleteFile({ fileList }) {
+      for (const fileId of fileList) files.delete(fileId)
+      return { fileList: fileList.map((fileID) => ({ fileID, status: 0 })) }
+    },
+  }, context.repo)
+  const empty = { nickname: '', avatar: '', hasAvatar: false }
+  assert.deepEqual(await profiles.getMyProfile({}, context), empty)
+  const saved = await profiles.saveMyProfile({ nickname: ' 饭团 ', avatarBase64 }, context)
+  assert.equal(saved.nickname, '饭团')
+  assert.equal(saved.hasAvatar, true)
+  const [firstFileId] = files
+  assert.deepEqual(await profiles.getMyProfile({ actor: context.actor }, { ...context, actor: 'other' }), empty)
+  assert.deepEqual(await profiles.saveMyProfile({ nickname: '饭小探' }, context), { ...saved, nickname: '饭小探' })
+  await assert.rejects(profiles.saveMyProfile({ nickname: '临时昵称', avatarBase64: 'invalid-base64' }, context), /请选择/)
+  assert.equal((await profiles.getMyProfile({}, context)).nickname, '饭小探')
+  assert.equal(files.size, 1)
+  const updated = await profiles.saveMyProfile({ avatarBase64 }, context)
+  assert.notEqual(updated.avatar, saved.avatar)
+  assert.equal(files.has(firstFileId), false)
+  assert.deepEqual(await profiles.saveMyProfile({ avatarBase64: null }, context), { ...empty, nickname: '饭小探' })
+  assert.equal(files.size, 0)
+})
+
+test('聚焦门店时先移动中心，再保持目标居中放大', () => {
+  const from = { lat: 34, lng: 110, zoom: 4.5 }
+  const target = { lat: 22.54, lng: 114.06, zoom: 16 }
+  assert.deepEqual(cameraStops(from, target), [{ ...target, zoom: from.zoom }, target])
+  assert.deepEqual(cameraStops(target, from), [{ ...target, zoom: from.zoom }, from])
+  assert.deepEqual(cameraStops({ ...target, zoom: from.zoom }, target), [target])
+
+  const view = { north: 45, south: 24, west: 96, east: 124 }
+  const [focused] = cameraStops(viewportCamera(view, from.zoom), target)
+  const [firstSW, firstNE] = cameraFrame(view, from.zoom, focused)
+  const centered = { north: firstNE.latitude, south: firstSW.latitude, west: firstSW.longitude, east: firstNE.longitude }
+  const [finalSW, finalNE] = cameraFrame(centered, from.zoom, target)
+  const final = { north: finalNE.latitude, south: finalSW.latitude, west: finalSW.longitude, east: finalNE.longitude }
+  for (const bounds of [centered, final]) {
+    const point = projectMapPoint(target.lat, target.lng, bounds, 1, 1)
+    assert.ok(Math.abs(point.x - 0.5) < 1e-8 && Math.abs(point.y - 0.5) < 1e-8)
+  }
+  assert.equal(centered.east - centered.west, view.east - view.west)
+  assert.ok((final.east - final.west) < (centered.east - centered.west) / 100)
 })
 
 test('地图封面避开屏幕边缘、控件和其它封面', () => {

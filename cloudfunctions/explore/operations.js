@@ -1,6 +1,7 @@
 const { randomUUID } = require('node:crypto')
-const { fail, text, required, oneOf, number, url, day, page, idFor, nameKey, mustFind, contentStates } = require('./validation')
+const { fail, text, required, oneOf, number, url, day, chinaDate, page, idFor, nameKey, mustFind, contentStates } = require('./validation')
 const { poi } = require('./tencent-location')
+const bili = require('./bilibili')
 
 const statuses = {
   shops: contentStates, bloggers: ['active', 'archived'], videos: contentStates,
@@ -16,7 +17,7 @@ const sortOrder = [['position', 'asc']]
 const createdOrder = [['createdAt', 'desc'], ['_id', 'asc']]
 
 function readyShop(shop) { return shop?.status === 'published' && Boolean(shop.coverImageId) }
-function readyBlogger(blogger) { return blogger?.status === 'active' && Boolean(blogger.ownContent || blogger.evidence) }
+function readyBlogger(blogger) { return blogger?.status === 'active' }
 
 function shopFields(input, previous, repo, now) {
   const lat = number(input.lat, -90, 90, '纬度')
@@ -44,7 +45,7 @@ function shopFields(input, previous, repo, now) {
   }
 }
 
-async function saveShop(input, { repo, media, operator, now }) {
+async function prepareShop(input, { repo, media, operator, now }) {
   if (!Array.isArray(input.photos) || input.photos.length > 9) fail('每家门店最多添加 9 张图片')
   const previous = input.id ? mustFind(await repo.get('shops', input.id), '门店') : null
   revision(previous, input)
@@ -61,74 +62,268 @@ async function saveShop(input, { repo, media, operator, now }) {
   }))
   const claimId = shop.poiId ? idFor('poi', shop.poiId) : null
   const oldClaimId = previous?.poiId && previous.poiId !== shop.poiId ? idFor('poi', previous.poiId) : null
-  await repo.transaction(async (tx) => {
-    if (previous) revision(mustFind(await tx.get('shops', shop.id), '门店'), input)
-    if (claimId) {
-      const occupied = await tx.get('settings', claimId)
-      if (occupied && occupied.shopId !== shop.id) fail('该地图点位已有门店，请编辑原记录', 'CONFLICT')
-    }
-    for (const row of before) if (!after.some(({ id }) => id === row.id)) await tx.remove('images', row.id)
-    for (const row of after) await tx.put('images', row)
-    if (oldClaimId) await tx.remove('settings', oldClaimId)
-    if (claimId) await tx.put('settings', { id: claimId, shopId: shop.id })
-    await tx.put('shops', { ...shop, coverImageId: after[0]?.id || '' })
-    await audit(tx, 'shop.save', shop.id, operator, now, shop.verifyStatus)
-  })
-  return { id: shop.id }
+  return { shop: { ...shop, coverImageId: after[0]?.id || '' }, previous, input, before, after, claimId, oldClaimId }
 }
 
-async function saveBlogger(input, { repo, media, operator, now }) {
+async function checkShop(tx, { shop, previous, input, claimId }) {
+  if (previous) revision(mustFind(await tx.get('shops', shop.id), '门店'), input)
+  const occupied = claimId && await tx.get('settings', claimId)
+  if (occupied && occupied.shopId !== shop.id) fail('「' + shop.name + '」已收录，请选择已有门店', 'CONFLICT')
+}
+
+async function writeShop(tx, { shop, before, after, claimId, oldClaimId }, { operator, now }) {
+  for (const row of before) {
+    if (!after.some(({ id }) => id === row.id)) await tx.remove('images', row.id)
+  }
+  for (const row of after) await tx.put('images', row)
+  if (oldClaimId) await tx.remove('settings', oldClaimId)
+  if (claimId) await tx.put('settings', { id: claimId, shopId: shop.id })
+  await tx.put('shops', shop)
+  await audit(tx, 'shop.save', shop.id, operator, now, shop.verifyStatus)
+}
+
+async function saveShop(input, context) {
+  const staged = await prepareShop(input, context)
+  await context.repo.transaction(async (tx) => {
+    await checkShop(tx, staged)
+    await writeShop(tx, staged, context)
+  })
+  return { id: staged.shop.id }
+}
+
+function mainPlatform(value, previous) {
+  const platform = required(value, 40, '来源平台')
+  if (['哔哩哔哩', 'B站', 'B 站', 'bilibili'].includes(platform)) return bili.platform
+  if (platform === '抖音') return platform
+  if (platform === previous?.platform) return platform
+  fail('主要平台请选择哔哩哔哩或抖音')
+}
+
+function profileKey(profile) {
+  if (!profile) return ''
+  const address = new URL(profile)
+  return address.origin + address.pathname.replace(/\/+$/, '')
+}
+
+async function prepareBlogger(input, { repo, media, operator, now }) {
   const previous = input.id ? mustFind(await repo.get('bloggers', input.id), '博主') : null
   const name = required(input.name, 80, '博主昵称')
   const status = oneOf(input.status, statuses.bloggers, '博主状态')
-  const evidence = text(input.evidence, 1000, '授权凭证')
-  if (status === 'active' && input.ownContent !== true && !evidence) fail('请填写第三方内容授权凭证')
   const avatar = input.avatarUploadId ? await media.asset(input.avatarUploadId, 'avatar', operator, previous?.avatarUploadId) : null
   const item = {
-    id: previous?.id || randomUUID(), name, nameKey: nameKey(name), status, ownContent: input.ownContent === true, evidence,
-    platform: required(input.platform, 40, '来源平台'), bio: text(input.bio, 500, '简介'), profile: url(input.profile, '主页'),
+    ...previous, id: previous?.id || randomUUID(), name, nameKey: nameKey(name), status,
+    platform: mainPlatform(input.platform, previous), bio: text(input.bio, 500, '简介'), profile: url(input.profile, '主页'),
     avatarUploadId: avatar?.id || '', avatarFileId: avatar?.fileId || '', updatedAt: now,
   }
-  await repo.transaction(async (tx) => {
-    if (previous) revision(mustFind(await tx.get('bloggers', item.id), '博主'), input)
-    await tx.put('bloggers', item)
-    await audit(tx, 'blogger.save', item.id, operator, now)
-  })
-  return { id: item.id }
+  const key = profileKey(item.profile)
+  const oldKey = profileKey(previous?.profile)
+  if (key && key !== oldKey) {
+    const candidates = await repo.list('bloggers', { like: { profile: key } }, { limit: 40 })
+    if (candidates.some((person) => person.id !== item.id && profileKey(person.profile) === key)) fail('该博主已收录，请选择已有博主', 'CONFLICT')
+  }
+  return { item, previous, input, claimId: key && idFor('blogger-profile', key), oldClaimId: oldKey && oldKey !== key && idFor('blogger-profile', oldKey) }
 }
 
-async function saveVideo(input, { repo, media, operator, now }) {
+async function checkBlogger(tx, { item, previous, input, claimId, oldClaimId }) {
+  if (previous) revision(mustFind(await tx.get('bloggers', item.id), '博主'), input)
+  const claim = claimId && await tx.get('settings', claimId)
+  if (claim && claim.bloggerId !== item.id) fail('该博主已收录，请选择已有博主', 'CONFLICT')
+  const oldClaim = oldClaimId && await tx.get('settings', oldClaimId)
+  return oldClaim?.bloggerId === item.id
+}
+
+async function writeBlogger(tx, { item, claimId, oldClaimId }, removeOldClaim, { operator, now }) {
+  if (removeOldClaim) await tx.remove('settings', oldClaimId)
+  if (claimId) await tx.put('settings', { id: claimId, bloggerId: item.id })
+  await tx.put('bloggers', item)
+  await audit(tx, 'blogger.save', item.id, operator, now)
+}
+
+async function saveBlogger(input, context) {
+  const staged = await prepareBlogger(input, context)
+  await context.repo.transaction(async (tx) => {
+    const removeOldClaim = await checkBlogger(tx, staged)
+    await writeBlogger(tx, staged, removeOldClaim, context)
+  })
+  return { id: staged.item.id }
+}
+
+async function duplicateVideo(repo, source, exclude) {
+  const claim = await repo.get('settings', idFor('video-source', source.key))
+  if (claim?.videoId && claim.videoId !== exclude) {
+    const found = await repo.get('videos', claim.videoId)
+    if (found) return found
+  }
+  const fragment = source.bv || source.douyin || source.sourceUrl.split('#')[0]
+  const rows = await repo.list('videos', { like: { sourceUrl: fragment } }, { limit: 40 })
+  return rows.find((row) => row.id !== exclude && bili.normalizedSource(row.sourceUrl).key === source.key)
+}
+
+async function prepareVideo(input, { repo, media, operator, now }) {
   const previous = input.id ? mustFind(await repo.get('videos', input.id), '视频') : null
   const status = oneOf(input.status, contentStates, '发布状态')
-  const title = required(input.title, 150, '视频标题')
-  const sourceUrl = url(input.sourceUrl, '原视频链接', true)
+  const source = bili.normalizedSource(input.sourceUrl)
+  const title = status === 'draft' ? text(input.title, 150, '视频标题') : required(input.title, 150, '视频标题')
   const appId = text(input.appId, 40, '目标 AppID')
   const path = text(input.path, 1000, '目标页面路径')
   if ((appId || path) && (!/^wx[a-f0-9]{16}$/i.test(appId) || !path)) fail('请填写有效的 AppID 和视频页面路径')
   if (!Array.isArray(input.shopIds) || input.shopIds.length > 12 || input.shopIds.some((id) => typeof id !== 'string' || !id)) fail('请选择最多 12 家关联门店')
   const shopIds = [...new Set(input.shopIds)]
   if (status === 'published' && !shopIds.length) fail('发布视频前请至少关联一家门店')
-  const cover = await media.asset(input.coverUploadId, 'video', operator, previous?.coverUploadId)
+  if (status === 'published' && !input.coverUploadId) fail('发布前请上传视频封面')
+  const cover = input.coverUploadId ? await media.asset(input.coverUploadId, 'video', operator, previous?.coverUploadId) : null
+  if (cover?.sourceBv && cover.sourceBv !== source.bv) fail('视频链接已更换，请重新读取视频封面')
+  const previousSource = previous && bili.normalizedSource(previous.sourceUrl)
+  if (previousSource?.key !== source.key && await duplicateVideo(repo, source, previous?.id)) {
+    fail('该视频已录入，请打开原记录继续编辑', 'CONFLICT')
+  }
+  const bilibili = bili.snapshot(input.bilibili, source.bv) || bili.snapshot(previous?.bilibili, source.bv)
+  const previousDate = previousSource?.key === source.key ? previous.visitDate : ''
+  const visitDate = chinaDate(bilibili?.publishedAt) || day(input.visitDate ?? previousDate, '视频发布日期')
   const video = {
-    id: previous?.id || randomUUID(), title, summary: text(input.summary, 500, '视频简介'), status, bloggerId: input.bloggerId,
-    platform: required(input.platform, 40, '视频平台'), sourceUrl, appId, path, visitDate: day(input.visitDate, '探店日期'),
-    coverUploadId: cover.id, coverFileId: cover.fileId, updatedAt: now,
+    id: previous?.id || randomUUID(), title, summary: text(input.summary, 500, '视频简介'), status, bloggerId: input.bloggerId || '',
+    platform: source.bv ? bili.platform : required(input.platform, 40, '视频平台'), sourceUrl: source.sourceUrl, appId, path, visitDate,
+    coverUploadId: cover?.id || '', coverFileId: cover?.fileId || '', coverBv: cover?.sourceBv || '', updatedAt: now,
+    bilibili,
     publishedAt: status === 'published' ? (previous?.status === status ? previous.publishedAt || now : now) : '',
   }
   const before = previous ? await repo.list('links', { match: { videoId: video.id } }, { limit: 15, sort: sortOrder }) : []
-  await repo.transaction(async (tx) => {
-    if (previous) revision(mustFind(await tx.get('videos', video.id), '视频'), input)
-    const blogger = mustFind(await tx.get('bloggers', video.bloggerId), '博主')
-    const shops = await Promise.all(shopIds.map(async (id) => mustFind(await tx.get('shops', id), '关联门店')))
-    if (status === 'published' && (!readyBlogger(blogger) || shops.some((shop) => !readyShop(shop)))) fail('请确认博主授权，并先发布所有关联门店')
-    for (const row of before) if (!shopIds.includes(row.shopId)) await tx.remove('links', row.id)
-    for (const [position, shopId] of shopIds.entries()) {
-      await tx.put('links', { id: idFor(video.id, shopId), videoId: video.id, shopId, position, updatedAt: now })
-    }
-    await tx.put('videos', video)
-    await audit(tx, 'video.save', video.id, operator, now)
+  const claimId = idFor('video-source', source.key)
+  const oldClaimId = previousSource && previousSource.key !== source.key ? idFor('video-source', previousSource.key) : ''
+  return { video, previous, input, before, shopIds, claimId, oldClaimId }
+}
+
+async function checkVideo(tx, staged, blogger, shops) {
+  const { video, previous, input, claimId, oldClaimId } = staged
+  if (previous) revision(mustFind(await tx.get('videos', video.id), '视频'), input)
+  const claim = await tx.get('settings', claimId)
+  if (claim && claim.videoId !== video.id) fail('该视频已录入，请打开原记录继续编辑', 'CONFLICT')
+  if (video.status === 'published') {
+    if (!readyBlogger(blogger)) fail('发布前请选择可公开的博主')
+    const missingShop = shops.find((shop) => !readyShop(shop))
+    if (missingShop) fail('请先为「' + missingShop.name + '」上传店铺封面并发布')
+  }
+  const oldClaim = oldClaimId && await tx.get('settings', oldClaimId)
+  return oldClaim?.videoId === video.id
+}
+
+async function writeVideo(tx, { video, before, shopIds, claimId, oldClaimId }, removeOldClaim, { operator, now }) {
+  if (removeOldClaim) await tx.remove('settings', oldClaimId)
+  await tx.put('settings', { id: claimId, videoId: video.id })
+  for (const row of before) {
+    if (!shopIds.includes(row.shopId)) await tx.remove('links', row.id)
+  }
+  for (const [position, shopId] of shopIds.entries()) {
+    await tx.put('links', { id: idFor(video.id, shopId), videoId: video.id, shopId, position, updatedAt: now })
+  }
+  await tx.put('videos', video)
+  await audit(tx, 'video.save', video.id, operator, now)
+}
+
+async function saveVideo(input, context) {
+  const staged = await prepareVideo(input, context)
+  const { video, shopIds } = staged
+  await context.repo.transaction(async (tx) => {
+    const blogger = video.bloggerId ? mustFind(await tx.get('bloggers', video.bloggerId), '博主') : null
+    const shops = []
+    for (const id of shopIds) shops.push(mustFind(await tx.get('shops', id), '关联门店'))
+    const removeOldClaim = await checkVideo(tx, staged, blogger, shops)
+    await writeVideo(tx, staged, removeOldClaim, context)
   })
   return { id: video.id }
+}
+
+function shopOption(shop) {
+  const { id, name, city, address, status, coverImageId, poiId } = shop
+  return { id, name, city, address, status, hasCover: Boolean(coverImageId), poiId }
+}
+
+async function matchShop(input, { repo }) {
+  const poiId = text(input.poiId, 128, '地图点位编号')
+  const claim = poiId && await repo.get('settings', idFor('poi', poiId))
+  const existing = claim?.shopId && await repo.get('shops', claim.shopId)
+  if (existing) return shopOption(existing)
+  const name = required(input.name, 100, '门店名称')
+  const address = required(input.address, 200, '门店地址')
+  const city = text(input.city, 30, '城市')
+  const [sameAddress] = await repo.list('shops', { match: { nameKey: nameKey(name), address, ...(city ? { city } : {}) } }, { limit: 1 })
+  return sameAddress ? shopOption(sameAddress) : null
+}
+
+async function findVideo(input, { repo }) {
+  const source = bili.normalizedSource(input.source)
+  const found = await duplicateVideo(repo, source, text(input.id, 128, '视频编号'))
+  return found ? { id: found.id, title: found.title || '未命名视频', status: found.status } : null
+}
+
+const visitShopFields = ['category', 'phone', 'hours', 'avgPrice', 'checks', 'verifyStatus']
+
+async function prepareVisitShop(row, visitStatus, context) {
+  const { repo } = context
+  const publishing = visitStatus === 'published'
+  if (!row.id) {
+    if (await matchShop(row, context)) fail('「' + row.name + '」已收录，请选择已有门店', 'CONFLICT')
+    const staged = await prepareShop({ ...row, status: row.status ?? (publishing ? 'published' : 'draft') }, context)
+    return { id: staged.shop.id, staged }
+  }
+
+  const existing = mustFind(await repo.get('shops', row.id), '关联门店')
+  const details = row.details
+  const edits = details !== undefined
+  if (edits) {
+    if (!details || typeof details !== 'object' || Array.isArray(details)) fail('门店资料格式不正确')
+    revision(existing, row)
+  }
+  const status = details?.status ?? (publishing && existing.status === 'draft' ? 'published' : existing.status)
+  if (publishing && status === 'archived') fail('「' + existing.name + '」已下架，请先恢复发布')
+  const replacesPhotos = edits ? Object.hasOwn(row, 'photos') : Boolean(row.photos?.length)
+  if (!edits && !replacesPhotos && status === existing.status) return { id: existing.id }
+
+  const photos = replacesPhotos ? row.photos : await repo.list('images', { match: { shopId: row.id } }, { limit: 9, sort: sortOrder })
+  const changes = Object.fromEntries(visitShopFields.filter((field) => details && Object.hasOwn(details, field)).map((field) => [field, details[field]]))
+  const staged = await prepareShop({ ...existing, ...changes, status, photos }, context)
+  return { id: existing.id, staged }
+}
+
+async function saveVisit(input, context) {
+  const { repo, operator, now } = context
+  const requestId = idFor('visit-submit', operator, required(input.requestId, 100, '录入请求编号'))
+  const previousAttempt = await repo.get('settings', requestId)
+  if (previousAttempt) return { id: previousAttempt.videoId }
+  const status = oneOf(input.video?.status, ['draft', 'published', 'archived'], '录入状态')
+  if (!Array.isArray(input.shops) || input.shops.length > 12) fail('请选择最多 12 家关联门店')
+  if (input.shops.some((row) => !row || typeof row !== 'object')) fail('请检查关联门店')
+  const linked = new Set(input.shops.filter((row) => row.id).map((row) => row.id))
+  const requestedPlaces = new Set(input.shops.filter((row) => !row.id).map((row) => row.poiId))
+  if (linked.size + requestedPlaces.size !== input.shops.length || requestedPlaces.has(undefined) || requestedPlaces.has('')) {
+    fail('请检查重复门店并从腾讯地图选择新增门店')
+  }
+  const bloggerId = text(input.blogger?.id, 128, '博主编号')
+  const [createdBlogger, shops] = await Promise.all([
+    input.blogger && !bloggerId ? prepareBlogger({ ...input.blogger, status: 'active' }, context) : null,
+    Promise.all(input.shops.map((row) => prepareVisitShop(row, status, context))),
+  ])
+  const video = await prepareVideo({ ...input.video, bloggerId: createdBlogger?.item.id || bloggerId, shopIds: shops.map(({ id }) => id) }, context)
+  return repo.transaction(async (tx) => {
+    // 云数据库事务一次只处理一个请求，检查和写入都需等待上一条完成。
+    const completed = await tx.get('settings', requestId)
+    if (completed) return { id: completed.videoId }
+    const removeOldProfile = createdBlogger && await checkBlogger(tx, createdBlogger)
+    const blogger = createdBlogger?.item || (bloggerId ? mustFind(await tx.get('bloggers', bloggerId), '博主') : null)
+    const references = []
+    for (const { id, staged } of shops) {
+      if (staged) await checkShop(tx, staged)
+      references.push(staged ? staged.shop : mustFind(await tx.get('shops', id), '关联门店'))
+    }
+    const removeOldClaim = await checkVideo(tx, video, blogger, references)
+    if (createdBlogger) await writeBlogger(tx, createdBlogger, removeOldProfile, context)
+    for (const { staged } of shops) {
+      if (staged) await writeShop(tx, staged, context)
+    }
+    await writeVideo(tx, video, removeOldClaim, context)
+    await tx.put('settings', { id: requestId, videoId: video.video.id, createdAt: now })
+    return { id: video.video.id }
+  })
 }
 
 function validOffer(offer, now) {
@@ -236,7 +431,21 @@ const operations = {
     const paging = page(input, 40)
     const query = text(input.query, 60, '名称')
     const rows = await repo.list(type, query ? { like: { name: query } } : {}, { ...paging, limit: paging.limit + 1, sort: [['name', 'asc'], ['_id', 'asc']] })
-    return { rows: rows.slice(0, paging.limit).map(({ id, name, city, platform }) => ({ id, name, city, platform })), next: rows.length > paging.limit ? paging.offset + paging.limit : null }
+    return {
+      rows: rows.slice(0, paging.limit).map((row) => type === 'shops' ? shopOption(row) : {
+        id: row.id, name: row.name, platform: row.platform, profile: row.profile, status: row.status, authorized: readyBlogger(row),
+      }),
+      next: rows.length > paging.limit ? paging.offset + paging.limit : null,
+    }
+  },
+  adminSaveVisit: saveVisit,
+  adminFindVisit: findVideo,
+  adminMatchPoi: matchShop,
+  adminBiliVideo: (input, { now }) => bili.videoInfo(input, undefined, now),
+  async adminBiliCover(input, { media, operator }) {
+    const source = input.bv ? bili.parseSource(input.bv)?.bv : ''
+    if (input.bv && !source) fail('B站视频编号无效')
+    return media.importVideoCover(await bili.readCover(input.url), operator, source)
   },
   async adminSettings(_, { repo }) { return { meituan: (await repo.get('settings', 'app'))?.meituan === true } },
   async adminSetMeituan(input, { repo, operator, now }) {

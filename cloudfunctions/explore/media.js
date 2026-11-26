@@ -4,8 +4,10 @@ const { AppError, fail, oneOf, mustFind } = require('./validation')
 
 const kinds = ['shop', 'thumb', 'video', 'avatar']
 const imageLimit = 5 * 1024 * 1024
+const profileAvatarLimit = 256 * 1024
+const profileAvatarDirectory = 'fanxao-profile-avatars/'
 const pngHeader = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
-const storedImage = /^cloud:\/\/([a-z0-9-]+)\.([a-z0-9-]+)\/(fanxao-media\/(?:shop|thumb|video|avatar)\/[a-f0-9-]{36}\.(?:jpg|png|webp))$/
+const storedImage = /^cloud:\/\/([a-z0-9-]+)\.([a-z0-9-]+)\/((?:fanxao-media\/(?:shop|thumb|video|avatar)\/|fanxao-profile-avatars\/)[a-f0-9-]{36}\.(?:jpg|png|webp))$/
 
 function createOriginSigner(runtime, environment) {
   const region = runtime.tencentcloud_region || process.env.TENCENTCLOUD_REGION
@@ -79,6 +81,45 @@ function inspectImage(url, requestImage) {
 
 function createMedia(storage, repo, requestImage = get, signOrigin = () => '') {
   return {
+    async storeProfileAvatar(encoded) {
+      const maxLength = Math.ceil(profileAvatarLimit / 3) * 4
+      const invalidImage = '请选择不超过 256 KB 的 JPG、PNG 或 WebP 头像'
+      if (typeof encoded !== 'string' || encoded.length > maxLength || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) fail(invalidImage)
+      const buffer = Buffer.from(encoded, 'base64')
+      if (buffer.length < 12 || buffer.length > profileAvatarLimit || !validHeader(buffer)) fail(invalidImage)
+      const extension = buffer[0] === 255 ? 'jpg' : buffer[0] === 137 ? 'png' : 'webp'
+      const cloudPath = profileAvatarDirectory + randomUUID() + '.' + extension
+      const { fileID } = await storage.uploadFile({ cloudPath, fileContent: buffer })
+      if (!fileID) fail('头像暂时无法写入云存储，请重试', 'UNAVAILABLE')
+      return fileID
+    },
+    async removeProfileAvatar(fileId) {
+      if (!storedImage.exec(fileId)?.[3].startsWith(profileAvatarDirectory)) return
+      try {
+        const { fileList } = await storage.deleteFile({ fileList: [fileId] })
+        if (fileList?.[0]?.status) console.warn('旧头像清理失败', { code: fileList[0].status })
+      } catch (error) {
+        console.warn('旧头像清理失败', { code: error.code || error.errCode })
+      }
+    },
+    async importVideoCover(buffer, operator, sourceBv = '') {
+      if (!Buffer.isBuffer(buffer) || buffer.length < 12 || buffer.length > imageLimit || !validHeader(buffer)) {
+        fail('B站封面需要是 5 MB 以内的 JPG、PNG 或 WebP')
+      }
+      const extension = buffer[0] === 255 ? 'jpg' : buffer[0] === 137 ? 'png' : 'webp'
+      const id = randomUUID()
+      let uploaded
+      try {
+        uploaded = await storage.uploadFile({ cloudPath: 'fanxao-media/video/' + id + '.' + extension, fileContent: buffer })
+      } catch (error) {
+        console.error('B站封面写入失败', { code: error.code || error.errCode, name: error.name, status: error.statusCode })
+        fail('封面暂时无法写入微信云存储，可重新读取资料或从相册上传', 'COVER_UPLOAD_FAILED')
+      }
+      const { fileID } = uploaded
+      if (!fileID) fail('封面暂时无法写入云存储', 'UNAVAILABLE')
+      await repo.put('uploads', { id, kind: 'video', operator, fileId: fileID, sourceBv, status: 'ready', updatedAt: new Date().toISOString() })
+      return { id, fileId: fileID, url: (await this.urls([fileID]))[fileID] || '' }
+    },
     async prepare({ kind, extension }, operator) {
       oneOf(kind, kinds, '图片用途')
       oneOf(extension, ['jpg', 'png', 'webp'], '图片格式')

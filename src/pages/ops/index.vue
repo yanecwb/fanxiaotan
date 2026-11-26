@@ -1,48 +1,91 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { onShow } from '@dcloudio/uni-app'
+import { computed, reactive, ref } from 'vue'
+import { onPullDownRefresh, onShow } from '@dcloudio/uni-app'
+import AppButton from '../../components/AppButton.vue'
+import AppSearch from '../../components/AppSearch.vue'
 import type { FeedbackType, PageResult, VerifyStatus } from '../../../shared/domain'
 import { feedbackLabels, verificationLabels } from '../../../shared/domain'
 import { api, errorMessage } from '../../lib/api'
-import { commentStates, controlValue, sections, taskStates, type Section } from '../../lib/operations'
+import { sectionRevision } from '../../lib/content-revisions'
+import { commentStates, sections, taskStates, type Section } from '../../lib/operations'
 
 interface Row { id: string; name?: string; title?: string; city?: string; address?: string; status: string; verifyStatus?: VerifyStatus; platform?: string; body?: string; summary?: string; kind?: string; type?: FeedbackType; price?: number }
+interface ListState {
+  rows: Row[]
+  cursor: number | null
+  error: string
+  loading: boolean
+  revision: number
+  pendingRevision: number
+}
+
+const emptyList = (): ListState => ({ rows: [], cursor: 0, error: '', loading: false, revision: -1, pendingRevision: -1 })
 const section = ref<Section>('shops')
-const status = ref('')
-const query = ref('')
-const rows = ref<Row[]>([])
-const cursor = ref<number | null>(0)
-const error = ref('')
-const loading = ref(false)
+const selections = reactive(Object.fromEntries(sections.map(({ key }) => [key, {
+  status: key === 'tasks' || key === 'comments' ? 'pending' : '', query: '', submitted: '',
+}])) as Record<Section, { status: string; query: string; submitted: string }>)
+const lists = reactive(new Map<string, ListState>())
+const selection = computed(() => selections[section.value])
+const listKey = computed(() => JSON.stringify([section.value, selection.value.status, selection.value.submitted]))
+const list = computed(() => lists.get(listKey.value) ?? emptyList())
 const meituan = ref(false)
 const changing = ref(false)
-let serial = 0
+let settingsLoaded = false
+let settingsRequest: Promise<void> | undefined
 const current = computed(() => sections.find(({ key }) => key === section.value)!)
 const filters = computed(() => section.value === 'tasks' ? taskStates : section.value === 'comments' ? commentStates : [])
+const sectionIndex = computed(() => sections.findIndex(({ key }) => key === section.value))
+const sectionTabs = [...sections]
+const filterIndex = computed(() => filters.value.findIndex(({ key }) => key === selection.value.status))
+const activeTab = { color: '#164b39', fontWeight: '700' }
+const inactiveTab = { color: '#596759' }
 
-async function load(reset = true) {
-  if (!reset && (loading.value || cursor.value === null)) return
-  const request = ++serial
-  loading.value = true
-  error.value = ''
-  if (reset) { rows.value = []; cursor.value = 0 }
+async function load(append = false, force = false) {
+  const source = section.value
+  const { status, submitted } = selection.value
+  const key = listKey.value
+  const revision = sectionRevision(source)
+  if (!lists.has(key)) lists.set(key, emptyList())
+  const state = lists.get(key)!
+  if (append && (state.loading || state.cursor === null || state.revision !== revision)) return
+  if (!append && !force && state.revision === revision) return
+  if (state.loading && state.pendingRevision === revision) return
+  state.loading = true
+  state.error = ''
+  state.pendingRevision = revision
   try {
-    const result = await api<PageResult<Row>>('adminList', { section: section.value, status: status.value, query: query.value, cursor: cursor.value })
-    if (request !== serial) return
-    rows.value = reset ? result.rows : [...new Map([...rows.value, ...result.rows].map((row) => [row.id, row])).values()]
-    cursor.value = result.next
-  } catch (failure) { if (request === serial) error.value = errorMessage(failure) }
-  finally { if (request === serial) loading.value = false }
+    const result = await api<PageResult<Row>>('adminList', { section: source, status, query: submitted, cursor: append ? state.cursor : 0 })
+    if (state.pendingRevision !== revision) return
+    state.rows = append ? [...new Map([...state.rows, ...result.rows].map((row) => [row.id, row])).values()] : result.rows
+    state.cursor = result.next
+    state.revision = revision
+  } catch (failure) { if (state.pendingRevision === revision) state.error = errorMessage(failure) }
+  finally { if (state.pendingRevision === revision) state.loading = false }
 }
+
+function loadSettings(force = false) {
+  if (section.value !== 'offers' || changing.value || (!force && settingsLoaded)) return
+  if (settingsRequest) return settingsRequest
+  settingsRequest = api<{ meituan: boolean }>('adminSettings').then((data) => {
+    meituan.value = data.meituan
+    settingsLoaded = true
+  }).catch(() => {}).finally(() => { settingsRequest = undefined })
+  return settingsRequest
+}
+
 function changeSection(next: Section) {
+  if (next === section.value) return
   section.value = next
-  status.value = next === 'tasks' || next === 'comments' ? 'pending' : ''
-  query.value = ''
   void load()
-  if (next === 'offers') void api<{ meituan: boolean }>('adminSettings').then((data) => { meituan.value = data.meituan }).catch(() => {})
+  void loadSettings()
 }
-function changeStatus(next: string) { status.value = next; void load() }
-function open(id = '', batch = false) { wx.navigateTo({ url: '/pages/ops/editor?section=' + section.value + '&id=' + encodeURIComponent(id) + '&batch=' + Number(batch) }) }
+function changeStatus(next: string) { selection.value.status = next; void load() }
+function submitSearch() { selection.value.submitted = selection.value.query.trim(); void load(false, true) }
+function openVisit(id = '') { wx.navigateTo({ url: '/pages/ops/visit' + (id ? '?id=' + encodeURIComponent(id) : '') }) }
+function open(id = '', batch = false) {
+  if (section.value === 'videos') { openVisit(id); return }
+  wx.navigateTo({ url: '/pages/ops/editor?section=' + section.value + '&id=' + encodeURIComponent(id) + '&batch=' + Number(batch) })
+}
 function description(row: Row) {
   if (section.value === 'shops') return [row.city, row.address].filter(Boolean).join(' · ')
   if (section.value === 'tasks') return row.type ? feedbackLabels[row.type] : '收录申请'
@@ -54,46 +97,81 @@ function statusLabel(row: Row) {
   const common: Record<string, string> = { draft: '草稿', published: '已发布', archived: '已下架', active: '可用', paused: '停用' }
   return filters.value.find(({ key }) => key === row.status)?.label || common[row.status] || ''
 }
-async function toggleMeituan(event: unknown) {
+async function toggleMeituan(enabled: boolean) {
+  if (settingsRequest || changing.value) return
   changing.value = true
-  try { meituan.value = (await api<{ enabled: boolean }>('adminSetMeituan', { enabled: controlValue(event) })).enabled }
+  try {
+    meituan.value = (await api<{ enabled: boolean }>('adminSetMeituan', { enabled })).enabled
+    settingsLoaded = true
+  }
   catch (failure) { wx.showToast({ title: errorMessage(failure), icon: 'none' }) }
   finally { changing.value = false }
 }
-onShow(() => { void load() })
+onShow(() => { void load(); void loadSettings() })
+onPullDownRefresh(async () => {
+  try { await Promise.all([load(false, true), loadSettings(true)]) }
+  finally { wx.stopPullDownRefresh() }
+})
 </script>
 
 <template>
   <view class="content-shell ops-page">
-    <view class="ops-heading"><text class="section-title">{{ current.label }}</text><button v-if="current.create && !error" class="button small" @click="open()">{{ current.create }}</button></view>
-    <scroll-view class="ops-nav" scroll-x :show-scrollbar="false"><button v-for="item in sections" :key="item.key" class="tab" :class="{ active: section === item.key }" @click="changeSection(item.key)">{{ item.label }}</button></scroll-view>
-    <view v-if="section === 'offers'" class="platform"><text>美团团购</text><switch :checked="meituan" :disabled="changing" color="#164b39" @change="toggleMeituan"/><button class="button small secondary" @click="open('', true)">批量导入</button></view>
-    <scroll-view v-if="filters.length" class="ops-nav" scroll-x :show-scrollbar="false"><button v-for="item in filters" :key="item.key" class="tab compact" :class="{ active: status === item.key }" @click="changeStatus(item.key)">{{ item.label }}</button></scroll-view>
-    <input class="field" v-model="query" placeholder="在当前列表搜索" confirm-type="search" @confirm="load()"/>
-    <view v-if="error" class="state"><view>{{ error }}</view><button class="button secondary" @click="load()">重试</button></view>
-    <view v-else class="rows">
-      <view v-if="!rows.length" class="state compact">{{ loading ? '加载中…' : '暂无记录' }}</view>
-      <button v-for="row in rows" :key="row.id" class="row" @click="open(row.id)"><view><text class="row-name">{{ row.name || row.title || '门店评论' }}</text><text class="micro">{{ description(row) }}</text></view><text v-if="statusLabel(row)" class="badge">{{ statusLabel(row) }}</text><text>›</text></button>
+    <view class="ops-intro">
+      <view><text class="ops-intro-title">探店内容</text><text class="ops-intro-subtitle">关联视频、博主和门店</text></view>
+      <AppButton icon="plus" size="small" @click="openVisit()">录入探店</AppButton>
     </view>
-    <button v-if="rows.length && cursor !== null" class="button quiet more" :disabled="loading" @click="load(false)">查看更多</button>
+    <view class="ops-nav">
+      <up-tabs :list="sectionTabs" key-name="label" :current="sectionIndex" line-color="#164b39"
+        :active-style="activeTab" :inactive-style="inactiveTab" :item-style="{ height: '88rpx', padding: '0 25rpx' }"
+        @change="changeSection($event.key)" />
+    </view>
+    <view class="ops-section">
+      <view class="ops-heading"><text class="section-title">{{ current.label }}</text><AppButton v-if="current.create && section !== 'videos' && !list.error" size="small" variant="secondary" @click="open()">{{ current.create }}</AppButton></view>
+      <view v-if="section === 'offers'" class="platform">
+        <text>美团团购</text><up-switch :model-value="meituan" :disabled="changing" active-color="#164b39" @change="toggleMeituan" />
+        <AppButton size="small" variant="secondary" @click="open('', true)">批量导入</AppButton>
+      </view>
+      <up-tabs v-if="filters.length" :list="filters" key-name="label" :current="filterIndex" :scrollable="false"
+        :active-style="activeTab" :inactive-style="inactiveTab" line-color="#164b39" :item-style="{ height: '70rpx' }"
+        @change="changeStatus($event.key)" />
+      <AppSearch v-model="selection.query" placeholder="在当前列表搜索" action-text="搜索" @submit="submitSearch" />
+    </view>
+    <view v-if="list.error" class="ops-state">
+      <up-alert type="error" :description="list.error" show-icon />
+      <AppButton variant="secondary" size="small" @click="load(false, true)">重试</AppButton>
+    </view>
+    <view v-if="!list.error || list.rows.length" class="rows">
+      <view v-if="list.loading && !list.rows.length" class="rows-skeleton">
+        <up-skeleton loading :title="false" :rows="3" :rows-width="['94%', '68%', '86%']" />
+      </view>
+      <up-empty v-else-if="!list.rows.length" mode="list" text="暂无记录" icon-size="46" :custom-style="{ padding: '32rpx 0 50rpx' }" />
+      <up-cell-group v-else :border="false">
+        <up-cell v-for="(row, index) in list.rows" :key="row.id" :title="row.name || row.title || '门店评论'" :label="description(row)"
+          :title-style="{ fontWeight: '650' }" :border="index < list.rows.length - 1" is-link @click="open(row.id)">
+          <template #value>
+            <up-tag v-if="statusLabel(row)" :text="statusLabel(row)" size="mini" shape="circle"
+              :type="row.verifyStatus === 'suspect' ? 'warning' : 'primary'" plain plain-fill />
+          </template>
+        </up-cell>
+      </up-cell-group>
+    </view>
+    <up-loadmore v-if="list.rows.length && list.cursor !== null && !list.error" :status="list.loading ? 'loading' : 'loadmore'" loadmore-text="查看更多"
+      @loadmore="load(true)" />
   </view>
 </template>
 
 <style scoped>
-.ops-page { padding: 24rpx; }
-.ops-heading, .platform { display: flex; align-items: center; justify-content: space-between; gap: 12rpx; margin-bottom: 16rpx; }
-.platform { padding: 15rpx; border: 2rpx solid var(--line); border-radius: 15rpx; background: var(--surface); }
-.ops-nav { white-space: nowrap; margin-bottom: 15rpx; border-bottom: 2rpx solid var(--line); }
-.tab { display: inline-flex; border-radius: 0; padding: 9rpx 14rpx; background: none; color: var(--muted); font-size: 25rpx; border-bottom: 5rpx solid transparent; }
-.tab.active { border-color: var(--green); color: var(--green); font-weight: 780; }
-.tab.compact { font-size: 23rpx; }
-.rows { margin-top: 17rpx; border: 2rpx solid var(--line); border-radius: 18rpx; background: var(--surface); overflow: hidden; }
-.row { display: flex; align-items: center; gap: 12rpx; padding: 17rpx; background: none; border-radius: 0; text-align: left; border-bottom: 2rpx solid var(--line); line-height: 1.4; }
-.row:last-child { border-bottom: 0; }
-.row view { flex: 1; min-width: 0; }
-.row text { display: block; }
-.row-name { font-weight: 750; font-size: 28rpx; }
-.row .micro { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.state.compact { padding: 80rpx 20rpx; }
-.more { margin-top: 14rpx; }
+.ops-page { padding: 24rpx 24rpx calc(24rpx + env(safe-area-inset-bottom)); }
+.ops-intro { display: flex; align-items: center; justify-content: space-between; gap: 16rpx; padding: 24rpx; margin-bottom: 18rpx; border: 1px solid #dce7d9; border-radius: 24rpx; background: #edf3e8; }
+.ops-intro-title, .ops-intro-subtitle { display: block; }
+.ops-intro-title { font-size: 39rpx; line-height: 1.24; font-weight: 750; color: var(--green); }
+.ops-intro-subtitle { margin-top: 7rpx; font-size: 24rpx; color: var(--muted); }
+.ops-nav, .ops-section, .rows { border: 1px solid var(--line); border-radius: 22rpx; background: var(--surface); }
+.ops-nav, .rows { overflow: hidden; }
+.ops-section { margin-top: 14rpx; padding: 20rpx; }
+.ops-heading, .platform { display: flex; align-items: center; justify-content: space-between; gap: 12rpx; margin-bottom: 15rpx; }
+.platform { padding: 14rpx; border: 1px solid var(--line); border-radius: 16rpx; }
+.rows { margin-top: 14rpx; }
+.rows-skeleton { padding: 24rpx 30rpx; }
+.ops-state { display: grid; gap: 16rpx; margin-top: 16rpx; }
 </style>

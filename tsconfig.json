@@ -7,7 +7,7 @@
     "strict": true,
     "skipLibCheck": true,
     "resolveJsonModule": true,
-    "types": ["vite/client", "@dcloudio/types", "miniprogram-api-typings", "node"]
+    "types": ["vite/client", "@dcloudio/types", "miniprogram-api-typings", "node", "uview-plus/types"]
   },
   "include": ["src/**/*.vue", "src/**/*.ts", "shared/**/*.ts", "vite.config.ts"]
 }

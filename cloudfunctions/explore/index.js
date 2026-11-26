@@ -5,12 +5,19 @@ const { join } = require('node:path')
 const { createDatabase } = require('./database')
 const { createMedia, createOriginSigner } = require('./media')
 const { catalog } = require('./catalog')
+const { profiles } = require('./profiles')
 const { operations } = require('./operations')
 const { AppError, fail, idFor, text } = require('./validation')
 
 wx.init({ env: wx.DYNAMIC_CURRENT_ENV })
 const repo = createDatabase(wx.database())
-const storage = tcb.init({ env: tcb.SYMBOL_CURRENT_ENV })
+const cloudBase = tcb.init({ env: tcb.SYMBOL_CURRENT_ENV })
+const storage = {
+  getUploadMetadata: (options) => cloudBase.getUploadMetadata(options),
+  getTempFileURL: (options) => cloudBase.getTempFileURL(options),
+  uploadFile: (options) => wx.uploadFile(options),
+  deleteFile: (options) => wx.deleteFile(options),
+}
 const deploymentPath = join(__dirname, 'deployment.json')
 const deployedAppId = existsSync(deploymentPath) ? require(deploymentPath).appid : undefined
 const expectedApp = process.env.WECHAT_APP_ID || deployedAppId
@@ -29,6 +36,7 @@ exports.main = async (event = {}, runtime = {}) => {
     const media = createMedia(storage, repo, undefined, createOriginSigner(runtime, ENV || process.env.TCB_ENV || process.env.SCF_NAMESPACE))
     const context = { repo, media, actor, now: new Date().toISOString(), poiKey: process.env.TENCENT_MAP_KEY }
     if (supports(catalog, action)) return { ok: true, data: await catalog[action](input, context) }
+    if (supports(profiles, action)) return { ok: true, data: await profiles[action](input, context) }
 
     const hash = idFor(actor)
     const allowed = configuredOperatorIds.has(actor) || (await repo.get('operators', hash))?.active === true

@@ -3,7 +3,9 @@ import { ref } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
 import type { FeedbackType } from '../../../shared/domain'
 import { feedbackLabels } from '../../../shared/domain'
+import AppButton from '../../components/AppButton.vue'
 import { api, errorMessage } from '../../lib/api'
+import { markSectionsChanged } from '../../lib/content-revisions'
 
 const kind = ref('feedback')
 const subject = ref('')
@@ -15,6 +17,7 @@ const note = ref('')
 const error = ref('')
 const busy = ref(false)
 const receipt = ref('')
+const formLabel = { fontWeight: '650', color: '#202b24' }
 const requestId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`
 
 function goBack() { uni.navigateBack({ fail: () => uni.reLaunch({ url: '/pages/map/index' }) }) }
@@ -28,6 +31,7 @@ async function submit() {
       ? await api<{ id: string }>('submitShopRequest', { requestId, name: subject.value, city: city.value, source: source.value })
       : await api<{ id: string }>('submitFeedback', { requestId, shopId: shopId.value, type: type.value, note: note.value })
     receipt.value = result.id
+    markSectionsChanged('tasks')
   } catch (failure) {
     error.value = errorMessage(failure)
   } finally {
@@ -47,38 +51,38 @@ onLoad((query) => {
 <template>
   <view class="content-shell submit-page">
     <view v-if="receipt" class="state confirm">
-      <view class="checkmark">✓</view><text class="section-title">已提交</text>
+      <view class="checkmark"><up-icon name="checkmark" color="#164b39" size="25" /></view><text class="section-title">已提交</text>
       <text class="confirm-text">{{ kind === 'request' ? '运营会核对门店和来源。' : '运营会核对你反馈的信息。' }}</text>
-      <button class="button secondary" @click="goBack">返回</button>
+      <AppButton variant="secondary" class="submit-button" @click="goBack">返回</AppButton>
     </view>
     <view v-else class="form-card">
-      <template v-if="kind === 'request'">
-        <view class="form-row"><text class="field-label">门店名称</text><input v-model="subject" class="field" maxlength="100" placeholder="输入门店名称" /></view>
-        <view class="form-row"><text class="field-label">城市</text><input v-model="city" class="field" maxlength="30" placeholder="例如成都" /></view>
-        <view class="form-row"><text class="field-label">来源</text><input v-model="source" class="field" maxlength="500" placeholder="填写博主名称或粘贴来源链接" /></view>
-      </template>
-      <template v-else>
-        <text class="section-title">{{ subject || '门店信息有误' }}</text>
-        <radio-group class="options" @change="type = $event.detail.value as FeedbackType">
-          <label v-for="(label, key) in feedbackLabels" :key="key" class="option"><text>{{ label }}</text><radio :value="key" :checked="type === key" color="#164b39" /></label>
-        </radio-group>
-        <textarea v-model="note" class="field details" maxlength="500" placeholder="补充说明（选填）" />
-      </template>
-      <text v-if="error" class="form-error">{{ error }}</text>
-      <button class="button submit-button" :loading="busy" :disabled="busy" @click="submit">{{ kind === 'request' ? '提交申请' : '提交反馈' }}</button>
+      <up-form :model="{ subject, city, source, note, type }" label-position="top" label-width="100%" :label-style="formLabel">
+        <template v-if="kind === 'request'">
+          <up-form-item label="门店名称" prop="subject"><up-input v-model="subject" :maxlength="100" placeholder="输入门店名称" clearable /></up-form-item>
+          <up-form-item label="城市" prop="city"><up-input v-model="city" :maxlength="30" placeholder="例如成都" clearable /></up-form-item>
+          <up-form-item label="来源" prop="source"><up-input v-model="source" :maxlength="500" placeholder="填写博主名称或粘贴来源链接" clearable /></up-form-item>
+        </template>
+        <template v-else>
+          <text class="section-title">{{ subject || '门店信息有误' }}</text>
+          <up-form-item label="反馈类型" prop="type">
+            <up-radio-group v-model="type" placement="column" active-color="#164b39" class="options">
+              <up-radio v-for="(label, key) in feedbackLabels" :key="key" :name="key" :label="label" />
+            </up-radio-group>
+          </up-form-item>
+          <up-form-item label="补充说明（选填）" prop="note"><up-textarea v-model="note" :maxlength="500" height="110" placeholder="填写需要补充的信息" /></up-form-item>
+        </template>
+      </up-form>
+      <up-alert v-if="error" type="error" :description="error" show-icon />
+      <AppButton class="submit-button" :loading="busy" :disabled="busy" @click="submit">{{ kind === 'request' ? '提交申请' : '提交反馈' }}</AppButton>
     </view>
   </view>
 </template>
 
 <style scoped>
 .submit-page { padding: 25rpx; }
-.form-card { padding: 23rpx; background: var(--surface); border: 2rpx solid var(--line); border-radius: 23rpx; }
-.form-row { margin-bottom: 24rpx; }
-.options { margin: 16rpx 0 20rpx; }
-.option { display: flex; justify-content: space-between; align-items: center; padding: 18rpx 0; min-height: 55rpx; border-bottom: 2rpx solid var(--line); }
-.details { padding: 18rpx 23rpx; height: 200rpx; }
-.submit-button { width: 100%; margin-top: 25rpx; }
-.form-error { display: block; color: var(--orange); margin-top: 17rpx; }
+.form-card { padding: 24rpx; background: var(--surface); border: 1px solid var(--line); border-radius: 23rpx; }
+.options { display: block; margin: 8rpx 0; }
+.submit-button { display: block; width: 100%; margin-top: 22rpx; }
 .checkmark { display: grid; place-items: center; width: 88rpx; height: 88rpx; border-radius: 50%; background: var(--green-soft); color: var(--green); font-size: 48rpx; margin: 0 auto 20rpx; }
 .confirm-text { display: block; margin-top: 16rpx; }
 </style>

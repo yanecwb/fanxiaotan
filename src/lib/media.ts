@@ -3,19 +3,6 @@ import { api } from './api'
 interface UploadTicket { id: string; path: string; fileId: string }
 interface ImageReceipt { id: string; fileId: string; url: string }
 
-export async function pickImages(count: number): Promise<string[]> {
-  try {
-    const result = await wx.chooseMedia({ count, mediaType: ['image'], sizeType: ['compressed'], sourceType: ['album', 'camera'] })
-    return result.tempFiles.map((row) => row.tempFilePath)
-  } catch (failure) {
-    const wxError = failure as { errno?: number; errMsg?: string } | null | undefined
-    if (wxError?.errno === 112 || wxError?.errMsg?.includes('api scope is not declared in the privacy agreement')) {
-      throw new Error('请在微信公众平台的「用户隐私保护指引」中添加「选中的照片或视频信息」，生效后再上传。')
-    }
-    throw failure
-  }
-}
-
 async function shrink(path: string, width: number, height: number) {
   const image = await wx.getImageInfo({ src: path })
   const ratio = Math.min(width / image.width, height / image.height, 1)
@@ -47,4 +34,25 @@ export async function uploadShopPhoto(path: string) {
 export async function uploadCover(path: string, kind: 'video' | 'avatar') {
   const size = kind === 'avatar' ? 400 : 1000
   return transfer(await shrink(path, size, size), kind)
+}
+
+export async function readProfileAvatar(path: string) {
+  const maxBytes = 256 * 1024
+  const files = wx.getFileSystemManager()
+  const size = await new Promise<number>((resolve, reject) => {
+    files.getFileInfo({ filePath: path, success: (result) => resolve(result.size), fail: reject })
+  })
+  const filePath = size > maxBytes ? await shrink(path, 400, 400) : path
+  return new Promise<string>((resolve, reject) => {
+    files.readFile({
+      filePath, encoding: 'base64', fail: reject,
+      success: ({ data }) => {
+        if (typeof data !== 'string' || data.length > Math.ceil(maxBytes / 3) * 4) {
+          reject(new Error('头像文件过大，请选择较小的照片'))
+          return
+        }
+        resolve(data)
+      },
+    })
+  })
 }
