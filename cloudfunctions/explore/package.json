@@ -6,7 +6,6 @@
   "dependencies": {
     "@cloudbase/node-sdk": "4.2.1",
     "cos-nodejs-sdk-v5": "3.0.0",
-    "fanxao-tan": "file:../..",
     "wx-server-sdk": "3.0.1"
   }
 }

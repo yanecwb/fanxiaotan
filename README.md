@@ -32,4 +32,6 @@
 
 使用 cloudfunctions/explore 目录部署事件云函数 explore，并安装目录内依赖。通过 WECHAT_APP_ID 或上传目录内带 appid 字段的 deployment.json 绑定微信 AppID。运营授权使用云数据库里的 operators 或服务端的 WECHAT_OPERATOR_OPENIDS。图片通过微信小程序的云存储 SDK 上传。云函数根据云文件 ID 签发同一存储桶的临时读取地址，并检查上传文件的类型和大小。
 
+使用 HTTPS 图片直链时，需要更新小程序 `VITE_CLOUD_ENV` 指向的云环境中的 `explore`。在微信云开发控制台更新现有云函数的代码，使用 `cloudfunctions/explore` 目录并安装依赖，保留原有的云函数环境变量。如果添加外链照片后保存提示「请检查图片顺序和重复项」，请确认更新的是小程序正在连接的云环境，再重试保存。
+
 接入个人中心时，在同一云环境创建 `user_profiles` 集合，数据库权限设为仅管理端读写。用户头像由云函数写入 `fanxao-profile-avatars/`，通过当前用户的资料接口发放临时读取地址。云存储使用路径白名单时，客户端读写规则排除该目录，保留现有业务图片目录的访问权限。在微信公众平台的《用户隐私保护指引》中声明头像和昵称用于展示个人资料。

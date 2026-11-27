@@ -12,7 +12,7 @@ import { chinaDate } from '../../../shared/domain'
 import { api, errorMessage } from '../../lib/api'
 import { markSectionsChanged } from '../../lib/content-revisions'
 import { uploadCover, uploadShopPhoto } from '../../lib/media'
-import { catalogFields, displayPlatform, platformField, shopPhotoInputs, type Field } from '../../lib/operations-editor'
+import { catalogFields, displayPlatform, platformField, shopPhotoInputs, shopPhotoSaveError, type Field } from '../../lib/operations-editor'
 
 interface VideoForm {
   id?: string
@@ -391,18 +391,19 @@ async function save(status: ContentStatus) {
     error.value = '请填写新博主的昵称和主要平台，或先收起新增博主'
     return
   }
+  const shopInputs = shops.value.map(shopInput)
   saving.value = true
   try {
     const addedBlogger = addBlogger.value && !blogger.value
     const changedShops = shops.value.some((shop) => shopEdited(shop) || (status === 'published' && shop.existing?.status === 'draft'))
-    await api('adminSaveVisit', { requestId: submitId, video: { ...video.value, status, visitDate: sourcePublicationDate.value || video.value.visitDate }, shops: shops.value.map(shopInput),
+    await api('adminSaveVisit', { requestId: submitId, video: { ...video.value, status, visitDate: sourcePublicationDate.value || video.value.visitDate }, shops: shopInputs,
       blogger: blogger.value ? { id: blogger.value.id } : addedBlogger ? newBlogger.value : null })
     markSectionsChanged('videos')
     if (addedBlogger) markSectionsChanged('bloggers')
     if (changedShops) markSectionsChanged('shops')
     wx.navigateBack()
   } catch (failure) {
-    error.value = errorMessage(failure)
+    error.value = shopPhotoSaveError(failure, shopInputs.some((shop) => shop.photos?.some((photo) => photo.externalUrl)))
     if (error.value.includes('该视频已录入')) await checkDuplicate(true)
   } finally { saving.value = false }
 }

@@ -1,4 +1,5 @@
 import type { AdminChoice, PhotoInput } from '../../shared/domain'
+import { errorMessage } from './api'
 import { publishOptions, type Section } from './operations'
 
 export interface Option { label: string; value: string }
@@ -53,6 +54,13 @@ export function catalogFields(section: Section, shops: AdminChoice[], bloggers: 
 
 export function shopPhotoInputs(photos: PhotoInput[]) {
   return photos.map(({ uploadId, thumbUploadId, externalUrl }) => externalUrl ? { externalUrl } : { uploadId, thumbUploadId })
+}
+
+export function shopPhotoSaveError(failure: unknown, hasExternalPhotos: boolean) {
+  const message = errorMessage(failure)
+  return hasExternalPhotos && message === '请检查图片顺序和重复项'
+    ? '当前云环境的 explore 云函数版本过旧。请更新云函数后重试，已填写的资料仍在本页。'
+    : message
 }
 
 export const offerTemplate = '门店编号\t套餐名称\t现价\t原价\t目标AppID\t页面路径\t有效期'

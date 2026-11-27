@@ -11,7 +11,7 @@ import PhotoPicker from '../../components/PhotoPicker.vue'
 import { api, errorMessage } from '../../lib/api'
 import { markSectionsChanged } from '../../lib/content-revisions'
 import { sections, type Section } from '../../lib/operations'
-import { catalogFields, displayPlatform, offerTemplate, parseOfferBatch, reviewFields, shopPhotoInputs } from '../../lib/operations-editor'
+import { catalogFields, displayPlatform, offerTemplate, parseOfferBatch, reviewFields, shopPhotoInputs, shopPhotoSaveError } from '../../lib/operations-editor'
 import { uploadCover, uploadShopPhoto } from '../../lib/media'
 
 const section = ref<Section>('shops')
@@ -254,8 +254,9 @@ async function save(statusOverride?: string) {
     }
     markSectionsChanged(section.value)
     uni.navigateBack({ fail: () => uni.redirectTo({ url: '/pages/ops/index' }) })
-  } catch (failure) { error.value = errorMessage(failure) }
-  finally { busy.value = false }
+  } catch (failure) {
+    error.value = shopPhotoSaveError(failure, section.value === 'shops' && photos.value.some((photo) => Boolean(photo.externalUrl)))
+  } finally { busy.value = false }
 }
 
 onLoad((query) => {
