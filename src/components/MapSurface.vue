@@ -1,21 +1,24 @@
 <script setup lang="ts">
-import { computed, getCurrentInstance, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, getCurrentInstance, nextTick, onBeforeUnmount, onMounted, reactive, shallowRef, watch } from 'vue'
 import type { Bounds } from '../../shared/domain'
-import { cameraFrame, cameraStops, placeCovers, projectMapPoint, viewportCamera, type Anchor, type Camera } from '../../shared/map-layout'
-import { cardGap, cardHeight, cardMarkerHeight, cardWidth, createCardMarker, pinHeight, pinWidth, type ShopMapCard } from '../lib/map-cover'
+import { cameraFrame, cameraStops, placeCovers, projectMapPoint, viewportCamera, type Anchor, type Camera, type CoverPlacement } from '../../shared/map-layout'
+import { cardGap, cardHeight, cardWidth, pinHeight, pinWidth, shopCardAction, type ShopMapCard } from '../lib/map-cover'
 
 export interface Pin { id: number; title: string; lat: number; lng: number; city?: boolean; selected?: boolean; card?: ShopMapCard }
 type ShopPin = Pin & { card: ShopMapCard }
 
 const props = defineProps<{ pins: Pin[]; camera: Camera; minZoom: number; showNational: boolean; showLocation: boolean }>()
-const emit = defineEmits<{ pick: [id: number]; regionStart: []; region: [zoom: number, bounds: Bounds]; national: []; locate: [] }>()
+const emit = defineEmits<{ pick: [id: number, opensDetails: boolean]; regionStart: []; region: [zoom: number, bounds: Bounds]; national: []; locate: [] }>()
 const instance = getCurrentInstance()?.proxy as { $scope?: WechatMiniprogram.Component.TrivialInstance } | undefined
 const shopCardZoom = 11
-const cardMarkers = ref<Record<number, string>>({})
+const coverSize = { width: cardWidth, height: cardHeight }
+const pinSize = { width: pinWidth, height: pinHeight, gap: cardGap }
+const cardPlacements = shallowRef<Record<number, CoverPlacement>>({})
+const mapSize = shallowRef(mapWindowSize())
 const displayedCamera = shallowRef(props.camera)
 const renderedPins = shallowRef<Pin[]>([])
-const cardCache = new Map<string, string>()
-const pendingCards = new Map<string, Promise<string | undefined>>()
+const localCovers = reactive(new Map<string, string>())
+const pendingCovers = new Set<string>()
 const platform = wx.getDeviceInfo().platform
 const nativeCamera = platform === 'ios' || platform === 'android'
 type Corner = { latitude: number; longitude: number }
@@ -24,12 +27,9 @@ type Viewport = { zoom: number; bounds: Bounds; center?: Corner }
 type CameraMove = { target: Camera; following?: Camera; native: boolean }
 let map: WechatMiniprogram.MapContext
 let disposed = false
-let generation = 0
 let moving = false
 let viewport: Viewport | undefined
 let cameraMove: CameraMove | undefined
-let mapSize: { width: number; height: number } | undefined
-let sizeRetries = 0
 let pinTimer: ReturnType<typeof setTimeout> | undefined
 let viewRevision = 0
 let viewTimer: ReturnType<typeof setTimeout> | undefined
@@ -38,86 +38,86 @@ function pinIcon(pin: Pin) { return pin.selected ? '/static/pin-selected.png' : 
 
 function hasShopCard(pin: Pin): pin is ShopPin { return pin.card !== undefined }
 
-function cardKey(pin: ShopPin) {
-  const { name, address, photo, photoFileId } = pin.card
-  return JSON.stringify([name, address, photoFileId || photo?.split('?')[0], pinIcon(pin)])
+function mapWindowSize() {
+  const { windowWidth, windowHeight } = wx.getWindowInfo()
+  return { width: windowWidth, height: Math.max(windowHeight * 0.53, windowWidth * 520 / 750) }
+}
+
+function coverKey({ photo, photoFileId }: ShopMapCard) { return (photoFileId || '') + '\n' + (photo || '') }
+
+function coverSource(card: ShopMapCard) { return localCovers.get(coverKey(card)) ?? card.photo ?? '' }
+
+async function loadLocalCover(card: ShopMapCard, failedSource?: string) {
+  const key = coverKey(card)
+  if (failedSource !== undefined && failedSource !== coverSource(card)) return
+  if (pendingCovers.has(key)) return
+  if (localCovers.has(key) || !card.photoFileId) {
+    localCovers.set(key, '')
+    return
+  }
+  pendingCovers.add(key)
+  if (localCovers.size >= 60) localCovers.delete(localCovers.keys().next().value!)
+  localCovers.set(key, '')
+  try {
+    const { tempFilePath } = await wx.cloud.downloadFile({ fileID: card.photoFileId })
+    if (!disposed && tempFilePath) localCovers.set(key, tempFilePath)
+  } catch { /* Keep the card and its placeholder visible if the file is unavailable. */ }
+  finally { pendingCovers.delete(key) }
+}
+
+function shortLine(value: string) {
+  const chars = Array.from(value.trim().replace(/\s+/g, ' '))
+  return chars.length > 12 ? chars.slice(0, 11).join('') + '…' : chars.join('')
+}
+
+function pinLabel(pin: Pin) {
+  if (pin.city) return { content: pin.title, color: '#ffffff', fontSize: 12, padding: 5, borderRadius: 7, bgColor: '#164b39', anchorX: -27, anchorY: -31 }
+  if (!pin.card || !pin.selected) return
+  const { name, address, shopCount } = pin.card
+  return {
+    content: [shortLine(name), shortLine(address), shopCardAction(shopCount)].filter(Boolean).join('\n'),
+    color: '#164b39', fontSize: 12, padding: 5, borderRadius: 7, bgColor: '#fffefa',
+    anchorX: -cardWidth / 2 + 4, anchorY: -(cardHeight + cardGap + pinHeight),
+  }
 }
 
 const markers = computed(() => renderedPins.value.map((pin) => {
-  const card = cardMarkers.value[pin.id]
+  const placement = cardPlacements.value[pin.id]
   return {
     id: pin.id, latitude: pin.lat, longitude: pin.lng,
-    iconPath: card || pinIcon(pin),
-    width: card ? cardWidth : (pin.city ? 16 : pinWidth),
-    height: card ? cardMarkerHeight : (pin.city ? 16 : pinHeight),
-    anchor: { x: 0.5, y: 1 }, zIndex: pin.selected ? 1000 : 1,
-    label: pin.city || pin.selected && !card ? {
-      content: pin.title, color: pin.city ? '#ffffff' : '#164b39', fontSize: 12, padding: 5,
-      borderRadius: 7, bgColor: pin.city ? '#164b39' : '#fffefa', anchorX: -27, anchorY: -31,
+    iconPath: pinIcon(pin), width: pin.city ? 16 : pinWidth, height: pin.city ? 16 : pinHeight,
+    anchor: { x: 0.5, y: 1 },
+    zIndex: pin.selected ? 1000 : 1,
+    customCallout: placement ? {
+      display: 'ALWAYS', anchorX: cardWidth / 2 - placement.offsetX,
+      anchorY: placement.below ? pinHeight + cardGap + cardHeight : -cardGap,
     } : undefined,
+    label: placement ? undefined : pinLabel(pin),
   }
 }))
 
-function loadCardMarker(pin: ShopPin) {
-  const key = cardKey(pin)
-  const previous = pendingCards.get(key)
-  if (previous) return previous
-  const pending = createCardMarker(pin.card, pinIcon(pin)).then((path) => {
-    if (disposed) return
-    const oldest = cardCache.keys().next().value
-    if (cardCache.size >= 60 && oldest) cardCache.delete(oldest)
-    cardCache.set(key, path)
-    return path
-  }).catch(() => undefined).finally(() => pendingCards.delete(key))
-  pendingCards.set(key, pending)
-  return pending
-}
-
-function setCardMarkers(next: Record<number, string>) {
-  const previous = cardMarkers.value
-  const entries = Object.entries(next)
-  if (entries.length === Object.keys(previous).length && entries.every(([id, path]) => previous[Number(id)] === path)) return
-  cardMarkers.value = next
-}
+const shopCards = computed(() => renderedPins.value.filter(hasShopCard).flatMap(({ id, card }) =>
+  cardPlacements.value[id] ? [{ id, card, photo: coverSource(card) }] : []))
 
 function freezePins() {
-  ++generation
   if (pinTimer) clearTimeout(pinTimer)
 }
 
-function schedulePins(delay = 180, retry = false) {
+function schedulePins() {
   freezePins()
-  if (!moving) pinTimer = setTimeout(() => { void layoutCards(retry) }, delay)
+  if (!moving) pinTimer = setTimeout(layoutCards, 100)
 }
 
-async function layoutCards(retry: boolean) {
-  const revision = ++generation
+function layoutCards() {
   const nextPins = props.pins
   const view = viewport
   if (!view || view.zoom < shopCardZoom || !nextPins.some(hasShopCard)) {
     renderedPins.value = nextPins
-    setCardMarkers({})
+    cardPlacements.value = {}
     return
   }
-  const size = mapSize ?? await new Promise<{ width: number; height: number } | undefined>((resolve) => {
-    const timer = setTimeout(() => resolve(undefined), 250)
-    const query = wx.createSelectorQuery()
-    if (instance?.$scope) query.in(instance.$scope)
-    query.select('#explore-map-viewport').boundingClientRect((rect) => {
-      clearTimeout(timer)
-      resolve(rect || undefined)
-    }).exec()
-  })
-  if (revision !== generation) return
   renderedPins.value = nextPins
-  if (!size?.width || !size.height) {
-    setCardMarkers({})
-    if (sizeRetries++ < 2) schedulePins()
-    return
-  }
-  sizeRetries = 0
-  mapSize = size
-  const { width, height } = size
+  const { width, height } = mapSize.value
   const candidates = new Map<number, ShopPin>()
   const points: Anchor[] = []
   const exclusions = [
@@ -132,31 +132,15 @@ async function layoutCards(retry: boolean) {
     exclusions.push({ left: x - pinWidth / 2, top: y - pinHeight, right: x + pinWidth / 2, bottom: y })
     if (hasShopCard(pin)) {
       candidates.set(pin.id, pin)
-      points.push({ id: pin.id, selected: pin.selected, x, y: y - pinHeight - cardGap })
+      points.push({ id: pin.id, selected: pin.selected, x, y })
     }
   }
-  const shown = placeCovers(points, width, height, exclusions, cardWidth, cardHeight)
-  const paths: Record<number, string> = {}
-  const queued: ShopPin[] = []
-  for (const id of shown) {
-    const pin = candidates.get(id)!
-    const path = cardCache.get(cardKey(pin))
-    if (path) paths[id] = path
-    else queued.push(pin)
+  const shown = placeCovers(points, width, height, exclusions, coverSize, pinSize)
+  cardPlacements.value = Object.fromEntries(shown.map((placement) => [placement.id, placement]))
+  for (const { id } of shown) {
+    const { card } = candidates.get(id)!
+    if (!card.photo && card.photoFileId && !localCovers.has(coverKey(card))) void loadLocalCover(card)
   }
-  setCardMarkers({ ...paths })
-  let failed = false
-  for (let offset = 0; offset < queued.length; offset += 3) {
-    const batch = queued.slice(offset, offset + 3)
-    const images = await Promise.all(batch.map(loadCardMarker))
-    if (revision !== generation) return
-    images.forEach((path, index) => {
-      if (path) paths[batch[index].id] = path
-      else failed = true
-    })
-    setCardMarkers({ ...paths })
-  }
-  if (failed && !retry) schedulePins(950, true)
 }
 
 function normalizedViewport(scale: number | undefined, region: NativeRegion | undefined, center?: Corner): Viewport | undefined {
@@ -291,7 +275,8 @@ function region(event: { type: string; causedBy?: string; detail?: {
   const cause = detail?.causedBy || event.causedBy
   const gesture = cause === 'gesture' || cause === 'drag' || cause === 'scale'
   if (type === 'begin' && (gesture || !cause && !cameraMove)) startGesture()
-  if (type !== 'end' || moving && !cameraMove && cause === 'update') return
+  // A gesture can end with an update event. Use its viewport or read the current one.
+  if (type !== 'end') return
   if (gesture && (!moving || cameraMove)) startGesture()
   const next = normalizedViewport(detail?.scale, detail?.region, detail?.centerLocation)
   if (next) finishViewport(next)
@@ -299,12 +284,15 @@ function region(event: { type: string; causedBy?: string; detail?: {
 }
 
 function resizeMap() {
-  mapSize = undefined
-  sizeRetries = 0
+  mapSize.value = mapWindowSize()
   schedulePins()
 }
 
-function pick(event: { detail: { markerId: number } }) { emit('pick', event.detail.markerId) }
+function pick(event: { detail: { markerId: number } }) {
+  const { markerId } = event.detail
+  const pin = renderedPins.value.find(({ id }) => id === markerId)
+  emit('pick', markerId, Boolean(cardPlacements.value[markerId] || pin?.selected))
+}
 onMounted(() => {
   map = wx.createMapContext('native-explore-map', instance?.$scope)
   wx.onWindowResize(resizeMap)
@@ -323,11 +311,25 @@ watch(() => props.pins, () => schedulePins(), { flush: 'post' })
 </script>
 
 <template>
-  <view id="explore-map-viewport" class="map-viewport">
+  <view class="map-viewport" :style="{ height: mapSize.height + 'px' }">
     <map id="native-explore-map" class="map-surface" :latitude="displayedCamera.lat" :longitude="displayedCamera.lng" :scale="displayedCamera.zoom"
       :min-scale="minZoom" :show-location="showLocation"
       :markers="markers" :enable-poi="true" :enable-rotate="false" :enable-overlooking="false"
-      @markertap="pick" @labeltap="pick" @regionchange="region">
+      @markertap="pick" @labeltap="pick" @callouttap="pick" @regionchange="region">
+      <cover-view slot="callout">
+        <cover-view v-for="item in shopCards" :key="item.id" :marker-id="item.id" class="shop-callout"
+          :style="{ width: cardWidth + 'px', height: cardHeight + 'px' }">
+          <cover-view class="shop-callout-thumb">
+            <cover-image v-if="item.photo" :key="item.photo" class="shop-callout-photo" :src="item.photo" mode="aspectFill"
+              @error="loadLocalCover(item.card, item.photo)" />
+          </cover-view>
+          <cover-view class="shop-callout-copy">
+            <cover-view class="shop-callout-title">{{ item.card.name }}</cover-view>
+            <cover-view v-if="item.card.address" class="shop-callout-address">{{ item.card.address }}</cover-view>
+            <cover-view class="shop-callout-action">{{ shopCardAction(item.card.shopCount) }}</cover-view>
+          </cover-view>
+        </cover-view>
+      </cover-view>
       <cover-view class="map-actions">
         <cover-view v-if="showNational" class="map-action" aria-label="查看全国" @click="emit('national')">
           <cover-image class="action-icon" src="/static/map2-fill.png" />
@@ -341,8 +343,16 @@ watch(() => props.pins, () => schedulePins(), { flush: 'post' })
 </template>
 
 <style scoped>
-.map-viewport { width: 100%; height: 100%; }
+.map-viewport { width: 100%; }
 .map-surface { display: block; position: relative; width: 100%; height: 100%; background: #cee3df; }
+.shop-callout { display: flex; align-items: center; box-sizing: border-box; background: #fffefa; border: 1px solid #cdd9d1; border-radius: 8px; padding: 5px 7px; overflow: hidden; }
+.shop-callout-thumb { flex: none; width: 40px; height: 40px; margin-right: 7px; border-radius: 6px; overflow: hidden; background: #e6efe5; }
+.shop-callout-photo { display: block; width: 40px; height: 40px; }
+.shop-callout-copy { display: flex; flex: 1; flex-direction: column; width: 0; min-width: 0; }
+.shop-callout-title, .shop-callout-address { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shop-callout-title { color: #193b2e; font-size: 13px; line-height: 16px; font-weight: bold; }
+.shop-callout-address { color: #54685b; font-size: 11px; line-height: 15px; }
+.shop-callout-action { align-self: flex-end; margin-top: 1px; padding: 0 6px; border-radius: 5px; background: #e6efe5; color: #164b39; font-size: 11px; line-height: 17px; font-weight: bold; }
 .map-actions { position: absolute; right: 14rpx; bottom: 51rpx; }
 .map-action { width: 64rpx; height: 64rpx; margin-top: 4rpx; }
 .action-icon { width: 50rpx; height: 50rpx; margin: 7rpx; }

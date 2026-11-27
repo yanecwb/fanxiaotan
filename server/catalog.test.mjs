@@ -241,6 +241,34 @@ test('视频两侧关系独立，博主和门店筛选去重', async () => {
   assert.deepEqual((await catalog.getVideo({ id: firstVideo.id }, context)).shops.map(({ id }) => id), [first.id, second.id])
 })
 
+test('地图按多位博主取门店并集，重复门店只计一次', async () => {
+  const context = fixture()
+  const { first, second, author, nextAuthor } = await published(context)
+  const outside = await operations.adminSaveShop({ ...shopFields, name: '另一家店', lng: 104.12, photos: [photo('outside')] }, context)
+  const outsideAuthor = await operations.adminSaveBlogger({ ...bloggerFields, name: '第三位博主' }, context)
+  await operations.adminSaveVideo({ title: '另一家店试吃', bloggerId: outsideAuthor.id, platform: 'B 站',
+    sourceUrl: 'https://example.com/outside-video', coverUploadId: 'video-cover', shopIds: [outside.id], status: 'published' }, context)
+
+  const bloggerIds = [author.id, nextAuthor.id]
+  const cities = await catalog.getMap({ layer: 'cities', bloggerIds }, context)
+  assert.deepEqual(cities.appliedBloggerIds, bloggerIds)
+  assert.equal(cities.total, 2)
+  assert.equal(cities.cities[0].count, 2)
+  assert.equal((await catalog.getMap({ layer: 'cities', bloggerIds: [...bloggerIds, outsideAuthor.id] }, context)).total, 3)
+
+  const emptyBloggerIds = ['no-public-shops-a', 'no-public-shops-b']
+  const empty = await catalog.getMap({ layer: 'cities', bloggerIds: emptyBloggerIds }, context)
+  assert.deepEqual(empty, { appliedBloggerIds: emptyBloggerIds, total: 0, cities: [], shops: [] })
+  const bounds = { south: 30, north: 31, west: 104, east: 104.2 }
+  const { shops, appliedBloggerIds } = await catalog.getMap({ layer: 'shops', bloggerIds, bounds }, context)
+  assert.deepEqual(appliedBloggerIds, bloggerIds)
+  assert.deepEqual(new Set(shops.map(({ id }) => id)), new Set([first.id, second.id]))
+  assert.equal(shops.length, 2)
+  assert.deepEqual((await catalog.getMap({ layer: 'shops', bloggerIds: emptyBloggerIds, bounds }, context)).shops, [])
+  assert.deepEqual(new Set(shops.find(({ id }) => id === first.id).bloggers.map(({ id }) => id)), new Set(bloggerIds))
+  await assert.rejects(catalog.getMap({ layer: 'cities', bloggerIds: [...bloggerIds, outsideAuthor.id, 'fourth'] }, context), /最多可选 3 位博主/)
+})
+
 test('门店探店卡片显示来源发布日期，签名失败时仍提供云端封面文件', async () => {
   const context = fixture()
   const { first, firstVideo, secondVideo } = await published(context)
@@ -383,11 +411,18 @@ test('聚焦门店时先移动中心，再保持目标居中放大', () => {
 })
 
 test('地图封面避开屏幕边缘、控件和其它封面', () => {
+  const cover = { width: 60, height: 45 }
+  const pin = { width: 19, height: 22, gap: 6 }
   const rendered = placeCovers([
     { id: 1, x: 3, y: 120 }, { id: 2, x: 95, y: 112 }, { id: 3, x: 103, y: 113, selected: true },
     { id: 4, x: 168, y: 212 }, { id: 5, x: 114, y: 192 },
-  ], 220, 270, [{ left: 158, top: 170, right: 220, bottom: 270 }], 60, 45)
-  assert.deepEqual(rendered, [3, 5])
+  ], 220, 270, [{ left: 158, top: 170, right: 220, bottom: 270 }], cover, pin)
+  assert.deepEqual(rendered, [
+    { id: 3, offsetX: 30, below: false }, { id: 2, offsetX: 30, below: true }, { id: 5, offsetX: 30, below: true },
+  ])
+  assert.deepEqual(placeCovers([{ id: 1, x: 24, y: 72 }, { id: 2, x: 365, y: 355 }], 392, 392, [], { width: 176, height: 62 }, pin), [
+    { id: 1, offsetX: 14, below: true }, { id: 2, offsetX: 162, below: false },
+  ])
 })
 
 test('已签名的文件从存储源站读取，其余文件继续使用微信云存储链接', async () => {
@@ -412,7 +447,8 @@ test('地图封面使用当前视野投影，视野外的标记不会挤进屏�
   assert.deepEqual(projectMapPoint(22, 115, bounds, 400, 300), { x: 400, y: 300 })
   const center = projectMapPoint(22.5, 114.5, bounds, 400, 300)
   const outside = projectMapPoint(22.5, 115.2, bounds, 400, 300)
-  assert.deepEqual(placeCovers([{ id: 1, ...center }, { id: 2, ...outside }], 400, 300, [], 60, 45), [1])
+  assert.deepEqual(placeCovers([{ id: 1, ...center }, { id: 2, ...outside }], 400, 300, [],
+    { width: 60, height: 45 }, { width: 19, height: 22, gap: 6 }), [{ id: 1, offsetX: 30, below: false }])
   assert.equal(projectMapPoint(22, 114, { ...bounds, east: 114 }, 400, 300), null)
 })
 

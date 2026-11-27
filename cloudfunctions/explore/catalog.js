@@ -19,11 +19,11 @@ async function all(repo, table, filter, sort = stable) {
   }
 }
 
-async function related(repo, table, key, values, match, sort) {
+async function related(repo, table, key, values, filter = {}, sort) {
   const ids = [...new Set(values.filter(Boolean))]
   const work = []
   for (let offset = 0; offset < ids.length; offset += 20) {
-    work.push(all(repo, table, { ids: { [key]: ids.slice(offset, offset + 20) }, match }, sort))
+    work.push(all(repo, table, { ...filter, ids: { ...filter.ids, [key]: ids.slice(offset, offset + 20) } }, sort))
   }
   return (await Promise.all(work)).flat()
 }
@@ -49,11 +49,13 @@ function publicVideo({ id, title, platform, summary, visitDate, bilibili, coverF
     cover: urls[coverFileId] || '', coverFileId, blogger }
 }
 
-async function shopGraph(repo, shops, bloggerId) {
+async function shopGraph(repo, shops, bloggerIds = []) {
   const ready = shops.filter(readyShop)
   const links = await related(repo, 'links', 'shopId', ready.map(({ id }) => id))
-  const videos = await related(repo, 'videos', '_id', links.map(({ videoId }) => videoId), { ...available, ...(bloggerId ? { bloggerId } : {}) })
-  const bloggers = byId((await related(repo, 'bloggers', '_id', videos.map((video) => video.bloggerId), { status: 'active' })).filter(readyBlogger))
+  const videos = await related(repo, 'videos', '_id', links.map(({ videoId }) => videoId), {
+    match: available, ids: bloggerIds.length ? { bloggerId: bloggerIds } : undefined,
+  })
+  const bloggers = byId((await related(repo, 'bloggers', '_id', videos.map((video) => video.bloggerId), { match: { status: 'active' } })).filter(readyBlogger))
   const videoById = byId(videos.filter((item) => bloggers.has(item.bloggerId)))
   const linksByShop = group(links.filter(({ videoId }) => videoById.has(videoId)), 'shopId')
   return {
@@ -92,17 +94,28 @@ async function eligiblePage(repo, collection, filter, sort, paging, filterRows) 
 
 function cityKey(city) { return (city || '').replace(/市$/, '') }
 
+function mapBloggerIds(input) {
+  if (input.bloggerIds === undefined) {
+    const id = text(input.bloggerId, 80, '博主编号')
+    return id ? [id] : []
+  }
+  if (!Array.isArray(input.bloggerIds)) fail('博主列表格式不正确')
+  if (input.bloggerIds.length > 3) fail('最多可选 3 位博主')
+  return [...new Set(input.bloggerIds.map((id) => required(id, 80, '博主编号')))]
+}
+
 async function getMap(input, context) {
   const { repo } = context
   const layer = oneOf(input.layer, ['cities', 'shops'], '地图层级')
-  const bloggerId = text(input.bloggerId, 80, '博主编号')
+  const bloggerIds = mapBloggerIds(input)
+  const appliedFilter = input.bloggerIds === undefined ? {} : { appliedBloggerIds: bloggerIds }
   if (layer === 'cities') {
     const cities = new Map()
     let total = 0
     // Stream shop summaries by page. Only relation and video rows for the current batch are read.
     for (let offset = 0; ; offset += 60) {
       const rows = await repo.list('shops', { match: available }, { offset, limit: 60, sort: stable })
-      const { shops } = await shopGraph(repo, rows, bloggerId)
+      const { shops } = await shopGraph(repo, rows, bloggerIds)
       for (const shop of shops) {
         const key = shop.cityCode || cityKey(shop.city)
         const entry = cities.get(key) || { name: shop.city, cityCode: shop.cityCode, count: 0, lat: 0, lng: 0 }
@@ -114,17 +127,17 @@ async function getMap(input, context) {
       }
       if (rows.length < 60) break
     }
-    return { total, cities: [...cities.values()].map((entry) => ({ ...entry, lat: entry.lat / entry.count, lng: entry.lng / entry.count })), shops: [] }
+    return { ...appliedFilter, total, cities: [...cities.values()].map((entry) => ({ ...entry, lat: entry.lat / entry.count, lng: entry.lng / entry.count })), shops: [] }
   }
-  if (!input.bounds) return { cities: [], shops: [], total: 0 }
+  if (!input.bounds) return { ...appliedFilter, cities: [], shops: [], total: 0 }
   const { bounds } = input
   const range = {
     lat: [number(bounds.south, -90, 90, '南边界'), number(bounds.north, -90, 90, '北边界')],
     lng: [number(bounds.west, -180, 180, '西边界'), number(bounds.east, -180, 180, '东边界')],
   }
-  if (range.lat[0] > range.lat[1] || range.lng[0] > range.lng[1]) return { cities: [], shops: [], total: 0 }
-  const filtered = await eligiblePage(repo, 'shops', { match: available, range }, latestShops, page(input, 60), async (rows) => (await shopGraph(repo, rows, bloggerId)).shops)
-  const graph = await shopGraph(repo, filtered.results, bloggerId)
+  if (range.lat[0] > range.lat[1] || range.lng[0] > range.lng[1]) return { ...appliedFilter, cities: [], shops: [], total: 0 }
+  const filtered = await eligiblePage(repo, 'shops', { match: available, range }, latestShops, page(input, 60), async (rows) => (await shopGraph(repo, rows, bloggerIds)).shops)
+  const graph = await shopGraph(repo, filtered.results, bloggerIds)
   const { urls, photo, thumbnail } = await coverUrls(context, graph.shops, [...graph.bloggers.values()].map(({ avatarFileId }) => avatarFileId))
   const shops = graph.shops.map((shop) => {
     const authors = new Set(graph.videosFor(shop.id).map(({ bloggerId }) => bloggerId))
@@ -133,7 +146,7 @@ async function getMap(input, context) {
       bloggers: [...authors].map((id) => publicBlogger(graph.bloggers.get(id), urls)),
     }
   })
-  return { cities: [], shops, total: shops.length, next: filtered.next }
+  return { ...appliedFilter, cities: [], shops, total: shops.length, next: filtered.next }
 }
 
 async function listBloggers(input, { repo, media }) {
@@ -218,7 +231,7 @@ async function getShopDetail(input, context) {
 
 async function publicVideoShops(repo, videos) {
   const links = await related(repo, 'links', 'videoId', videos.map(({ id }) => id), undefined, ordered)
-  const shops = byId((await related(repo, 'shops', '_id', links.map(({ shopId }) => shopId), available)).filter(readyShop))
+  const shops = byId((await related(repo, 'shops', '_id', links.map(({ shopId }) => shopId), { match: available })).filter(readyShop))
   const byVideo = group(links.filter(({ shopId }) => shops.has(shopId)), 'videoId')
   return { shops, byVideo }
 }

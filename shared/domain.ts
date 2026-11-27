@@ -90,7 +90,7 @@ export interface ShopDetail extends Shop {
 export interface ShopPoint extends Shop { bloggers: Blogger[]; photoFileId?: string }
 export interface CityPoint { name: string; cityCode?: string; count: number; lat: number; lng: number }
 export interface Bounds { north: number; south: number; east: number; west: number }
-export interface MapData { total: number; cities: CityPoint[]; shops: ShopPoint[]; next?: number | null }
+export interface MapData { total: number; cities: CityPoint[]; shops: ShopPoint[]; next?: number | null; appliedBloggerIds?: string[] }
 export type SearchResult = (Shop | Blogger) & { count?: number }
 
 export interface Comment { id: string; body: string; createdAt: string }

@@ -2,6 +2,7 @@ import type { Bounds } from './domain'
 
 export interface Rectangle { left: number; top: number; right: number; bottom: number }
 export interface Anchor { id: number; x: number; y: number; selected?: boolean }
+export interface CoverPlacement { id: number; offsetX: number; below: boolean }
 export interface Camera { lat: number; lng: number; zoom: number }
 
 function mercatorLatitude(latitude: number) {
@@ -56,17 +57,32 @@ function overlaps(a: Rectangle, b: Rectangle) {
   return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
 }
 
-export function placeCovers(anchors: Anchor[], width: number, height: number, exclusions: Rectangle[], coverWidth: number, coverHeight: number) {
+export function placeCovers(anchors: Anchor[], width: number, height: number, exclusions: Rectangle[],
+  cover: { width: number; height: number }, pin: { width: number; height: number; gap: number }) {
   const distance = (point: Anchor) => Math.hypot(point.x - width / 2, point.y - height / 2)
   const ordered = [...anchors].sort((a, b) => Number(Boolean(b.selected)) - Number(Boolean(a.selected)) || distance(a) - distance(b) || a.id - b.id)
-  const accepted: number[] = []
+  const accepted: CoverPlacement[] = []
   const occupied = [...exclusions]
+  const margin = 4
+  const inset = Math.ceil(pin.width / 2) + margin
+  const offsets = [cover.width / 2, inset, cover.width - inset]
   for (const point of ordered) {
-    const rectangle = { left: point.x - coverWidth / 2 - 4, right: point.x + coverWidth / 2 + 4, top: point.y - coverHeight - 4, bottom: point.y + 4 }
-    if (rectangle.left < 3 || rectangle.top < 3 || rectangle.right > width - 3 || rectangle.bottom > height - 3) continue
-    if (occupied.some((area) => overlaps(rectangle, area))) continue
-    accepted.push(point.id)
-    occupied.push(rectangle)
+    if (point.x < pin.width / 2 || point.x > width - pin.width / 2 || point.y < 0 || point.y > height) continue
+    for (const offsetX of offsets) {
+      const left = point.x - offsetX - margin
+      const right = left + cover.width + margin * 2
+      if (left < 3 || right > width - 3) continue
+      const above = point.y - pin.height - pin.gap - cover.height
+      const below = point.y + pin.gap
+      const top = [above, below].find((y) => {
+        const rectangle = { left, right, top: y - margin, bottom: y + cover.height + margin }
+        return rectangle.top >= 3 && rectangle.bottom <= height - 3 && !occupied.some((area) => overlaps(rectangle, area))
+      })
+      if (top === undefined) continue
+      accepted.push({ id: point.id, offsetX, below: top === below })
+      occupied.push({ left, right, top: top - margin, bottom: top + cover.height + margin })
+      break
+    }
     if (accepted.length >= 12) break
   }
   return accepted

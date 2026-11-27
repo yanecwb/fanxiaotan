@@ -14,12 +14,22 @@ import { loadMyProfile, myProfile } from '../../lib/user-profile'
 
 const national = { lat: 34, lng: 110, zoom: 4 }
 const imageRefreshInterval = 10 * 60 * 1000
+const maxSelectedBloggers = 3
 const camera = ref<Camera>({ ...national })
 const scale = ref(national.zoom)
 const summary = ref<MapData>()
 const nearby = ref<ShopPoint[]>([])
-const filter = ref<Blogger>()
+const selectedBloggers = ref<Blogger[]>([])
+const bloggerIds = computed(() => selectedBloggers.value.map(({ id }) => id).sort())
+const mapFilter = computed(() => bloggerIds.value.length > 1 ? { bloggerIds: bloggerIds.value } : { bloggerId: bloggerIds.value[0] })
 const creators = ref<Blogger[]>([])
+const homeCreators = computed(() => {
+  const extra = selectedBloggers.value.filter(({ id }) => !creators.value.some((blogger) => blogger.id === id))
+  if (!extra.length) return creators.value
+  const overflow = Math.max(0, creators.value.length + extra.length - HOME_BLOGGER_COUNT)
+  const replaced = creators.value.filter(({ id }) => !bloggerIds.value.includes(id)).reverse().slice(0, overflow)
+  return [...creators.value.filter((blogger) => !replaced.includes(blogger)), ...extra]
+})
 const creatorLoading = ref(false)
 const creatorError = ref(false)
 const recommended = ref<Shop[]>([])
@@ -28,7 +38,7 @@ const location = ref({ city: '', cityCode: '' })
 const showLocation = ref(false)
 const canOperate = ref(false)
 const error = ref('')
-const selected = ref<ShopPoint[]>([])
+const selectedPinId = ref<number>()
 const padding = headerPadding()
 const capsule = wx.getMenuButtonBoundingClientRect()
 const headerRight = Math.max(96, wx.getWindowInfo().windowWidth - capsule.left + 8)
@@ -38,7 +48,7 @@ let mapRequest = 0
 let pendingMap = ''
 let loadedOverview = ''
 let loadedShops = ''
-let shopCoverage: { bounds: Bounds; bloggerId?: string } | undefined
+let shopCoverage: { bounds: Bounds; filterKey: string } | undefined
 let shopsLoadedAt = 0
 let creatorRequest = 0
 let recommendationRequest = 0
@@ -81,9 +91,9 @@ const pins = computed<Pin[]>(() => cityLayer.value
     const cardShop = group.find(({ photo, photoFileId }) => photo || photoFileId) ?? shop
     return {
       id, lat: shop.lat, lng: shop.lng,
-      card: { name: cardShop.name, address: cardShop.address, photo: cardShop.photo, photoFileId: cardShop.photoFileId },
+      card: { name: cardShop.name, address: cardShop.address, photo: cardShop.photo, photoFileId: cardShop.photoFileId, shopCount: group.length },
       title: group.length === 1 ? shop.name : group.length + ' 家门店',
-      selected: selected.value.some(({ id }) => group.some((shop) => shop.id === id)),
+      selected: selectedPinId.value === id,
     }
   }))
 
@@ -103,19 +113,28 @@ function containsViewport(coverage: Bounds, bounds: Bounds) {
 
 function mapQuery() {
   if (viewportMoving) return undefined
-  const bloggerId = filter.value?.id
-  if (scale.value < 9) return { key: 'cities:' + (bloggerId || ''), layer: 'cities', bloggerId }
+  const filterKey = JSON.stringify(bloggerIds.value)
+  const filter = mapFilter.value
+  if (scale.value < 9) return { key: 'cities:' + filterKey, layer: 'cities', filter, filterKey }
   if (!viewport) return undefined
   const { north, south, west, east } = viewport
-  const key = ['shops', bloggerId || '', ...[north, south, west, east].map((value) => value.toFixed(5))].join(':')
-  return { key, layer: 'shops', bounds: viewport, bloggerId }
+  const key = ['shops', filterKey, ...[north, south, west, east].map((value) => value.toFixed(5))].join(':')
+  return { key, layer: 'shops', bounds: viewport, filter, filterKey }
 }
 
-async function fetchMapShops(bounds: Bounds, bloggerId: string | undefined, isCurrent: () => boolean, limit = 180) {
+async function requestMap(layer: 'cities' | 'shops', filter: typeof mapFilter.value, bounds?: Bounds, cursor?: number) {
+  const result = await api<MapData>('getMap', { layer, ...filter, bounds, cursor })
+  if (filter.bloggerIds && JSON.stringify(result.appliedBloggerIds) !== JSON.stringify(filter.bloggerIds)) {
+    throw new Error('多博主筛选暂不可用')
+  }
+  return result
+}
+
+async function fetchMapShops(bounds: Bounds, filter: typeof mapFilter.value, isCurrent: () => boolean, limit = 180) {
   const shops = new Map<string, ShopPoint>()
   let cursor: number | null | undefined = 0
   while (cursor != null && shops.size < limit && isCurrent()) {
-    const page: MapData = await api('getMap', { layer: 'shops', bounds, bloggerId, cursor })
+    const page = await requestMap('shops', filter, bounds, cursor)
     for (const shop of page.shops) shops.set(shop.id, shop)
     cursor = page.next
   }
@@ -125,16 +144,16 @@ async function fetchMapShops(bounds: Bounds, bloggerId: string | undefined, isCu
 async function loadMap() {
   const query = mapQuery()
   if (!query) return
-  const { key, layer, bounds, bloggerId } = query
+  const { key, layer, bounds, filter, filterKey } = query
   if (pendingMap === key || (layer === 'cities' ? loadedOverview === key : loadedShops === key && !needsImageRefresh(shopsLoadedAt))) return
-  if (bounds && shopCoverage && shopCoverage.bloggerId === bloggerId && !needsImageRefresh(shopsLoadedAt) && containsViewport(shopCoverage.bounds, bounds)) return
+  if (bounds && shopCoverage?.filterKey === filterKey && !needsImageRefresh(shopsLoadedAt) && containsViewport(shopCoverage.bounds, bounds)) return
   const request = ++mapRequest
   const isCurrent = () => request === mapRequest && mapQuery()?.key === key
   pendingMap = key
   error.value = ''
   try {
     if (layer === 'cities') {
-      const result = await api<MapData>('getMap', { layer, bloggerId })
+      const result = await requestMap(layer, filter)
       if (!isCurrent()) return
       summary.value = result
       loadedOverview = key
@@ -142,13 +161,13 @@ async function loadMap() {
     }
     if (!bounds) return
     const coverage = bufferedBounds(bounds)
-    const buffered = scale.value >= 12 ? await fetchMapShops(coverage, bloggerId, isCurrent, 60) : undefined
+    const buffered = scale.value >= 12 ? await fetchMapShops(coverage, filter, isCurrent, 60) : undefined
     if (!isCurrent()) return
-    const result = buffered?.complete ? buffered : await fetchMapShops(bounds, bloggerId, isCurrent)
+    const result = buffered?.complete ? buffered : await fetchMapShops(bounds, filter, isCurrent)
     if (!isCurrent()) return
-    shopCoverage = result.complete ? { bounds: buffered?.complete ? coverage : bounds, bloggerId } : undefined
+    shopCoverage = result.complete ? { bounds: buffered?.complete ? coverage : bounds, filterKey } : undefined
     nearby.value = [...result.shops.values()]
-    selected.value = selected.value.map((shop) => result.shops.get(shop.id)).filter((shop): shop is ShopPoint => Boolean(shop))
+    if (selectedPinId.value !== undefined && !locationGroups.value.has(selectedPinId.value)) selectedPinId.value = undefined
     loadedShops = key
     shopsLoadedAt = Date.now()
   } catch (failure) {
@@ -177,8 +196,12 @@ function regionChanged(zoom: number, bounds: Bounds) {
   viewportMoving = false
   scale.value = zoom
   viewport = bounds
-  const visibleSelection = selected.value.filter((shop) => shop.lat >= bounds.south && shop.lat <= bounds.north && shop.lng >= bounds.west && shop.lng <= bounds.east)
-  if (visibleSelection.length !== selected.value.length) selected.value = visibleSelection
+  if (selectedPinId.value !== undefined) {
+    const shop = locationGroups.value.get(selectedPinId.value)?.[0]
+    if (zoom < 9 || !shop || shop.lat < bounds.south || shop.lat > bounds.north || shop.lng < bounds.west || shop.lng > bounds.east) {
+      selectedPinId.value = undefined
+    }
+  }
   const current = mapQuery()?.key
   if (previous === current) return
   error.value = ''
@@ -192,37 +215,68 @@ function regionStarted() {
   viewportMoving = true
 }
 
-function move(view: Camera, shops: ShopPoint[] = []) {
+function move(view: Camera, pinId?: number) {
   regionStarted()
   camera.value = { ...view }
   error.value = ''
-  selected.value = shops
+  selectedPinId.value = pinId
 }
 
 function openCity(city: CityPoint) { move({ lat: city.lat, lng: city.lng, zoom: 13 }) }
-function pick(id: number) {
+function pick(id: number, opensDetails: boolean) {
   if (scale.value < 9) {
     const city = cityMarkers.value.get(id)
     if (city) openCity(city)
   } else {
     const group = locationGroups.value.get(id)
-    if (group?.length) {
-      const { lat, lng } = group[0]
-      move({ lat, lng, zoom: Math.max(scale.value, 16) }, group)
-    }
+    if (!group?.length) return
+    if (opensDetails) { openShopsAtPin(group); return }
+    const { lat, lng } = group[0]
+    move({ lat, lng, zoom: Math.max(scale.value, 16) }, id)
   }
 }
 function openShop(shop: Shop) { wx.navigateTo({ url: '/pages/shop/index?id=' + encodeURIComponent(shop.id) }) }
+function openShopsAtPin(shops: ShopPoint[], start = 0) {
+  if (shops.length === 1) { openShop(shops[0]); return }
+  const remaining = shops.length - start
+  const page = shops.slice(start, start + (remaining > 6 ? 5 : 6))
+  const itemList = page.map(({ name }) => name)
+  if (remaining > page.length) itemList.push('查看更多门店')
+  wx.showActionSheet({
+    itemList,
+    success: ({ tapIndex }) => {
+      if (tapIndex === page.length) openShopsAtPin(shops, start + page.length)
+      else if (page[tapIndex]) openShop(page[tapIndex])
+    },
+  })
+}
 function openSearch() { wx.navigateTo({ url: '/pages/search/index' }) }
 function openBloggers() { wx.navigateTo({ url: '/pages/bloggers/index' }) }
 function openProfile() { wx.navigateTo({ url: '/pages/profile/index' }) }
 function openOperations() { if (canOperate.value) wx.navigateTo({ url: '/pages/ops/index' }) }
-function setBlogger(blogger: Blogger) { filter.value = blogger; summary.value = undefined; loadedOverview = ''; move(national) }
-function toggleCreator(blogger: Blogger) {
-  if (filter.value?.id === blogger.id) wx.navigateTo({ url: '/pages/blogger/index?id=' + encodeURIComponent(blogger.id) })
-  else setBlogger(blogger)
+function applyBloggerSelection(next: Blogger[]) {
+  selectedBloggers.value = next
+  summary.value = undefined
+  nearby.value = []
+  selectedPinId.value = undefined
+  void refreshMap()
 }
-function clearBlogger() { filter.value = undefined; summary.value = undefined; loadedOverview = ''; move(national) }
+
+function addBlogger(blogger: Blogger) {
+  if (bloggerIds.value.includes(blogger.id)) return
+  if (selectedBloggers.value.length >= maxSelectedBloggers) {
+    wx.showToast({ title: '最多可选 3 位博主', icon: 'none' })
+    return
+  }
+  applyBloggerSelection([...selectedBloggers.value, blogger])
+}
+
+function tapCreator(blogger: Blogger) {
+  if (bloggerIds.value.includes(blogger.id)) wx.navigateTo({ url: '/pages/blogger/index?id=' + encodeURIComponent(blogger.id) })
+  else addBlogger(blogger)
+}
+
+function removeBlogger(id: string) { applyBloggerSelection(selectedBloggers.value.filter((blogger) => blogger.id !== id)) }
 
 function showHomeCreators() {
   creators.value = applyLocalBloggerOrder(getBloggerDirectory().bloggers).slice(0, HOME_BLOGGER_COUNT)
@@ -295,8 +349,8 @@ async function loadAccess() {
 }
 
 onLoad((query) => {
-  uni.$on('select-blogger', setBlogger)
-  if (query?.bloggerId && query.bloggerName) filter.value = { id: query.bloggerId, name: query.bloggerName, platform: '' }
+  uni.$on('select-blogger', addBlogger)
+  if (query?.bloggerId && query.bloggerName) selectedBloggers.value = [{ id: query.bloggerId, name: query.bloggerName, platform: '' }]
   void loadMap()
   void loadCreators()
   void loadAccess()
@@ -334,7 +388,7 @@ onUnload(() => {
   ++creatorRequest
   ++recommendationRequest
   ++locationRequest
-  uni.$off('select-blogger', setBlogger)
+  uni.$off('select-blogger', addBlogger)
 })
 </script>
 
@@ -349,24 +403,12 @@ onUnload(() => {
       </view>
       <up-search placeholder="搜索店名或博主" disabled :show-action="false" height="74rpx" shape="square"
         bg-color="#fffefa" border-color="#dde3d8" search-icon-color="#55705f" @click="openSearch" />
-      <view v-if="filter" class="filter"><up-tag :text="filter.name" size="mini" shape="circle" type="primary" closable
-        bg-color="#164b39" border-color="#164b39" color="#fff" close-color="#164b39" @click="clearBlogger" @close="clearBlogger" /></view>
     </view>
     <view class="map-frame">
       <MapSurface :camera="camera" :pins="pins" :min-zoom="national.zoom" :show-national="scale >= 9" :show-location="showLocation"
         @pick="pick" @region-start="regionStarted" @region="regionChanged" @national="move(national)" @locate="locate()" />
       <cover-view v-if="error" class="map-error" @click="refreshMap()">{{ error }} · 重试</cover-view>
     </view>
-    <view v-if="selected.length" class="selected-shops">
-      <up-cell v-for="(shop, index) in selected" :key="shop.id" :title="shop.name" :label="shop.bloggers.map(({ name }) => name).join('、')"
-        :border="index < selected.length - 1" is-link @click="openShop(shop)">
-        <template v-if="shop.photo" #icon><up-image :src="shop.photo" mode="aspectFill" width="80rpx" height="68rpx" radius="10rpx" /></template>
-      </up-cell>
-    </view>
-    <scroll-view v-if="summary?.cities.length" class="cities" scroll-x :show-scrollbar="false">
-      <button v-for="city in summary.cities" :key="city.cityCode || city.name" class="city-chip" @click="openCity(city)">{{ city.name }} {{ city.count }}</button>
-    </scroll-view>
-
     <view class="creators-panel">
       <view class="creators-heading">
         <text class="panel-title">探店博主</text>
@@ -374,16 +416,22 @@ onUnload(() => {
           查看全部<up-icon name="arrow-right" size="10" color="#2f5e4c" />
         </button>
       </view>
-      <view v-if="creatorLoading && !creators.length" class="creators-grid" aria-label="正在加载探店博主">
+      <view v-if="creatorLoading && !homeCreators.length" class="creators-grid" aria-label="正在加载探店博主">
         <view v-for="slot in HOME_BLOGGER_COUNT" :key="slot" class="creator">
           <view class="avatar-border"><view class="creator-skeleton-avatar skeleton" /></view>
           <view class="creator-skeleton-name skeleton" />
         </view>
       </view>
-      <view v-else-if="creators.length" class="creators-grid">
-        <button v-for="blogger in creators" :key="blogger.id" class="creator" :class="{ active: filter?.id === blogger.id }" @click="toggleCreator(blogger)">
-          <view class="avatar-border"><CreatorAvatar :blogger="blogger" /></view><text>{{ blogger.name }}</text>
-        </button>
+      <view v-else-if="homeCreators.length" class="creators-grid">
+        <view v-for="blogger in homeCreators" :key="blogger.id" class="creator-entry" :class="{ active: bloggerIds.includes(blogger.id) }">
+          <button class="creator" :aria-label="bloggerIds.includes(blogger.id) ? '查看' + blogger.name + '的主页' : '筛选' + blogger.name + '探过的门店'"
+            @click="tapCreator(blogger)">
+            <view class="avatar-border"><CreatorAvatar :blogger="blogger" /></view><text>{{ blogger.name }}</text>
+          </button>
+          <button v-if="bloggerIds.includes(blogger.id)" class="creator-remove" :aria-label="'取消选中' + blogger.name" @click.stop="removeBlogger(blogger.id)">
+            <text class="creator-remove-icon" aria-hidden="true">×</text>
+          </button>
+        </view>
       </view>
       <view v-else class="creator-empty">
         <button v-if="creatorError" class="quiet-link" @click="loadCreators">加载失败，点此重试</button><text v-else>暂无已收录博主</text>
@@ -410,24 +458,25 @@ onUnload(() => {
 .wordmark { padding: 0; background: transparent; display: flex; align-items: center; gap: 14rpx; color: var(--ink); font-size: 36rpx; font-weight: 820; line-height: initial; white-space: nowrap; }
 .brand-pin { width: 60rpx; height: 60rpx; }
 .profile-icon { display: flex; align-items: center; justify-content: center; width: 62rpx; height: 62rpx; flex: none; padding: 0; border-radius: 50%; background: transparent; }
-.filter { display: inline-flex; margin: 12rpx 10rpx 0 0; }
-.map-frame { position: relative; height: 53vh; min-height: 520rpx; background: #dfe7d7; }
+.map-frame { position: relative; background: #dfe7d7; }
 .map-error { position: absolute; top: 12rpx; left: 20rpx; right: 20rpx; padding: 14rpx; border-radius: 12rpx; background-color: #fff1e8; color: #742d19; font-size: 24rpx; }
-.cities { white-space: nowrap; padding: 13rpx 24rpx 2rpx; box-sizing: border-box; }
-.city-chip { display: none; margin-right: 10rpx; border-radius: 99rpx; background: var(--green-soft); color: var(--green); padding: 4rpx 14rpx; font-size: 22rpx; }
 .empty-map { padding: 14rpx 26rpx; color: var(--muted); font-size: 24rpx; }
-.selected-shops { max-height: 250rpx; overflow-y: auto; margin: 12rpx 23rpx 0; border: 1px solid var(--line); border-radius: 17rpx; background: var(--surface); }
 .creators-panel, .recommend-panel { margin: 20rpx 24rpx 0; }
 .panel-title { display: block; font-size: 34rpx; font-weight: 780; margin: 0 0 14rpx 2rpx; line-height: 1.25; }
 .creators-heading { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8rpx; }
 .creators-heading .panel-title { margin-bottom: 0; }
 .creators-more { display: inline-flex; align-items: center; gap: 6rpx; min-height: 58rpx; padding: 0 4rpx 0 18rpx; background: transparent; color: var(--green); font-size: 24rpx; line-height: 1.25; }
-.creators-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8rpx 10rpx; }
+.creators-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 13rpx 10rpx; }
+.creator-entry { position: relative; min-width: 0; border-radius: 22rpx; }
+.creator-entry.active { background: #e8f0e8; box-shadow: 0 3rpx 0 #bfd1c3, 0 8rpx 14rpx rgba(24, 68, 48, .13); }
 .creator { display: flex; align-items: center; flex-direction: column; justify-content: center; width: 100%; height: 138rpx; padding: 5rpx 3rpx; background: transparent; line-height: 1.25; color: var(--muted); font-size: 22rpx; }
 .creator > text { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; width: 100%; margin-top: 6rpx; }
-.creator.active { color: var(--green); font-weight: 750; }
+.creator-entry.active .creator { color: var(--green); font-weight: 750; }
 .avatar-border { border: 3rpx solid transparent; border-radius: 50%; padding: 3rpx; }
-.creator.active .avatar-border { border-color: var(--green); }
+.creator-entry .avatar-border { box-shadow: 0 4rpx 8rpx rgba(26, 45, 36, .17); }
+.creator-entry.active .avatar-border { border-color: #fffefa; background: #fffefa; box-shadow: 0 5rpx 12rpx rgba(24, 68, 48, .24); }
+.creator-remove { position: absolute; z-index: 1; top: -7rpx; right: 0; display: flex; align-items: center; justify-content: center; width: 54rpx; height: 54rpx; padding: 0; background: transparent; }
+.creator-remove-icon { width: 31rpx; height: 31rpx; box-sizing: border-box; border: 2rpx solid #fffefa; border-radius: 50%; background: #164b39; color: #fff; font-size: 26rpx; font-weight: 650; line-height: 26rpx; text-align: center; box-shadow: 0 2rpx 5rpx rgba(24, 68, 48, .22); }
 .avatar-border :deep(.avatar) { width: 90rpx; height: 90rpx; }
 .creator-skeleton-avatar { width: 90rpx; height: 90rpx; border-radius: 50%; }
 .creator-skeleton-name { width: 64%; height: 14rpx; margin: 13rpx 0 7rpx; border-radius: 7rpx; }
