@@ -241,6 +241,55 @@ test('视频两侧关系独立，博主和门店筛选去重', async () => {
   assert.deepEqual((await catalog.getVideo({ id: firstVideo.id }, context)).shops.map(({ id }) => id), [first.id, second.id])
 })
 
+test('外链图片支持发布、回显和编辑，并可与云存储门店照片混用', async () => {
+  const context = fixture()
+  const uploadedPhoto = photo('inside')
+  const externalUrl = 'https://images.example/store.jpg?size=large&v=1'
+  const coverLink = 'https://images.example/cover.jpg'
+  const avatarLink = 'https://images.example/avatar.png'
+  const media = createMedia({
+    async getTempFileURL({ fileList }) {
+      assert.ok(fileList.every((fileID) => fileID.startsWith('cloud://')))
+      return { fileList: fileList.map((fileID) => ({ fileID, tempFileURL: 'https://storage.example/' + fileID.slice(8) })) }
+    },
+  }, context.repo)
+  context.media.urls = media.urls
+  await assert.rejects(operations.adminSaveShop({ ...shopFields, photos: [{ externalUrl }, { externalUrl }] }, context), /重复图片/)
+  await assert.rejects(operations.adminSaveBlogger({ ...bloggerFields, avatarLink: 'https://user@images.example/avatar.png' }, context), /HTTPS/)
+  const shop = await operations.adminSaveShop({ ...shopFields, status: 'draft', photos: [{ externalUrl }, uploadedPhoto] }, context)
+  const visit = await operations.adminSaveVisit({
+    requestId: 'external-images',
+    video: { status: 'published', sourceUrl: 'https://example.com/visit', platform: '抖音', title: '探店', coverLink },
+    blogger: { ...bloggerFields, avatarLink },
+    shops: [{ id: shop.id }],
+  }, context)
+
+  const detail = await catalog.getShopDetail({ id: shop.id }, context)
+  assert.deepEqual(detail.images, [externalUrl, 'https://storage.example/shop-inside'])
+  assert.equal(detail.videos[0].cover, coverLink)
+  assert.equal(detail.videos[0].coverFileId, undefined)
+  assert.equal(detail.videos[0].blogger.avatar, avatarLink)
+  const map = await catalog.getMap({ layer: 'shops', bounds: { south: 30, north: 31, west: 104, east: 105 } }, context)
+  assert.equal(map.shops[0].photo, externalUrl)
+  assert.equal(map.shops[0].photoFileId, undefined)
+
+  const record = await operations.adminRecord({ section: 'shops', id: shop.id }, context)
+  assert.deepEqual(record.photos[0], { externalUrl, url: externalUrl })
+  const video = await operations.adminRecord({ section: 'videos', id: visit.id }, context)
+  assert.equal(video.coverLink, coverLink)
+  const blogger = await operations.adminRecord({ section: 'bloggers', id: video.bloggerId }, context)
+  assert.equal(blogger.avatarLink, avatarLink)
+  await operations.adminSaveShop({ ...record, photos: record.photos.reverse() }, context)
+  await operations.adminSaveVideo({ ...video, title: '更新标题' }, context)
+  await operations.adminSaveBlogger({ ...blogger, name: '更新博主名' }, context)
+  assert.deepEqual((await catalog.getShopDetail({ id: shop.id }, context)).images, ['https://storage.example/shop-inside', externalUrl])
+  const editedVideo = await catalog.getVideo({ id: visit.id }, context)
+  assert.equal(editedVideo.cover, coverLink)
+  assert.equal(editedVideo.blogger.avatar, avatarLink)
+  await operations.adminSaveVideo({ ...video, coverLink: '', coverUploadId: 'video-cover' }, context)
+  assert.equal((await catalog.getVideo({ id: visit.id }, context)).coverFileId, 'cloud://video-cover')
+})
+
 test('地图按多位博主取门店并集，重复门店只计一次', async () => {
   const context = fixture()
   const { first, second, author, nextAuthor } = await published(context)
@@ -385,6 +434,11 @@ test('个人资料按调用者隔离，改名保留头像，替换或恢复默�
   const updated = await profiles.saveMyProfile({ avatarBase64 }, context)
   assert.notEqual(updated.avatar, saved.avatar)
   assert.equal(files.has(firstFileId), false)
+  const avatarLink = 'https://images.example/my-avatar.png'
+  await assert.rejects(profiles.saveMyProfile({ avatarLink: 'http://images.example/my-avatar.png' }, context), /HTTPS/)
+  assert.deepEqual(await profiles.saveMyProfile({ avatarLink }, context), { nickname: '饭小探', avatar: avatarLink, hasAvatar: true })
+  assert.equal(files.size, 0)
+  assert.deepEqual(await profiles.getMyProfile({}, context), { nickname: '饭小探', avatar: avatarLink, hasAvatar: true })
   assert.deepEqual(await profiles.saveMyProfile({ avatarBase64: null }, context), { ...empty, nickname: '饭小探' })
   assert.equal(files.size, 0)
 })
@@ -428,16 +482,21 @@ test('地图封面避开屏幕边缘、控件和其它封面', () => {
 test('已签名的文件从存储源站读取，其余文件继续使用微信云存储链接', async () => {
   const directId = 'cloud://direct-id'
   const legacyId = 'cloud://legacy-id'
+  const externalUrl = 'https://images.example/photo.jpg'
   const storage = {
     async getTempFileURL({ fileList }) {
       assert.deepEqual(fileList, [legacyId])
       return { fileList: [{ fileID: legacyId, tempFileURL: 'https://storage.example/legacy.jpg' }] }
     },
   }
-  const media = createMedia(storage, memory(), undefined, async (id) => id === directId ? 'https://cos.example/photo.jpg' : '')
-  assert.deepEqual(await media.urls([directId, legacyId, directId]), {
+  const media = createMedia(storage, memory(), undefined, async (id) => {
+    assert.match(id, /^cloud:\/\//)
+    return id === directId ? 'https://cos.example/photo.jpg' : ''
+  })
+  assert.deepEqual(await media.urls([directId, legacyId, directId, externalUrl]), {
     [directId]: 'https://cos.example/photo.jpg',
     [legacyId]: 'https://storage.example/legacy.jpg',
+    [externalUrl]: externalUrl,
   })
 })
 

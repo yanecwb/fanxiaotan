@@ -52,7 +52,7 @@ export function catalogFields(section: Section, shops: AdminChoice[], bloggers: 
 }
 
 export function shopPhotoInputs(photos: PhotoInput[]) {
-  return photos.map(({ uploadId, thumbUploadId }) => ({ uploadId, thumbUploadId }))
+  return photos.map(({ uploadId, thumbUploadId, externalUrl }) => externalUrl ? { externalUrl } : { uploadId, thumbUploadId })
 }
 
 export const offerTemplate = '门店编号\t套餐名称\t现价\t原价\t目标AppID\t页面路径\t有效期'

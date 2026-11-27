@@ -1,5 +1,6 @@
 const { randomUUID } = require('node:crypto')
-const { fail, text, required, oneOf, number, url, day, chinaDate, page, idFor, nameKey, mustFind, contentStates } = require('./validation')
+const { fail, text, required, oneOf, number, url, imageLink, day, chinaDate, page, idFor, nameKey, mustFind, contentStates } = require('./validation')
+const { isExternalImage } = require('./media')
 const { poi } = require('./tencent-location')
 const bili = require('./bilibili')
 
@@ -18,6 +19,13 @@ const createdOrder = [['createdAt', 'desc'], ['_id', 'asc']]
 
 function readyShop(shop) { return shop?.status === 'published' && Boolean(shop.coverImageId) }
 function readyBlogger(blogger) { return blogger?.status === 'active' }
+
+function imageAsset({ media, operator }, uploadId, link, kind, existingId) {
+  const externalUrl = imageLink(link)
+  if (externalUrl && uploadId) fail('请选择上传图片或使用图片链接')
+  if (externalUrl) return { fileId: externalUrl }
+  return uploadId ? media.asset(uploadId, kind, operator, existingId) : null
+}
 
 function shopFields(input, previous, repo, now) {
   const lat = number(input.lat, -90, 90, '纬度')
@@ -51,15 +59,19 @@ async function prepareShop(input, { repo, media, operator, now }) {
   revision(previous, input)
   const shop = shopFields(input, previous, repo, now)
   const before = previous ? await repo.list('images', { match: { shopId: shop.id } }, { limit: 10, sort: sortOrder }) : []
-  const unique = new Set(input.photos.map((image) => image?.uploadId))
-  if (unique.size !== input.photos.length || unique.has(undefined)) fail('请检查图片顺序和重复项')
-  if (shop.status === 'published' && !input.photos.length) fail('发布门店前请上传至少一张图片')
+  if (shop.status === 'published' && !input.photos.length) fail('发布门店前请添加至少一张图片')
   const after = await Promise.all(input.photos.map(async (image, position) => {
+    const externalUrl = imageLink(image?.externalUrl)
+    if (!image || (externalUrl ? image.uploadId || image.thumbUploadId : !image.uploadId || !image.thumbUploadId)) fail('请检查门店图片来源')
+    if (externalUrl) {
+      return { id: idFor(shop.id, 'external', externalUrl), shopId: shop.id, fileId: externalUrl, thumbFileId: externalUrl, position, updatedAt: now }
+    }
     const existing = before.find(({ uploadId }) => uploadId === image.uploadId)
     const full = await media.asset(image.uploadId, 'shop', operator, existing?.uploadId)
     const thumb = await media.asset(image.thumbUploadId, 'thumb', operator, existing?.thumbUploadId)
     return { id: idFor(shop.id, full.id), shopId: shop.id, uploadId: full.id, thumbUploadId: thumb.id, fileId: full.fileId, thumbFileId: thumb.fileId, position, updatedAt: now }
   }))
+  if (new Set(after.map(({ id }) => id)).size !== after.length) fail('请移除重复图片')
   const claimId = shop.poiId ? idFor('poi', shop.poiId) : null
   const oldClaimId = previous?.poiId && previous.poiId !== shop.poiId ? idFor('poi', previous.poiId) : null
   return { shop: { ...shop, coverImageId: after[0]?.id || '' }, previous, input, before, after, claimId, oldClaimId }
@@ -109,7 +121,7 @@ async function prepareBlogger(input, { repo, media, operator, now }) {
   const previous = input.id ? mustFind(await repo.get('bloggers', input.id), '博主') : null
   const name = required(input.name, 80, '博主昵称')
   const status = oneOf(input.status, statuses.bloggers, '博主状态')
-  const avatar = input.avatarUploadId ? await media.asset(input.avatarUploadId, 'avatar', operator, previous?.avatarUploadId) : null
+  const avatar = await imageAsset({ media, operator }, input.avatarUploadId, input.avatarLink, 'avatar', previous?.avatarUploadId)
   const item = {
     ...previous, id: previous?.id || randomUUID(), name, nameKey: nameKey(name), status,
     platform: mainPlatform(input.platform, previous), bio: text(input.bio, 500, '简介'), profile: url(input.profile, '主页'),
@@ -170,8 +182,8 @@ async function prepareVideo(input, { repo, media, operator, now }) {
   if (!Array.isArray(input.shopIds) || input.shopIds.length > 12 || input.shopIds.some((id) => typeof id !== 'string' || !id)) fail('请选择最多 12 家关联门店')
   const shopIds = [...new Set(input.shopIds)]
   if (status === 'published' && !shopIds.length) fail('发布视频前请至少关联一家门店')
-  if (status === 'published' && !input.coverUploadId) fail('发布前请上传视频封面')
-  const cover = input.coverUploadId ? await media.asset(input.coverUploadId, 'video', operator, previous?.coverUploadId) : null
+  const cover = await imageAsset({ media, operator }, input.coverUploadId, input.coverLink, 'video', previous?.coverUploadId)
+  if (status === 'published' && !cover) fail('发布前请添加视频封面')
   if (cover?.sourceBv && cover.sourceBv !== source.bv) fail('视频链接已更换，请重新读取视频封面')
   const previousSource = previous && bili.normalizedSource(previous.sourceUrl)
   if (previousSource?.key !== source.key && await duplicateVideo(repo, source, previous?.id)) {
@@ -201,7 +213,7 @@ async function checkVideo(tx, staged, blogger, shops) {
   if (video.status === 'published') {
     if (!readyBlogger(blogger)) fail('发布前请选择可公开的博主')
     const missingShop = shops.find((shop) => !readyShop(shop))
-    if (missingShop) fail('请先为「' + missingShop.name + '」上传店铺封面并发布')
+    if (missingShop) fail('请先为「' + missingShop.name + '」添加店铺封面并发布')
   }
   const oldClaim = oldClaimId && await tx.get('settings', oldClaimId)
   return oldClaim?.videoId === video.id
@@ -258,6 +270,10 @@ async function findVideo(input, { repo }) {
 
 const visitShopFields = ['category', 'phone', 'hours', 'avgPrice', 'checks', 'verifyStatus']
 
+function shopPhotoSource({ uploadId, thumbUploadId, fileId }) {
+  return isExternalImage(fileId) ? { externalUrl: fileId } : { uploadId, thumbUploadId }
+}
+
 async function prepareVisitShop(row, visitStatus, context) {
   const { repo } = context
   const publishing = visitStatus === 'published'
@@ -279,7 +295,7 @@ async function prepareVisitShop(row, visitStatus, context) {
   const replacesPhotos = edits ? Object.hasOwn(row, 'photos') : Boolean(row.photos?.length)
   if (!edits && !replacesPhotos && status === existing.status) return { id: existing.id }
 
-  const photos = replacesPhotos ? row.photos : await repo.list('images', { match: { shopId: row.id } }, { limit: 9, sort: sortOrder })
+  const photos = replacesPhotos ? row.photos : (await repo.list('images', { match: { shopId: row.id } }, { limit: 9, sort: sortOrder })).map(shopPhotoSource)
   const changes = Object.fromEntries(visitShopFields.filter((field) => details && Object.hasOwn(details, field)).map((field) => [field, details[field]]))
   const staged = await prepareShop({ ...existing, ...changes, status, photos }, context)
   return { id: existing.id, staged }
@@ -413,13 +429,17 @@ async function adminRecord(input, { repo, media }) {
   if (section === 'shops') {
     const photos = await repo.list('images', { match: { shopId: item.id } }, { sort: sortOrder, limit: 10 })
     const links = await media.urls(photos.map(({ thumbFileId }) => thumbFileId))
-    return { ...item, photos: photos.map(({ uploadId, thumbUploadId, thumbFileId }) => ({ uploadId, thumbUploadId, url: links[thumbFileId] || '' })) }
+    return { ...item, photos: photos.map((row) => ({ ...shopPhotoSource(row), url: links[row.thumbFileId] || '' })) }
   }
   if (section === 'videos') {
     const links = await repo.list('links', { match: { videoId: item.id } }, { sort: sortOrder, limit: 15 })
-    return { ...item, shopIds: links.map(({ shopId }) => shopId), coverUrl: (await media.urls([item.coverFileId]))[item.coverFileId] || '' }
+    const coverLink = isExternalImage(item.coverFileId) ? item.coverFileId : ''
+    return { ...item, shopIds: links.map(({ shopId }) => shopId), coverLink, coverUrl: (await media.urls([item.coverFileId]))[item.coverFileId] || '' }
   }
-  if (section === 'bloggers') return { ...item, avatar: (await media.urls([item.avatarFileId]))[item.avatarFileId] || '' }
+  if (section === 'bloggers') {
+    const avatarLink = isExternalImage(item.avatarFileId) ? item.avatarFileId : ''
+    return { ...item, avatarLink, avatar: (await media.urls([item.avatarFileId]))[item.avatarFileId] || '' }
+  }
   return item
 }
 

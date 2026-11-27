@@ -37,6 +37,16 @@ function movePhoto(index: number, destination: number) {
   photos.splice(destination, 0, photo)
   emit('update:photos', photos)
 }
+
+function addPhotoLink(link: string) {
+  if (props.disabled || props.uploading || props.photos.length >= 9) return
+  if (props.photos.some(({ externalUrl }) => externalUrl === link)) {
+    emit('error', '这张图片已添加')
+    return
+  }
+  emit('error', '')
+  emit('update:photos', [...props.photos, { url: link, externalUrl: link }])
+}
 </script>
 
 <template>
@@ -50,8 +60,8 @@ function movePhoto(index: number, destination: number) {
 
     <view class="shop-form-section">
       <text class="section-title">门店图片</text>
-      <text class="shop-form-hint">第一张为封面，发布前至少上传一张。</text>
-      <view v-for="(photo, index) in photos" :key="photo.uploadId" class="shop-form-photo">
+      <text class="shop-form-hint">第一张为封面，发布前至少添加一张。</text>
+      <view v-for="(photo, index) in photos" :key="photo.uploadId || photo.externalUrl" class="shop-form-photo">
         <up-image :src="photo.url" mode="aspectFill" width="100rpx" height="72rpx" radius="9rpx" />
         <text class="micro">{{ index === 0 ? '封面' : '第 ' + (index + 1) + ' 张' }}</text>
         <view class="shop-photo-actions">
@@ -62,7 +72,7 @@ function movePhoto(index: number, destination: number) {
         </view>
       </view>
       <PhotoPicker :remaining="9 - photos.length" label="相册或拍照" :disabled="disabled || uploading" :loading="uploading"
-        @select="emit('upload', $event)" @error="emit('error', $event)" />
+        @select="emit('upload', $event)" @link="addPhotoLink" @error="emit('error', $event)" />
     </view>
 
     <view class="shop-form-section">

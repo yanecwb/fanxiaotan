@@ -1,6 +1,7 @@
 const { randomInt } = require('node:crypto')
 const { fail, text, required, number, page, oneOf, idFor, nameKey, mustFind, chinaDate } = require('./validation')
 const { readyShop, readyBlogger, validOffer } = require('./operations')
+const { isExternalImage } = require('./media')
 const { geocode } = require('./tencent-location')
 
 const latestShops = [['publishedAt', 'desc'], ['_id', 'asc']]
@@ -46,7 +47,7 @@ function publicShop({ id, name, city, cityCode, category, address, lat, lng, avg
 }
 function publicVideo({ id, title, platform, summary, visitDate, bilibili, coverFileId }, urls, blogger) {
   return { id, title, platform, summary, visitDate: chinaDate(bilibili?.publishedAt) || visitDate || '',
-    cover: urls[coverFileId] || '', coverFileId, blogger }
+    cover: urls[coverFileId] || '', coverFileId: isExternalImage(coverFileId) ? undefined : coverFileId, blogger }
 }
 
 async function shopGraph(repo, shops, bloggerIds = []) {
@@ -141,8 +142,9 @@ async function getMap(input, context) {
   const { urls, photo, thumbnail } = await coverUrls(context, graph.shops, [...graph.bloggers.values()].map(({ avatarFileId }) => avatarFileId))
   const shops = graph.shops.map((shop) => {
     const authors = new Set(graph.videosFor(shop.id).map(({ bloggerId }) => bloggerId))
+    const photoFileId = thumbnail(shop)
     return {
-      ...publicShop(shop, photo(shop)), photoFileId: thumbnail(shop),
+      ...publicShop(shop, photo(shop)), photoFileId: isExternalImage(photoFileId) ? undefined : photoFileId,
       bloggers: [...authors].map((id) => publicBlogger(graph.bloggers.get(id), urls)),
     }
   })

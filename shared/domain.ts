@@ -94,7 +94,10 @@ export interface MapData { total: number; cities: CityPoint[]; shops: ShopPoint[
 export type SearchResult = (Shop | Blogger) & { count?: number }
 
 export interface Comment { id: string; body: string; createdAt: string }
-export interface PhotoInput { uploadId: string; thumbUploadId: string; url: string }
+export type PhotoInput = { url: string } & (
+  { uploadId: string; thumbUploadId: string; externalUrl?: never } |
+  { externalUrl: string; uploadId?: never; thumbUploadId?: never }
+)
 export interface PageResult<T> { rows: T[]; next: number | null }
 export interface AdminChoice { id: string; name: string; city?: string; platform?: string }
 export interface VisitShopChoice extends AdminChoice {

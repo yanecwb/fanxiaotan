@@ -8,6 +8,7 @@ const profileAvatarLimit = 256 * 1024
 const profileAvatarDirectory = 'fanxao-profile-avatars/'
 const pngHeader = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
 const storedImage = /^cloud:\/\/([a-z0-9-]+)\.([a-z0-9-]+)\/((?:fanxao-media\/(?:shop|thumb|video|avatar)\/|fanxao-profile-avatars\/)[a-f0-9-]{36}\.(?:jpg|png|webp))$/
+const isExternalImage = (reference) => typeof reference === 'string' && /^https:\/\//i.test(reference)
 
 function createOriginSigner(runtime, environment) {
   const region = runtime.tencentcloud_region || process.env.TENCENTCLOUD_REGION
@@ -148,7 +149,7 @@ function createMedia(storage, repo, requestImage = get, signOrigin = () => '') {
     async urls(fileIds) {
       const ids = [...new Set(fileIds.filter(Boolean))]
       if (!ids.length) return {}
-      const origin = Object.fromEntries((await Promise.all(ids.map(async (id) => [id, await signOrigin(id)]))).filter(([, url]) => url))
+      const origin = Object.fromEntries((await Promise.all(ids.map(async (id) => [id, isExternalImage(id) ? id : await signOrigin(id)]))).filter(([, url]) => url))
       const remaining = ids.filter((id) => !origin[id])
       const chunks = []
       for (let offset = 0; offset < remaining.length; offset += 40) chunks.push(remaining.slice(offset, offset + 40))
@@ -164,4 +165,4 @@ function createMedia(storage, repo, requestImage = get, signOrigin = () => '') {
   }
 }
 
-module.exports = { createMedia, createOriginSigner }
+module.exports = { createMedia, createOriginSigner, isExternalImage }

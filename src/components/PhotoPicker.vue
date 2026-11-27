@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { errorMessage } from '../lib/api'
+import ImageLinkButton from './ImageLinkButton.vue'
 
 interface SelectedImage { url?: string; path?: string; tempFilePath?: string }
-defineProps<{ remaining: number; label: string; disabled?: boolean; loading?: boolean }>()
-const emit = defineEmits<{ select: [paths: string[]]; error: [message: string] }>()
+defineProps<{ remaining: number; label: string; disabled?: boolean; loading?: boolean; currentLink?: string }>()
+const emit = defineEmits<{ select: [paths: string[]]; link: [url: string]; error: [message: string] }>()
 
 function onRead({ file }: { file: SelectedImage | SelectedImage[] }) {
   const files = Array.isArray(file) ? file : [file]
@@ -23,8 +24,16 @@ function onError(failure: unknown) {
 </script>
 
 <template>
-  <up-upload v-if="remaining > 0" :max-count="remaining" :multiple="remaining > 1" accept="media" :media-type="['image']"
-    :capture="['album', 'camera']" :size-type="['compressed']" :disabled="disabled || loading" :auto-upload="false"
-    :file-list="[]" :preview-full-image="false" :deletable="false" upload-icon="camera" :upload-text="loading ? '上传中…' : label"
-    :width="'190rpx'" :height="'130rpx'" @after-read="onRead" @error="onError" />
+  <view v-if="remaining > 0" class="photo-picker">
+    <up-upload :max-count="remaining" :multiple="remaining > 1" accept="media" :media-type="['image']"
+      :capture="['album', 'camera']" :size-type="['compressed']" :disabled="disabled || loading" :auto-upload="false"
+      :file-list="[]" :preview-full-image="false" :deletable="false" upload-icon="camera" :upload-text="loading ? '上传中…' : label"
+      :width="'190rpx'" :height="'130rpx'" @after-read="onRead" @error="onError" />
+    <ImageLinkButton :disabled="disabled || loading" :current-link="currentLink"
+      @select="emit('link', $event)" @error="emit('error', $event)" />
+  </view>
 </template>
+
+<style scoped>
+.photo-picker { display: flex; align-items: center; flex-wrap: wrap; gap: 12rpx; }
+</style>

@@ -2,12 +2,13 @@
 import { computed, ref } from 'vue'
 import { onLoad, onUnload } from '@dcloudio/uni-app'
 import AppButton from '../../components/AppButton.vue'
+import ImageLinkButton from '../../components/ImageLinkButton.vue'
 import UserAvatar from '../../components/UserAvatar.vue'
 import { errorMessage } from '../../lib/api'
 import { readProfileAvatar } from '../../lib/media'
-import { loadMyProfile, myProfile, saveMyProfile } from '../../lib/user-profile'
+import { loadMyProfile, myProfile, saveMyProfile, type ProfileChanges } from '../../lib/user-profile'
 
-type AvatarChange = { kind: 'keep' | 'remove' } | { kind: 'replace'; path: string }
+type AvatarChange = { kind: 'keep' | 'remove' } | { kind: 'replace'; path: string } | { kind: 'link'; url: string }
 const nickname = ref('')
 const avatar = ref<AvatarChange>({ kind: 'keep' })
 const loading = ref(true)
@@ -18,9 +19,10 @@ let active = true
 
 const avatarPreview = computed(() => {
   if (avatar.value.kind === 'replace') return avatar.value.path
+  if (avatar.value.kind === 'link') return avatar.value.url
   return avatar.value.kind === 'remove' ? '' : myProfile.value?.avatar
 })
-const hasAvatar = computed(() => avatar.value.kind === 'replace' || (avatar.value.kind === 'keep' && myProfile.value?.hasAvatar))
+const hasAvatar = computed(() => avatar.value.kind === 'replace' || avatar.value.kind === 'link' || (avatar.value.kind === 'keep' && myProfile.value?.hasAvatar))
 const changed = computed(() => nickname.value.trim() !== myProfile.value?.nickname || avatar.value.kind !== 'keep')
 
 async function load() {
@@ -36,6 +38,11 @@ async function load() {
 function chooseAvatar(event: { detail: { avatarUrl?: string } }) {
   if (saving.value || !event.detail.avatarUrl) return
   avatar.value = { kind: 'replace', path: event.detail.avatarUrl }
+  saveError.value = ''
+}
+
+function setAvatarLink(url: string) {
+  avatar.value = { kind: 'link', url }
   saveError.value = ''
 }
 
@@ -68,9 +75,10 @@ async function save(event: Event) {
   saving.value = true
   saveError.value = ''
   try {
-    const changes: { nickname?: string; avatarBase64?: string | null } = {}
+    const changes: ProfileChanges = {}
     if (submitted !== current.nickname) changes.nickname = submitted
     if (avatarChange.kind === 'replace') changes.avatarBase64 = await readProfileAvatar(avatarChange.path)
+    else if (avatarChange.kind === 'link') changes.avatarLink = avatarChange.url
     else if (avatarChange.kind === 'remove') changes.avatarBase64 = null
     await saveMyProfile(changes)
     if (active) {
@@ -105,6 +113,8 @@ onUnload(() => { active = false })
             <button class="profile-button secondary" open-type="chooseAvatar" :disabled="saving" @chooseavatar="chooseAvatar">
               {{ hasAvatar ? '更换头像' : '选择头像' }}
             </button>
+            <ImageLinkButton :disabled="saving" :current-link="avatar.kind === 'link' ? avatar.url : undefined"
+              @select="setAvatarLink" @error="saveError = $event" />
             <button v-if="hasAvatar" class="reset-avatar" :disabled="saving" @click="resetAvatar">恢复默认头像</button>
           </view>
         </view>
@@ -131,7 +141,7 @@ onUnload(() => { active = false })
 .profile-fields { padding: 28rpx; border: 1px solid var(--line); border-radius: 32rpx; background: var(--surface); }
 .editor-state { display: grid; justify-items: center; gap: 18rpx; }
 .avatar-setting { display: flex; align-items: center; justify-content: space-between; gap: 22rpx; border-bottom: 1px solid var(--line); padding-bottom: 26rpx; }
-.avatar-actions { display: flex; flex-direction: column; align-items: end; }
+.avatar-actions { display: flex; flex-direction: column; align-items: end; gap: 10rpx; }
 .profile-button { display: flex; align-items: center; justify-content: center; min-height: 84rpx; padding: 8rpx 24rpx; border: 1px solid transparent; border-radius: 18rpx; line-height: 1.3; font-size: 27rpx; font-weight: 650; }
 .profile-button.primary { background: var(--green); color: #fff; }
 .profile-button.secondary { background: var(--surface); border-color: var(--line); color: var(--green); }

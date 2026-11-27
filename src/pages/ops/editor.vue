@@ -50,6 +50,7 @@ const selectedChecks = computed(() => verificationChecks.flatMap((_, index) => c
 const formLabel = { fontWeight: '650', color: '#202b24' }
 const parsedOffers = computed(() => parseOfferBatch(batchInput.value, shops.value))
 const hasMapPoint = computed(() => Boolean(form.value.name && form.value.address && Number.isFinite(form.value.lat) && Number.isFinite(form.value.lng)))
+const currentImageLink = computed(() => String(form.value[section.value === 'bloggers' ? 'avatarLink' : 'coverLink'] || ''))
 
 async function options(type: 'shops' | 'bloggers') {
   let cursor: number | null = 0
@@ -129,13 +130,20 @@ async function upload(paths: string[]) {
     } else {
       const avatar = section.value === 'bloggers'
       const result = await uploadCover(paths[0], avatar ? 'avatar' : 'video')
-      form.value[avatar ? 'avatarUploadId' : 'coverUploadId'] = result.id
-      preview.value = result.url
+      setImage(result.url, result.id)
     }
   } catch (failure) {
     const message = errorMessage(failure)
     if (!String((failure as { errMsg?: string })?.errMsg || message).includes('cancel')) error.value = message
   } finally { uploading.value = false }
+}
+
+function setImage(url: string, uploadId = '') {
+  const avatar = section.value === 'bloggers'
+  form.value[avatar ? 'avatarUploadId' : 'coverUploadId'] = uploadId
+  form.value[avatar ? 'avatarLink' : 'coverLink'] = uploadId ? '' : url
+  preview.value = url
+  error.value = ''
 }
 
 function choosePoint() {
@@ -356,8 +364,10 @@ onLoad((query) => {
         <text class="section-title">{{ section === 'videos' ? '视频封面' : '博主头像' }}</text>
         <view class="inline-actions editor-spaced">
           <up-image v-if="preview" :src="preview" mode="aspectFill" width="190rpx" height="130rpx" radius="14rpx" />
-          <PhotoPicker :remaining="1" label="相册或拍照" :loading="uploading" @select="upload" @error="error = $event" />
-          <AppButton v-if="section === 'bloggers' && form.avatarUploadId" variant="quiet" size="small" @click="form.avatarUploadId = ''; preview = ''">移除头像</AppButton>
+          <PhotoPicker :remaining="1" label="相册或拍照" :loading="uploading" :disabled="busy"
+            :current-link="currentImageLink" @select="upload" @link="setImage($event)" @error="error = $event" />
+          <AppButton v-if="section === 'bloggers' && (form.avatarUploadId || form.avatarLink)" variant="quiet" size="small"
+            :disabled="busy || uploading" @click="setImage('')">移除头像</AppButton>
         </view>
       </view>
 

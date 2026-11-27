@@ -32,6 +32,13 @@ function url(value, label, mandatory = false) {
 
 function parseUrl(value) { try { return new URL(value) } catch { return null } }
 
+function imageLink(value) {
+  const address = url(value, '图片链接')
+  if (!address) return ''
+  if (!/^https:\/\/[^/?#\s\\]+(?:[/?#][^\s\\]*)?$/i.test(address)) fail('请输入有效的 HTTPS 图片链接')
+  return address
+}
+
 function day(value, label) {
   if (!value) return ''
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) fail(label + '格式不正确')
@@ -57,4 +64,4 @@ function nameKey(value) { return value.normalize('NFKC').toLowerCase().replace(/
 function mustFind(record, label) { return record || fail(label + '已下架或不存在', 'NOT_FOUND') }
 const contentStates = ['draft', 'published', 'archived']
 
-module.exports = { AppError, fail, text, required, oneOf, number, url, day, chinaDate, page, idFor, nameKey, mustFind, contentStates }
+module.exports = { AppError, fail, text, required, oneOf, number, url, imageLink, day, chinaDate, page, idFor, nameKey, mustFind, contentStates }

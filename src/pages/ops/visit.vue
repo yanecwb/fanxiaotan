@@ -23,6 +23,7 @@ interface VideoForm {
   title: string
   summary: string
   coverUploadId: string
+  coverLink?: string
   coverUrl?: string
   coverBv?: string
   bilibili?: BiliVideoInfo
@@ -57,7 +58,7 @@ interface ShopSelection {
   loadError?: string
 }
 interface ExistingVideo { id: string; title: string }
-const emptyBlogger = () => ({ name: '', platform: '', profile: '', bio: '', avatarUploadId: '' })
+const emptyBlogger = () => ({ name: '', platform: '', profile: '', bio: '', avatarUploadId: '', avatarLink: '' })
 const video = ref<VideoForm>({ sourceUrl: '', platform: '', title: '', summary: '', coverUploadId: '' })
 const blogger = ref<VisitBloggerChoice>()
 const newBlogger = ref(emptyBlogger())
@@ -74,6 +75,7 @@ const showShopSearch = ref(true)
 const selectingShop = ref(false)
 const cover = ref('')
 const avatar = ref('')
+const hasCover = computed(() => Boolean(video.value.coverUploadId || video.value.coverLink))
 const duplicate = ref<ExistingVideo | null>(null)
 const showMore = ref(false)
 const checking = ref(false)
@@ -145,7 +147,7 @@ async function checkSource() {
       }
     }
     await checkDuplicate()
-    if (isBili.value && metadata.value && !duplicate.value && !video.value.coverUploadId) await loadBiliCover(metadata.value)
+    if (isBili.value && metadata.value && !duplicate.value && !hasCover.value) await loadBiliCover(metadata.value)
   } catch (failure) {
     if (video.value.sourceUrl.trim() !== source || video.value.platform !== platform) return
     sourceNotice.value = errorMessage(failure)
@@ -308,28 +310,40 @@ async function upload(role: 'video' | 'avatar' | 'shop', paths: string[], shop?:
       for (const path of paths) shop.photos.push(await uploadShopPhoto(path))
     } else if (role === 'video') {
       const image = await uploadCover(paths[0], 'video')
-      video.value.coverUploadId = image.id
-      video.value.coverBv = ''
-      cover.value = image.url
+      setCover(image.url, image.id)
     } else if (role === 'avatar') {
       const image = await uploadCover(paths[0], 'avatar')
-      newBlogger.value.avatarUploadId = image.id
-      avatar.value = image.url
+      setAvatar(image.url, image.id)
     }
   } catch (failure) {
     if (!String((failure as { errMsg?: string })?.errMsg || '').includes('cancel')) error.value = errorMessage(failure)
   } finally { uploading.value = '' }
 }
+
+function setCover(url: string, uploadId = '') {
+  video.value.coverUploadId = uploadId
+  video.value.coverLink = uploadId ? '' : url
+  video.value.coverBv = ''
+  cover.value = url
+  error.value = ''
+}
+
+function setAvatar(url: string, uploadId = '') {
+  newBlogger.value.avatarUploadId = uploadId
+  newBlogger.value.avatarLink = uploadId ? '' : url
+  avatar.value = url
+  error.value = ''
+}
+
 async function loadBiliCover(info: BiliVideoInfo) {
-  if (uploading.value || video.value.coverUploadId) return
-  if (!info.coverUrl) { sourceNotice.value = 'B站未提供封面，可以从相册上传'; return }
+  if (uploading.value || hasCover.value) return
+  if (!info.coverUrl) { sourceNotice.value = 'B站未提供封面，请添加封面'; return }
   uploading.value = 'video'
   try {
     const image = await api<{ id: string; url: string }>('adminBiliCover', { bv: info.bv, url: info.coverUrl })
     if (metadata.value !== info) return
-    video.value.coverUploadId = image.id
+    setCover(image.url || info.coverUrl, image.id)
     video.value.coverBv = info.bv
-    cover.value = image.url || info.coverUrl
   } catch (failure) {
     if (metadata.value === info) sourceNotice.value = errorMessage(failure)
   }
@@ -357,14 +371,14 @@ async function save(status: ContentStatus) {
   if (saving.value || uploading.value || selectingShop.value || checking.value || loadingShops.value) return
   error.value = ''
   if (!video.value.sourceUrl.trim() || !video.value.platform) { error.value = '请填写原视频链接或BV号，并选择平台'; return }
-  if (status !== 'archived' && isBili.value && !duplicate.value && (!metadata.value || !video.value.coverUploadId)) {
+  if (status !== 'archived' && isBili.value && !duplicate.value && (!metadata.value || !hasCover.value)) {
     const source = video.value.sourceUrl
     await checkSource()
     if (video.value.sourceUrl !== source && metadata.value?.sourceUrl !== video.value.sourceUrl) return
   }
   if (duplicate.value) { error.value = '请打开已录入的视频'; return }
   if (status === 'published') {
-    if (!video.value.title.trim() || !video.value.coverUploadId) { error.value = '请填写视频标题并添加封面'; return }
+    if (!video.value.title.trim() || !hasCover.value) { error.value = '请填写视频标题并添加封面'; return }
     if ((!blogger.value && !addBlogger.value) || blogger.value?.status === 'archived') { error.value = '请选择可公开的博主'; return }
     if (!shops.value.length) { error.value = '请关联至少一家门店'; return }
     const unpublished = shops.value.find((shop) => shopStatus(shop, status) !== 'published')
@@ -432,8 +446,9 @@ onLoad((query) => {
                 :model-value="video[field.name as keyof VideoForm]" @update:model-value="setVideoField(field.name, $event)" />
               <view class="visit-actions media-actions">
                 <up-image v-if="cover" :src="cover" mode="aspectFill" width="190rpx" height="130rpx" radius="14rpx" />
-                <PhotoPicker :remaining="1" :label="cover ? '更换封面' : '上传封面'" :disabled="!!uploading || checking"
-                  :loading="uploading === 'video'" @select="upload('video', $event)" @error="error = $event" />
+                <PhotoPicker :remaining="1" :label="cover ? '更换封面' : '上传封面'" :disabled="!!uploading || checking || saving"
+                  :loading="uploading === 'video'" :current-link="video.coverLink"
+                  @select="upload('video', $event)" @link="setCover($event)" @error="error = $event" />
               </view>
               <AppButton size="small" variant="quiet" :icon="showMore ? 'arrow-up' : 'arrow-down'" @click="showMore = !showMore">{{ showMore ? '收起更多设置' : '更多设置' }}</AppButton>
               <template v-if="showMore">
@@ -460,8 +475,8 @@ onLoad((query) => {
               </up-form>
               <view class="visit-actions media-actions">
                 <up-avatar v-if="avatar" :src="avatar" :size="46" />
-                <PhotoPicker :remaining="1" label="上传头像" :disabled="!!uploading" :loading="uploading === 'avatar'"
-                  @select="upload('avatar', $event)" @error="error = $event" />
+                <PhotoPicker :remaining="1" label="上传头像" :disabled="!!uploading || saving" :loading="uploading === 'avatar'"
+                  :current-link="newBlogger.avatarLink" @select="upload('avatar', $event)" @link="setAvatar($event)" @error="error = $event" />
                 <AppButton variant="secondary" size="small" @click="addBlogger = false">选择已有博主</AppButton>
               </view>
             </template>
