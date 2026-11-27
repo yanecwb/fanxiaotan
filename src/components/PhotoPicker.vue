@@ -35,5 +35,5 @@ function onError(failure: unknown) {
 </template>
 
 <style scoped>
-.photo-picker { display: flex; align-items: center; flex-wrap: wrap; gap: 12rpx; }
+.photo-picker { display: flex; align-items: center; flex-wrap: wrap; flex: 1 1 380rpx; min-width: 0; gap: 12rpx; }
 </style>

@@ -141,7 +141,7 @@ onUnload(() => { active = false })
 .profile-fields { padding: 28rpx; border: 1px solid var(--line); border-radius: 32rpx; background: var(--surface); }
 .editor-state { display: grid; justify-items: center; gap: 18rpx; }
 .avatar-setting { display: flex; align-items: center; justify-content: space-between; gap: 22rpx; border-bottom: 1px solid var(--line); padding-bottom: 26rpx; }
-.avatar-actions { display: flex; flex-direction: column; align-items: end; gap: 10rpx; }
+.avatar-actions { display: flex; flex: 1; min-width: 0; flex-direction: column; align-items: end; gap: 10rpx; }
 .profile-button { display: flex; align-items: center; justify-content: center; min-height: 84rpx; padding: 8rpx 24rpx; border: 1px solid transparent; border-radius: 18rpx; line-height: 1.3; font-size: 27rpx; font-weight: 650; }
 .profile-button.primary { background: var(--green); color: #fff; }
 .profile-button.secondary { background: var(--surface); border-color: var(--line); color: var(--green); }
