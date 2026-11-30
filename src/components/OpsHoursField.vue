@@ -37,7 +37,7 @@ function confirm({ indexs }: { indexs: number[] }) {
       <text>{{ modelValue || '选择营业时段' }}</text><up-icon name="clock" size="16" color="#657667" />
     </button>
     <AppButton v-if="modelValue" variant="quiet" size="small" @click="emit('update:modelValue', '')">清除</AppButton>
-    <up-picker v-if="open" :show="open" :columns="columns" :default-index="selected" title="开始营业 → 结束营业" confirm-color="#164b39"
+    <up-picker v-if="open" :show="open" :columns="columns" :default-index="selected" title="开始营业 → 结束营业" confirm-color="#73151D"
       @confirm="confirm" @cancel="open = false" @close="open = false" />
   </view>
 </template>

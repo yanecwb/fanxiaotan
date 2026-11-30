@@ -51,7 +51,7 @@ onLoad((query) => {
 <template>
   <view class="content-shell submit-page">
     <view v-if="receipt" class="state confirm">
-      <view class="checkmark"><up-icon name="checkmark" color="#164b39" size="25" /></view><text class="section-title">已提交</text>
+      <view class="checkmark"><up-icon name="checkmark" color="#73151D" size="25" /></view><text class="section-title">已提交</text>
       <text class="confirm-text">{{ kind === 'request' ? '运营会核对门店和来源。' : '运营会核对你反馈的信息。' }}</text>
       <AppButton variant="secondary" class="submit-button" @click="goBack">返回</AppButton>
     </view>
@@ -65,7 +65,7 @@ onLoad((query) => {
         <template v-else>
           <text class="section-title">{{ subject || '门店信息有误' }}</text>
           <up-form-item label="反馈类型" prop="type">
-            <up-radio-group v-model="type" placement="column" active-color="#164b39" class="options">
+            <up-radio-group v-model="type" placement="column" active-color="#73151D" class="options">
               <up-radio v-for="(label, key) in feedbackLabels" :key="key" :name="key" :label="label" />
             </up-radio-group>
           </up-form-item>
@@ -83,6 +83,6 @@ onLoad((query) => {
 .form-card { padding: 24rpx; background: var(--surface); border: 1px solid var(--line); border-radius: 23rpx; }
 .options { display: block; margin: 8rpx 0; }
 .submit-button { display: block; width: 100%; margin-top: 22rpx; }
-.checkmark { display: grid; place-items: center; width: 88rpx; height: 88rpx; border-radius: 50%; background: var(--green-soft); color: var(--green); font-size: 48rpx; margin: 0 auto 20rpx; }
+.checkmark { display: grid; place-items: center; width: 88rpx; height: 88rpx; border-radius: 50%; background: var(--brand-soft); color: var(--brand); font-size: 48rpx; margin: 0 auto 20rpx; }
 .confirm-text { display: block; margin-top: 16rpx; }
 </style>

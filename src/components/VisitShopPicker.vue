@@ -60,10 +60,10 @@ function pickCity(event: { detail: { value: string[] } }) { changeCity(event.det
 
 <template>
   <view class="shop-search">
-    <up-tabs :list="sources" :current="searchMap ? 1 : 0" :scrollable="false" line-color="#164b39"
-      :active-style="{ color: '#164b39', fontWeight: '700' }" :item-style="{ height: '70rpx' }" @change="changeSource($event.map)" />
+    <up-tabs :list="sources" :current="searchMap ? 1 : 0" :scrollable="false" line-color="#73151D"
+      :active-style="{ color: '#73151D', fontWeight: '700' }" :item-style="{ height: '70rpx' }" @change="changeSource($event.map)" />
     <picker v-if="searchMap" mode="region" level="city" @change="pickCity">
-      <view class="city-filter"><up-icon name="map" color="#164b39" size="16" />{{ city || '全国' }}<up-icon name="arrow-down" size="12" /></view>
+      <view class="city-filter"><up-icon name="map" color="#73151D" size="16" />{{ city || '全国' }}<up-icon name="arrow-down" size="12" /></view>
     </picker>
     <AppSearch class="shop-query" :model-value="keyword" placeholder="输入店名或分店名" action-text="搜索"
       @update:model-value="changeKeyword" @submit="search()" />
@@ -83,7 +83,7 @@ function pickCity(event: { detail: { value: string[] } }) { changeCity(event.det
 
 <style scoped>
 .shop-search { margin-top: 18rpx; }
-.city-filter { display: inline-flex; align-items: center; gap: 10rpx; margin: 12rpx 0 0; padding: 10rpx 18rpx; background: var(--green-soft); color: var(--green); border-radius: 12rpx; }
+.city-filter { display: inline-flex; align-items: center; gap: 10rpx; margin: 12rpx 0 0; padding: 10rpx 18rpx; background: var(--brand-soft); color: var(--brand); border-radius: 12rpx; }
 .shop-query, .search-message { display: block; margin: 14rpx 0; }
 .city-list { display: flex; flex-wrap: wrap; gap: 10rpx; margin: 12rpx 0; }
 </style>

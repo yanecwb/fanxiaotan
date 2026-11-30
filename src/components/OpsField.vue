@@ -27,18 +27,18 @@ function setDate(value: number) {
 
 <template>
   <up-form-item :label="field.label" :prop="field.name" :label-position="field.kind === 'toggle' ? 'left' : 'top'">
-    <up-switch v-if="field.kind === 'toggle'" :model-value="modelValue === true" active-color="#164b39" @change="setValue" />
+    <up-switch v-if="field.kind === 'toggle'" :model-value="modelValue === true" active-color="#73151D" @change="setValue" />
     <view v-else-if="field.kind === 'select'" class="ops-select">
       <up-select :current="textValue" label="请选择" :options="field.options || []" key-name="value" label-name="label"
         options-width="100%" show-options-label border :disabled="!field.options?.length" :overlay="false"
-        active-color="#164b39" @update:current="setValue" />
+        active-color="#73151D" @update:current="setValue" />
     </view>
     <template v-else-if="field.kind === 'date'">
       <view class="date-trigger" @click="dateOpen = true">
         <text>{{ textValue || '选择日期' }}</text><up-icon name="calendar" color="#657667" />
       </view>
       <up-datetime-picker v-if="dateOpen" :show="dateOpen" :model-value="selectedDate" :min-date="dateStart" :max-date="dateEnd"
-        mode="date" title="选择日期" confirm-color="#164b39" @update:model-value="setDate" @cancel="dateOpen = false" @close="dateOpen = false" />
+        mode="date" title="选择日期" confirm-color="#73151D" @update:model-value="setDate" @cancel="dateOpen = false" @close="dateOpen = false" />
     </template>
     <OpsHoursField v-else-if="field.kind === 'time-range'" :model-value="textValue" @update:model-value="setValue" />
     <up-textarea v-else-if="field.kind === 'multiline'" :model-value="textValue" :placeholder="field.hint || '请输入'"

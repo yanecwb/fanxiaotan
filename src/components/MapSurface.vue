@@ -71,12 +71,12 @@ function shortLine(value: string) {
 }
 
 function pinLabel(pin: Pin) {
-  if (pin.city) return { content: pin.title, color: '#ffffff', fontSize: 12, padding: 5, borderRadius: 7, bgColor: '#164b39', anchorX: -27, anchorY: -31 }
+  if (pin.city) return { content: pin.title, color: '#ffffff', fontSize: 12, padding: 5, borderRadius: 7, bgColor: '#73151D', anchorX: -27, anchorY: -31 }
   if (!pin.card || !pin.selected) return
   const { name, address, shopCount } = pin.card
   return {
     content: [shortLine(name), shortLine(address), shopCardAction(shopCount)].filter(Boolean).join('\n'),
-    color: '#164b39', fontSize: 12, padding: 5, borderRadius: 7, bgColor: '#fffefa',
+    color: '#73151D', fontSize: 12, padding: 5, borderRadius: 7, bgColor: '#fffefa',
     anchorX: -cardWidth / 2 + 4, anchorY: -(cardHeight + cardGap + pinHeight),
   }
 }
@@ -345,14 +345,14 @@ watch(() => props.pins, () => schedulePins(), { flush: 'post' })
 <style scoped>
 .map-viewport { width: 100%; }
 .map-surface { display: block; position: relative; width: 100%; height: 100%; background: #cee3df; }
-.shop-callout { display: flex; align-items: center; box-sizing: border-box; background: #fffefa; border: 1px solid #cdd9d1; border-radius: 8px; padding: 5px 7px; overflow: hidden; }
-.shop-callout-thumb { flex: none; width: 40px; height: 40px; margin-right: 7px; border-radius: 6px; overflow: hidden; background: #e6efe5; }
+.shop-callout { display: flex; align-items: center; box-sizing: border-box; background: #fffefa; border: 1px solid #E0C8CB; border-radius: 8px; padding: 5px 7px; overflow: hidden; }
+.shop-callout-thumb { flex: none; width: 40px; height: 40px; margin-right: 7px; border-radius: 6px; overflow: hidden; background: #F5E8E9; }
 .shop-callout-photo { display: block; width: 40px; height: 40px; }
 .shop-callout-copy { display: flex; flex: 1; flex-direction: column; width: 0; min-width: 0; }
 .shop-callout-title, .shop-callout-address { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.shop-callout-title { color: #193b2e; font-size: 13px; line-height: 16px; font-weight: bold; }
-.shop-callout-address { color: #54685b; font-size: 11px; line-height: 15px; }
-.shop-callout-action { align-self: flex-end; margin-top: 1px; padding: 0 6px; border-radius: 5px; background: #e6efe5; color: #164b39; font-size: 11px; line-height: 17px; font-weight: bold; }
+.shop-callout-title { color: #5A1219; font-size: 13px; line-height: 16px; font-weight: bold; }
+.shop-callout-address { color: #72565A; font-size: 11px; line-height: 15px; }
+.shop-callout-action { align-self: flex-end; margin-top: 1px; padding: 0 6px; border-radius: 5px; background: #F5E8E9; color: #73151D; font-size: 11px; line-height: 17px; font-weight: bold; }
 .map-actions { position: absolute; right: 14rpx; bottom: 51rpx; }
 .map-action { width: 64rpx; height: 64rpx; margin-top: 4rpx; }
 .action-icon { width: 50rpx; height: 50rpx; margin: 7rpx; }

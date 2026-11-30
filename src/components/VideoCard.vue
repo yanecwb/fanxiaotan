@@ -22,8 +22,8 @@ function open() { wx.navigateTo({ url: '/pages/video/index?id=' + encodeURICompo
 
 <style scoped>
 .video-card { display: block; padding: 0; width: 100%; overflow: hidden; background: var(--surface); border: 2rpx solid var(--line); border-radius: 17rpx; text-align: left; color: var(--ink); line-height: 1.4; }
-.cover { height: 200rpx; position: relative; background: var(--green-soft); overflow: hidden; }
-.play-mark { position: absolute; right: 10rpx; bottom: 10rpx; border-radius: 50%; padding: 8rpx; background: #1c3029b8; }
+.cover { height: 200rpx; position: relative; background: var(--brand-soft); overflow: hidden; }
+.play-mark { position: absolute; right: 10rpx; bottom: 10rpx; border-radius: 50%; padding: 8rpx; background: #451016B8; }
 .caption { padding: 13rpx; }
 .title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 26rpx; font-weight: 750; min-height: 70rpx; }
 .caption-by { display: flex; align-items: center; gap: 6rpx; margin-top: 9rpx; color: var(--muted); white-space: nowrap; overflow: hidden; font-size: 19rpx; }

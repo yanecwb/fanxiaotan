@@ -6,10 +6,10 @@ import './styles.css'
 @import 'uview-plus/index.scss';
 
 page {
-  --up-primary: #164b39;
-  --up-primary-dark: #113f30;
-  --up-primary-light: #eaf1e9;
-  --up-primary-disabled: #a3bcb0;
+  --up-primary: #73151D;
+  --up-primary-dark: #561016;
+  --up-primary-light: #F4E5E7;
+  --up-primary-disabled: #CDA3A8;
   --up-main-color: #202b24;
   --up-content-color: #525f54;
   --up-border-color: #dde3d8;

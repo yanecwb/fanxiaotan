@@ -6,7 +6,7 @@ declare const __UVIEW_ICON_FONT__: string
 
 const uiOptions = {
   config: { iconUrl: __UVIEW_ICON_FONT__, loadFontOnce: true },
-  color: { primary: '#164b39', mainColor: '#202b24', contentColor: '#525f54', borderColor: '#dde3d8' },
+  color: { primary: '#73151D', mainColor: '#202b24', contentColor: '#525f54', borderColor: '#dde3d8' },
 }
 
 export function createApp() {

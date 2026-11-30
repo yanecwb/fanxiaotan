@@ -54,7 +54,7 @@ onReachBottom(() => { void load() })
       <view class="profile-header">
         <view class="identity"><CreatorAvatar :blogger="profile" /><view><text class="profile-name">{{ profile.name }}</text><text class="platform">{{ profile.platform }}</text></view></view>
         <text v-if="profile.bio" class="bio">{{ profile.bio }}</text>
-        <view v-if="cities.length" class="city-list"><up-tag v-for="city in cities" :key="city" :text="city" size="mini" shape="circle" bg-color="#e6efe2" border-color="#e6efe2" color="#164b39" /></view>
+        <view v-if="cities.length" class="city-list"><up-tag v-for="city in cities" :key="city" :text="city" size="mini" shape="circle" bg-color="#F5E8E9" border-color="#F5E8E9" color="#73151D" /></view>
         <AppButton class="map-link" variant="quiet" icon="map" @click="showMap">查看探店地图</AppButton>
       </view>
       <view class="video-list"><text class="section-title">探店视频</text><view class="video-grid"><VideoCard v-for="video in videos" :key="video.id" :video="video"/></view>
@@ -67,11 +67,11 @@ onReachBottom(() => { void load() })
 
 <style scoped>
 .profile-page { padding: 23rpx; }
-.profile-header { padding: 29rpx; border-radius: 25rpx; background: #173f31; color: #fff; }
+.profile-header { padding: 29rpx; border-radius: 25rpx; background: #5A1219; color: #fff; }
 .identity { display: flex; align-items: center; gap: 19rpx; }
-.identity :deep(.avatar) { width: 109rpx; height: 109rpx; border: 3rpx solid #e3eadd; }
+.identity :deep(.avatar) { width: 109rpx; height: 109rpx; border: 3rpx solid #F0D9DC; }
 .profile-name { display: block; font-size: 42rpx; font-weight: 810; }
-.platform, .bio { display: block; margin-top: 8rpx; color: #dfeadc; font-size: 26rpx; }
+.platform, .bio { display: block; margin-top: 8rpx; color: #F0D9DC; font-size: 26rpx; }
 .bio { margin-top: 16rpx; line-height: 1.5; }
 .city-list { display: flex; flex-wrap: wrap; gap: 9rpx; margin-top: 15rpx; }
 .map-link { display: block; margin-top: 22rpx; }

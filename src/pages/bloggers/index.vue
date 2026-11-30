@@ -211,17 +211,17 @@ onUnload(cancelDrag)
 .directory-screen { display: flex; flex-direction: column; height: 100vh; box-sizing: border-box; background: var(--paper); padding-bottom: env(safe-area-inset-bottom); }
 .directory-header { flex: none; padding: 20rpx 24rpx 10rpx; }
 .directory-guide { display: flex; justify-content: space-between; align-items: center; gap: 12rpx; min-height: 64rpx; color: var(--muted); font-size: 23rpx; }
-.home-note { flex-shrink: 0; padding: 5rpx 13rpx; border-radius: 99rpx; background: var(--green-soft); color: var(--green); font-size: 22rpx; }
+.home-note { flex-shrink: 0; padding: 5rpx 13rpx; border-radius: 99rpx; background: var(--brand-soft); color: var(--brand); font-size: 22rpx; }
 .directory-scroll { flex: 1; height: 0; min-height: 0; }
 .directory-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); margin: 0 24rpx; }
 .directory-cell { display: flex; flex-direction: column; align-items: center; justify-content: center; width: 100%; height: 146rpx; padding: 0 5rpx; border-radius: 21rpx; box-sizing: border-box; background: transparent; color: var(--ink); line-height: 1.3; }
 .directory-cell :deep(.avatar) { width: 88rpx; height: 88rpx; }
 .directory-name { display: block; width: 100%; margin-top: 9rpx; color: inherit; font-size: 22rpx; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.home-cell { color: var(--green); }
-.drop-cell { box-shadow: inset 0 0 0 2rpx #7aab94; background: var(--green-soft); }
+.home-cell { color: var(--brand); }
+.drop-cell { box-shadow: inset 0 0 0 2rpx #B4777F; background: var(--brand-soft); }
 .source-cell :deep(.avatar), .source-cell .directory-name { opacity: .35; }
-.drag-preview { position: fixed; z-index: 2; width: 126rpx; height: 134rpx; pointer-events: none; transform: translate(-50%, -48%); background: var(--surface); color: var(--green); box-shadow: 0 10rpx 30rpx rgba(26, 68, 50, .20); }
+.drag-preview { position: fixed; z-index: 2; width: 126rpx; height: 134rpx; pointer-events: none; transform: translate(-50%, -48%); background: var(--surface); color: var(--brand); box-shadow: 0 10rpx 30rpx rgba(115, 21, 29, .20); }
 .directory-avatar-skeleton { width: 88rpx; height: 88rpx; border-radius: 50%; }
 .directory-name-skeleton { width: 62%; height: 14rpx; margin: 13rpx 0 3rpx; border-radius: 7rpx; }
-.directory-retry { display: inline-block; background: transparent; color: var(--green); font-size: 26rpx; }
+.directory-retry { display: inline-block; background: transparent; color: var(--brand); font-size: 26rpx; }
 </style>

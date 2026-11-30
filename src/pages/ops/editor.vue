@@ -295,10 +295,10 @@ onLoad((query) => {
           <AppButton v-if="task.kind === 'request' && task.status !== 'done'" variant="secondary" size="small" @click="openRequestedShop">按申请录入门店</AppButton>
         </view>
         <view v-if="relatedShop && task.status !== 'done'" class="editor-card">
-          <view class="compact-row"><text class="section-title">门店复核</text><up-switch v-model="applyReview" active-color="#164b39" /></view>
+          <view class="compact-row"><text class="section-title">门店复核</text><up-switch v-model="applyReview" active-color="#73151D" /></view>
           <up-form v-if="applyReview" :model="form" label-position="top" label-width="100%" :label-style="formLabel">
             <OpsField v-for="field in reviewFields" :key="field.name" :field="field" :model-value="form[field.name]" @update:model-value="setField(field.name, $event)" />
-            <view v-if="task.type === 'closed'" class="check-item"><text>确认停业并下架门店</text><up-switch v-model="closeShop" active-color="#164b39" /></view>
+            <view v-if="task.type === 'closed'" class="check-item"><text>确认停业并下架门店</text><up-switch v-model="closeShop" active-color="#73151D" /></view>
           </up-form>
         </view>
         <view class="editor-card">
@@ -357,7 +357,7 @@ onLoad((query) => {
       <view v-if="section === 'videos'" class="editor-card">
         <text class="section-title">关联店铺</text>
         <text v-if="!shops.length" class="helper">请先录入门店</text>
-        <up-checkbox-group v-model="shopIds" placement="column" active-color="#164b39" class="editor-checks">
+        <up-checkbox-group v-model="shopIds" placement="column" active-color="#73151D" class="editor-checks">
           <up-checkbox v-for="shop in shops" :key="shop.id" :name="shop.id" :label="[shop.city, shop.name].filter(Boolean).join(' · ')" />
         </up-checkbox-group>
       </view>
@@ -374,10 +374,10 @@ onLoad((query) => {
 
       <view v-if="relatedShop && applyReview && task?.status !== 'done'" class="editor-card checklist">
         <text class="section-title">核验清单</text>
-        <up-checkbox-group :model-value="selectedChecks" placement="column" active-color="#164b39" class="editor-checks" @change="setChecks">
+        <up-checkbox-group :model-value="selectedChecks" placement="column" active-color="#73151D" class="editor-checks" @change="setChecks">
           <up-checkbox v-for="(label, index) in verificationChecks" :key="label" :name="String(index)" :label="label" />
         </up-checkbox-group>
-        <view class="check-item"><text>标记信息存疑</text><up-switch :model-value="form.verifyStatus === 'suspect'" active-color="#164b39" @change="changeSuspect" /></view>
+        <view class="check-item"><text>标记信息存疑</text><up-switch :model-value="form.verifyStatus === 'suspect'" active-color="#73151D" @change="changeSuspect" /></view>
       </view>
 
       <up-alert v-if="error" class="editor-error" type="error" :description="error" show-icon />
@@ -413,7 +413,7 @@ onLoad((query) => {
 .save-action { flex: 1; }
 .inline-actions { flex-wrap: wrap; }
 .editor-checks { display: block; margin: 14rpx 0; }
-.region-trigger { display: flex; align-items: center; gap: 12rpx; min-height: 64rpx; padding: 0 18rpx; color: var(--green); background: var(--green-soft); border-radius: 12rpx; }
+.region-trigger { display: flex; align-items: center; gap: 12rpx; min-height: 64rpx; padding: 0 18rpx; color: var(--brand); background: var(--brand-soft); border-radius: 12rpx; }
 .poi-cities { display: flex; flex-wrap: wrap; gap: 10rpx; margin-top: 16rpx; }
 .poi-cities .field-label { width: 100%; }
 .editor-error { display: block; margin-bottom: 16rpx; }

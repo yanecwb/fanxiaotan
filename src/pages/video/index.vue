@@ -62,9 +62,9 @@ onLoad((query) => { id = query?.id || ''; void load() })
 
 <style scoped>
 .video-page { padding: 23rpx; }
-.play-cover { padding: 0; width: 100%; height: 395rpx; border-radius: 22rpx; background: #173f31; position: relative; color: white; overflow: hidden; }
-.play { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 100rpx; height: 100rpx; border-radius: 50%; display: flex; justify-content: center; align-items: center; background: #132c23b8; font-size: 46rpx; }
-.cover-caption { position: absolute; bottom: 15rpx; right: 16rpx; border-radius: 90rpx; padding: 0 15rpx; font-size: 23rpx; background: #1c3029b8; }
+.play-cover { padding: 0; width: 100%; height: 395rpx; border-radius: 22rpx; background: #5A1219; position: relative; color: white; overflow: hidden; }
+.play { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 100rpx; height: 100rpx; border-radius: 50%; display: flex; justify-content: center; align-items: center; background: #451016B8; font-size: 46rpx; }
+.cover-caption { position: absolute; bottom: 15rpx; right: 16rpx; border-radius: 90rpx; padding: 0 15rpx; font-size: 23rpx; background: #451016B8; }
 .video-info { margin-top: 16rpx; padding: 23rpx; border-radius: 20rpx; border: 2rpx solid var(--line); background: var(--surface); }
 .summary { display: block; margin-top: 9rpx; line-height: 1.5; color: var(--muted); }
 .byline { display: block; margin: 12rpx -22rpx 0; }

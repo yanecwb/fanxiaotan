@@ -402,7 +402,7 @@ onUnload(() => {
         </button>
       </view>
       <up-search placeholder="搜索店名或博主" disabled :show-action="false" height="74rpx" shape="square"
-        bg-color="#fffefa" border-color="#dde3d8" search-icon-color="#55705f" @click="openSearch" />
+        bg-color="#fffefa" border-color="#dde3d8" search-icon-color="#81575D" @click="openSearch" />
     </view>
     <view class="map-frame">
       <MapSurface :camera="camera" :pins="pins" :min-zoom="national.zoom" :show-national="scale >= 9" :show-location="showLocation"
@@ -413,7 +413,7 @@ onUnload(() => {
       <view class="creators-heading">
         <text class="panel-title">探店博主</text>
         <button class="creators-more" @click="openBloggers">
-          查看全部<up-icon name="arrow-right" size="10" color="#2f5e4c" />
+          查看全部<up-icon name="arrow-right" size="10" color="#73151D" />
         </button>
       </view>
       <view v-if="creatorLoading && !homeCreators.length" class="creators-grid" aria-label="正在加载探店博主">
@@ -465,23 +465,23 @@ onUnload(() => {
 .panel-title { display: block; font-size: 34rpx; font-weight: 780; margin: 0 0 14rpx 2rpx; line-height: 1.25; }
 .creators-heading { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8rpx; }
 .creators-heading .panel-title { margin-bottom: 0; }
-.creators-more { display: inline-flex; align-items: center; gap: 6rpx; min-height: 58rpx; padding: 0 4rpx 0 18rpx; background: transparent; color: var(--green); font-size: 24rpx; line-height: 1.25; }
+.creators-more { display: inline-flex; align-items: center; gap: 6rpx; min-height: 58rpx; padding: 0 4rpx 0 18rpx; background: transparent; color: var(--brand); font-size: 24rpx; line-height: 1.25; }
 .creators-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 13rpx 10rpx; }
 .creator-entry { position: relative; min-width: 0; border-radius: 22rpx; }
-.creator-entry.active { background: #e8f0e8; box-shadow: 0 3rpx 0 #bfd1c3, 0 8rpx 14rpx rgba(24, 68, 48, .13); }
+.creator-entry.active { background: #F2E1E4; box-shadow: 0 3rpx 0 #D8B0B5, 0 8rpx 14rpx rgba(115, 21, 29, .13); }
 .creator { display: flex; align-items: center; flex-direction: column; justify-content: center; width: 100%; height: 138rpx; padding: 5rpx 3rpx; background: transparent; line-height: 1.25; color: var(--muted); font-size: 22rpx; }
 .creator > text { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; width: 100%; margin-top: 6rpx; }
-.creator-entry.active .creator { color: var(--green); font-weight: 750; }
+.creator-entry.active .creator { color: var(--brand); font-weight: 750; }
 .avatar-border { border: 3rpx solid transparent; border-radius: 50%; padding: 3rpx; }
-.creator-entry .avatar-border { box-shadow: 0 4rpx 8rpx rgba(26, 45, 36, .17); }
-.creator-entry.active .avatar-border { border-color: #fffefa; background: #fffefa; box-shadow: 0 5rpx 12rpx rgba(24, 68, 48, .24); }
+.creator-entry .avatar-border { box-shadow: 0 4rpx 8rpx rgba(69, 15, 22, .17); }
+.creator-entry.active .avatar-border { border-color: #fffefa; background: #fffefa; box-shadow: 0 5rpx 12rpx rgba(115, 21, 29, .24); }
 .creator-remove { position: absolute; z-index: 1; top: -7rpx; right: 0; display: flex; align-items: center; justify-content: center; width: 54rpx; height: 54rpx; padding: 0; background: transparent; }
-.creator-remove-icon { width: 31rpx; height: 31rpx; box-sizing: border-box; border: 2rpx solid #fffefa; border-radius: 50%; background: #164b39; color: #fff; font-size: 26rpx; font-weight: 650; line-height: 26rpx; text-align: center; box-shadow: 0 2rpx 5rpx rgba(24, 68, 48, .22); }
+.creator-remove-icon { width: 31rpx; height: 31rpx; box-sizing: border-box; border: 2rpx solid #fffefa; border-radius: 50%; background: #73151D; color: #fff; font-size: 26rpx; font-weight: 650; line-height: 26rpx; text-align: center; box-shadow: 0 2rpx 5rpx rgba(115, 21, 29, .22); }
 .avatar-border :deep(.avatar) { width: 90rpx; height: 90rpx; }
 .creator-skeleton-avatar { width: 90rpx; height: 90rpx; border-radius: 50%; }
 .creator-skeleton-name { width: 64%; height: 14rpx; margin: 13rpx 0 7rpx; border-radius: 7rpx; }
 .creator-empty { display: flex; align-items: center; justify-content: center; height: 245rpx; font-size: 24rpx; }
-.quiet-link { color: var(--green); background: transparent; font-size: 25rpx; }
+.quiet-link { color: var(--brand); background: transparent; font-size: 25rpx; }
 .recommend-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 17rpx; }
 .recommend-card { display: flex; width: 100%; flex-direction: column; padding: 0; background: var(--surface); overflow: hidden; border: 2rpx solid var(--line); border-radius: 18rpx; text-align: left; line-height: 1.4; }
 .recommend-caption { padding: 14rpx; }

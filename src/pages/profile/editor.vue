@@ -143,9 +143,9 @@ onUnload(() => { active = false })
 .avatar-setting { display: flex; align-items: center; justify-content: space-between; gap: 22rpx; border-bottom: 1px solid var(--line); padding-bottom: 26rpx; }
 .avatar-actions { display: flex; flex: 1; min-width: 0; flex-direction: column; align-items: end; gap: 10rpx; }
 .profile-button { display: flex; align-items: center; justify-content: center; min-height: 84rpx; padding: 8rpx 24rpx; border: 1px solid transparent; border-radius: 18rpx; line-height: 1.3; font-size: 27rpx; font-weight: 650; }
-.profile-button.primary { background: var(--green); color: #fff; }
-.profile-button.secondary { background: var(--surface); border-color: var(--line); color: var(--green); }
-.profile-button[disabled], .reset-avatar[disabled] { background: var(--green-soft); color: var(--muted); }
+.profile-button.primary { background: var(--brand); color: #fff; }
+.profile-button.secondary { background: var(--surface); border-color: var(--line); color: var(--brand); }
+.profile-button[disabled], .reset-avatar[disabled] { background: var(--brand-soft); color: var(--muted); }
 .reset-avatar { padding: 0 12rpx; background: transparent; color: var(--muted); font-size: 23rpx; }
 .nickname-setting { padding-top: 24rpx; }
 .nickname-input { display: block; width: 100%; min-height: 82rpx; padding: 0 20rpx; box-sizing: border-box; border: 1px solid var(--line); border-radius: 18rpx; background: var(--paper); font-size: 30rpx; }

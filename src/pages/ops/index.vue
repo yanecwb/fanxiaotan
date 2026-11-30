@@ -37,7 +37,7 @@ const filters = computed(() => section.value === 'tasks' ? taskStates : section.
 const sectionIndex = computed(() => sections.findIndex(({ key }) => key === section.value))
 const sectionTabs = [...sections]
 const filterIndex = computed(() => filters.value.findIndex(({ key }) => key === selection.value.status))
-const activeTab = { color: '#164b39', fontWeight: '700' }
+const activeTab = { color: '#73151D', fontWeight: '700' }
 const inactiveTab = { color: '#596759' }
 
 async function load(append = false, force = false) {
@@ -121,18 +121,18 @@ onPullDownRefresh(async () => {
       <AppButton icon="plus" size="small" @click="openVisit()">录入探店</AppButton>
     </view>
     <view class="ops-nav">
-      <up-tabs :list="sectionTabs" key-name="label" :current="sectionIndex" line-color="#164b39"
+      <up-tabs :list="sectionTabs" key-name="label" :current="sectionIndex" line-color="#73151D"
         :active-style="activeTab" :inactive-style="inactiveTab" :item-style="{ height: '88rpx', padding: '0 25rpx' }"
         @change="changeSection($event.key)" />
     </view>
     <view class="ops-section">
       <view class="ops-heading"><text class="section-title">{{ current.label }}</text><AppButton v-if="current.create && section !== 'videos' && !list.error" size="small" variant="secondary" @click="open()">{{ current.create }}</AppButton></view>
       <view v-if="section === 'offers'" class="platform">
-        <text>美团团购</text><up-switch :model-value="meituan" :disabled="changing" active-color="#164b39" @change="toggleMeituan" />
+        <text>美团团购</text><up-switch :model-value="meituan" :disabled="changing" active-color="#73151D" @change="toggleMeituan" />
         <AppButton size="small" variant="secondary" @click="open('', true)">批量导入</AppButton>
       </view>
       <up-tabs v-if="filters.length" :list="filters" key-name="label" :current="filterIndex" :scrollable="false"
-        :active-style="activeTab" :inactive-style="inactiveTab" line-color="#164b39" :item-style="{ height: '70rpx' }"
+        :active-style="activeTab" :inactive-style="inactiveTab" line-color="#73151D" :item-style="{ height: '70rpx' }"
         @change="changeStatus($event.key)" />
       <AppSearch v-model="selection.query" placeholder="在当前列表搜索" action-text="搜索" @submit="submitSearch" />
     </view>
@@ -162,9 +162,9 @@ onPullDownRefresh(async () => {
 
 <style scoped>
 .ops-page { padding: 24rpx 24rpx calc(24rpx + env(safe-area-inset-bottom)); }
-.ops-intro { display: flex; align-items: center; justify-content: space-between; gap: 16rpx; padding: 24rpx; margin-bottom: 18rpx; border: 1px solid #dce7d9; border-radius: 24rpx; background: #edf3e8; }
+.ops-intro { display: flex; align-items: center; justify-content: space-between; gap: 16rpx; padding: 24rpx; margin-bottom: 18rpx; border: 1px solid #E8CFD2; border-radius: 24rpx; background: #F7E9EB; }
 .ops-intro-title, .ops-intro-subtitle { display: block; }
-.ops-intro-title { font-size: 39rpx; line-height: 1.24; font-weight: 750; color: var(--green); }
+.ops-intro-title { font-size: 39rpx; line-height: 1.24; font-weight: 750; color: var(--brand); }
 .ops-intro-subtitle { margin-top: 7rpx; font-size: 24rpx; color: var(--muted); }
 .ops-nav, .ops-section, .rows { border: 1px solid var(--line); border-radius: 22rpx; background: var(--surface); }
 .ops-nav, .rows { overflow: hidden; }

@@ -88,10 +88,10 @@ onUnload(() => { ++serial; if (delay) clearTimeout(delay) })
   <view class="content-shell search-page">
     <view class="search-panel">
       <AppSearch v-model="query" placeholder="搜索店名或博主" focus @submit="search()" />
-      <up-tabs :list="categories" :current="type === 'shops' ? 0 : 1" :scrollable="false" line-color="#164b39"
-        :active-style="{ color: '#164b39', fontWeight: '700' }" :item-style="{ height: '75rpx' }" @change="changeType($event.key)" />
+      <up-tabs :list="categories" :current="type === 'shops' ? 0 : 1" :scrollable="false" line-color="#73151D"
+        :active-style="{ color: '#73151D', fontWeight: '700' }" :item-style="{ height: '75rpx' }" @change="changeType($event.key)" />
       <up-select v-if="type === 'shops'" v-model:current="city" :options="cityOptions" key-name="value" label-name="label"
-        label="全部城市" show-options-label border options-width="100%" :overlay="false" active-color="#164b39" />
+        label="全部城市" show-options-label border options-width="100%" :overlay="false" active-color="#73151D" />
     </view>
     <view v-if="error" class="search-state">
       <up-alert type="error" :description="error" show-icon /><AppButton size="small" variant="secondary" @click="search()">重试</AppButton>
@@ -111,12 +111,12 @@ onUnload(() => { ++serial; if (delay) clearTimeout(delay) })
             <text class="micro">{{ result.city }} · {{ result.address }}</text>
             <view class="result-meta"><up-tag :text="verificationLabels[result.verifyStatus]" size="mini" plain plain-fill :type="result.verifyStatus === 'suspect' ? 'warning' : 'primary'" /><text>{{ result.count }} 位博主探过</text></view>
           </view>
-          <up-icon name="arrow-right" size="15" color="#164b39" />
+          <up-icon name="arrow-right" size="15" color="#73151D" />
         </template>
         <template v-else>
           <CreatorAvatar :blogger="result" />
           <view class="result-main"><text class="result-name">{{ result.name }}</text><text class="micro">{{ result.platform }}</text></view>
-          <view class="map-link">在地图查看 <up-icon name="arrow-right" size="14" color="#164b39" /></view>
+          <view class="map-link">在地图查看 <up-icon name="arrow-right" size="14" color="#73151D" /></view>
         </template>
       </button>
       <up-loadmore v-if="next !== null" :status="loading ? 'loading' : 'loadmore'" loadmore-text="查看更多" @loadmore="search(true)" />
@@ -134,6 +134,6 @@ onUnload(() => { ++serial; if (delay) clearTimeout(delay) })
 .result-name { color: var(--ink); font-size: 29rpx; font-weight: 750; }
 .result-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 9rpx; color: var(--muted); font-size: 22rpx; }
 .store-photo { width: 101rpx; height: 101rpx; flex: none; border-radius: 18rpx; }
-.store-monogram { display: grid; place-items: center; color: var(--green); background: var(--green-soft); font-family: 'Noto Serif SC', SimSun, serif; font-size: 38rpx; }
-.map-link { display: flex; align-items: center; gap: 5rpx; color: var(--green); font-size: 23rpx; white-space: nowrap; }
+.store-monogram { display: grid; place-items: center; color: var(--brand); background: var(--brand-soft); font-family: 'Noto Serif SC', SimSun, serif; font-size: 38rpx; }
+.map-link { display: flex; align-items: center; gap: 5rpx; color: var(--brand); font-size: 23rpx; white-space: nowrap; }
 </style>

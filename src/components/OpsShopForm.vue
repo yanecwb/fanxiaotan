@@ -77,10 +77,10 @@ function addPhotoLink(link: string) {
 
     <view class="shop-form-section">
       <text class="section-title">核验清单</text>
-      <up-checkbox-group :model-value="selectedChecks" placement="column" active-color="#164b39" class="shop-checks" @change="setChecks">
+      <up-checkbox-group :model-value="selectedChecks" placement="column" active-color="#73151D" class="shop-checks" @change="setChecks">
         <up-checkbox v-for="(label, index) in verificationChecks" :key="label" :name="String(index)" :label="label" />
       </up-checkbox-group>
-      <view class="shop-suspect"><text>标记信息存疑</text><up-switch :model-value="form.verifyStatus === 'suspect'" active-color="#164b39"
+      <view class="shop-suspect"><text>标记信息存疑</text><up-switch :model-value="form.verifyStatus === 'suspect'" active-color="#73151D"
         @change="emit('field', 'verifyStatus', $event ? 'suspect' : 'pending')" /></view>
     </view>
   </view>

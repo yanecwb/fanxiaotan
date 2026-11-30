@@ -8,8 +8,8 @@ page {
   --ink: #202b24;
   --paper: #f8f6ee;
   --surface: #fffefa;
-  --green: #164b39;
-  --green-soft: #e7efe3;
+  --brand: #73151D;
+  --brand-soft: #F5E8E9;
   --muted: #646d61;
   --line: #e1e1d6;
   --orange: #ba542e;
@@ -34,5 +34,5 @@ button::after { border: 0; }
 /* #ifdef H5 */
 body { margin: 0; background: var(--paper); }
 button { cursor: pointer; }
-button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid #437f68; outline-offset: 2px; }
+button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid #8E4650; outline-offset: 2px; }
 /* #endif */
