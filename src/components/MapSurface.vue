@@ -1,23 +1,27 @@
 <script setup lang="ts">
 import { computed, getCurrentInstance, nextTick, onBeforeUnmount, onMounted, reactive, shallowRef, watch } from 'vue'
 import type { Bounds } from '../../shared/domain'
-import { cameraFrame, cameraStops, placeCovers, projectMapPoint, viewportCamera, type Anchor, type Camera, type CoverPlacement } from '../../shared/map-layout'
-import { cardGap, cardHeight, cardWidth, pinHeight, pinWidth, shopCardAction, type ShopMapCard } from '../lib/map-cover'
+import { distanceInMeters, formatDistance, type GeoPoint } from '../../shared/geo-distance'
+import { cameraFrame, cameraStops, fitMapBounds, placeCovers, projectMapPoint, viewportCamera, type Anchor, type Camera, type CoverPlacement } from '../../shared/map-layout'
+import { cardGap, cardHeight, cardWidth, downloadMapCover, pinHeight, pinWidth, shopCardAction, type ShopMapCard } from '../lib/map-cover'
 
 export interface Pin { id: number; title: string; lat: number; lng: number; city?: boolean; selected?: boolean; card?: ShopMapCard }
 type ShopPin = Pin & { card: ShopMapCard }
 
-const props = defineProps<{ pins: Pin[]; camera: Camera; minZoom: number; showNational: boolean; showLocation: boolean }>()
+const props = defineProps<{ pins: Pin[]; camera: Camera; minZoom: number; showNational: boolean; showLocation: boolean;
+  outline?: { latitude: number; longitude: number }[][]; loading?: boolean; userPosition?: GeoPoint | null }>()
 const emit = defineEmits<{ pick: [id: number, opensDetails: boolean]; regionStart: []; region: [zoom: number, bounds: Bounds]; national: []; locate: [] }>()
 const instance = getCurrentInstance()?.proxy as { $scope?: WechatMiniprogram.Component.TrivialInstance } | undefined
 const shopCardZoom = 11
-const coverSize = { width: cardWidth, height: cardHeight }
 const pinSize = { width: pinWidth, height: pinHeight, gap: cardGap }
 const cardPlacements = shallowRef<Record<number, CoverPlacement>>({})
 const mapSize = shallowRef(mapWindowSize())
+const coverSize = computed(() => ({ width: Math.min(cardWidth, mapSize.value.width - 16), height: cardHeight }))
+const shopCardStyle = computed(() => `width:${coverSize.value.width}px;height:${cardHeight}px`)
 const displayedCamera = shallowRef(props.camera)
 const renderedPins = shallowRef<Pin[]>([])
-const localCovers = reactive(new Map<string, string>())
+type LocalCover = { path: string; retryAt?: number }
+const localCovers = reactive(new Map<string, LocalCover>())
 const pendingCovers = new Set<string>()
 const platform = wx.getDeviceInfo().platform
 const nativeCamera = platform === 'ios' || platform === 'android'
@@ -43,25 +47,31 @@ function mapWindowSize() {
   return { width: windowWidth, height: Math.max(windowHeight * 0.53, windowWidth * 520 / 750) }
 }
 
-function coverKey({ photo, photoFileId }: ShopMapCard) { return (photoFileId || '') + '\n' + (photo || '') }
+function coverKey({ photo, photoFileId }: ShopMapCard) { return photoFileId || photo || '' }
 
-function coverSource(card: ShopMapCard) { return localCovers.get(coverKey(card)) ?? card.photo ?? '' }
+function coverSource(card: ShopMapCard) {
+  return localCovers.get(coverKey(card))?.path ?? (card.photoFileId ? '' : card.photo || '')
+}
+
+function cacheCover(key: string, cover: LocalCover) {
+  if (!localCovers.has(key) && localCovers.size >= 60) localCovers.delete(localCovers.keys().next().value!)
+  localCovers.set(key, cover)
+}
 
 async function loadLocalCover(card: ShopMapCard, failedSource?: string) {
   const key = coverKey(card)
-  if (failedSource !== undefined && failedSource !== coverSource(card)) return
-  if (pendingCovers.has(key)) return
-  if (localCovers.has(key) || !card.photoFileId) {
-    localCovers.set(key, '')
-    return
-  }
+  if (!key || pendingCovers.has(key) || failedSource !== undefined && failedSource !== coverSource(card)) return
+  const cached = localCovers.get(key)
+  if (cached?.path && failedSource) cacheCover(key, { path: '', retryAt: Date.now() + 20000 })
+  if (cached?.path || (cached?.retryAt ?? 0) > Date.now()) return
   pendingCovers.add(key)
-  if (localCovers.size >= 60) localCovers.delete(localCovers.keys().next().value!)
-  localCovers.set(key, '')
+  if (failedSource) cacheCover(key, { path: '' })
   try {
-    const { tempFilePath } = await wx.cloud.downloadFile({ fileID: card.photoFileId })
-    if (!disposed && tempFilePath) localCovers.set(key, tempFilePath)
-  } catch { /* Keep the card and its placeholder visible if the file is unavailable. */ }
+    const path = await downloadMapCover(card)
+    if (!disposed) cacheCover(key, path ? { path } : { path: '', retryAt: Date.now() + 20000 })
+  } catch {
+    if (!disposed) cacheCover(key, { path: '', retryAt: Date.now() + 20000 })
+  }
   finally { pendingCovers.delete(key) }
 }
 
@@ -77,7 +87,7 @@ function pinLabel(pin: Pin) {
   return {
     content: [shortLine(name), shortLine(address), shopCardAction(shopCount)].filter(Boolean).join('\n'),
     color: '#73151D', fontSize: 12, padding: 5, borderRadius: 7, bgColor: '#fffefa',
-    anchorX: -cardWidth / 2 + 4, anchorY: -(cardHeight + cardGap + pinHeight),
+    anchorX: -coverSize.value.width / 2 + 4, anchorY: -(cardHeight + cardGap + pinHeight),
   }
 }
 
@@ -89,15 +99,22 @@ const markers = computed(() => renderedPins.value.map((pin) => {
     anchor: { x: 0.5, y: 1 },
     zIndex: pin.selected ? 1000 : 1,
     customCallout: placement ? {
-      display: 'ALWAYS', anchorX: cardWidth / 2 - placement.offsetX,
+      display: 'ALWAYS', anchorX: coverSize.value.width / 2 - placement.offsetX,
       anchorY: placement.below ? pinHeight + cardGap + cardHeight : -cardGap,
     } : undefined,
     label: placement ? undefined : pinLabel(pin),
   }
 }))
 
-const shopCards = computed(() => renderedPins.value.filter(hasShopCard).flatMap(({ id, card }) =>
-  cardPlacements.value[id] ? [{ id, card, photo: coverSource(card) }] : []))
+const shopCards = computed(() => renderedPins.value.filter(hasShopCard).flatMap(({ id, lat, lng, card }) => {
+  if (!cardPlacements.value[id]) return []
+  const { userPosition } = props
+  const distance = userPosition === undefined ? '' : formatDistance(userPosition ? distanceInMeters(userPosition, { lat, lng }) : 0)
+  return [{ id, card, photo: coverSource(card), distance }]
+}))
+const cityPolygons = computed(() => (props.outline || []).map((points) => ({
+  points, strokeWidth: 2, strokeColor: '#73151D', fillColor: '#73151D12', level: 'belowlabels',
+})))
 
 function freezePins() {
   if (pinTimer) clearTimeout(pinTimer)
@@ -113,7 +130,7 @@ function layoutCards() {
   const view = viewport
   if (!view || view.zoom < shopCardZoom || !nextPins.some(hasShopCard)) {
     renderedPins.value = nextPins
-    cardPlacements.value = {}
+    if (Object.keys(cardPlacements.value).length) cardPlacements.value = {}
     return
   }
   renderedPins.value = nextPins
@@ -135,11 +152,15 @@ function layoutCards() {
       points.push({ id: pin.id, selected: pin.selected, x, y })
     }
   }
-  const shown = placeCovers(points, width, height, exclusions, coverSize, pinSize)
-  cardPlacements.value = Object.fromEntries(shown.map((placement) => [placement.id, placement]))
+  const shown = placeCovers(points, width, height, exclusions, coverSize.value, pinSize)
+  const previous = cardPlacements.value
+  if (shown.length !== Object.keys(previous).length || shown.some(({ id, offsetX, below }) =>
+    previous[id]?.offsetX !== offsetX || previous[id]?.below !== below)) {
+    cardPlacements.value = Object.fromEntries(shown.map((placement) => [placement.id, placement]))
+  }
   for (const { id } of shown) {
     const { card } = candidates.get(id)!
-    if (!card.photo && card.photoFileId && !localCovers.has(coverKey(card))) void loadLocalCover(card)
+    if (card.photoFileId) void loadLocalCover(card)
   }
 }
 
@@ -250,7 +271,8 @@ function applyCamera(target: Camera, following?: Camera, allowNative = true) {
   void writeCamera(move)
 }
 
-function animateCamera(target: Camera) {
+function animateCamera(camera: Camera) {
+  const target = camera.fit ? fitMapBounds(camera.fit, mapSize.value, props.minZoom, camera.zoom, viewport) : camera
   if (!map) { displayedCamera.value = target; return }
   moving = true
   freezePins()
@@ -289,9 +311,9 @@ function resizeMap() {
 }
 
 function pick(event: { detail: { markerId: number } }) {
-  const { markerId } = event.detail
-  const pin = renderedPins.value.find(({ id }) => id === markerId)
-  emit('pick', markerId, Boolean(cardPlacements.value[markerId] || pin?.selected))
+  const { markerId: id } = event.detail
+  const pin = renderedPins.value.find((item) => item.id === id)
+  if (pin) emit('pick', id, Boolean(cardPlacements.value[id] || pin.selected))
 }
 onMounted(() => {
   map = wx.createMapContext('native-explore-map', instance?.$scope)
@@ -314,19 +336,23 @@ watch(() => props.pins, () => schedulePins(), { flush: 'post' })
   <view class="map-viewport" :style="{ height: mapSize.height + 'px' }">
     <map id="native-explore-map" class="map-surface" :latitude="displayedCamera.lat" :longitude="displayedCamera.lng" :scale="displayedCamera.zoom"
       :min-scale="minZoom" :show-location="showLocation"
-      :markers="markers" :enable-poi="true" :enable-rotate="false" :enable-overlooking="false"
+      :markers="markers" :polygons="cityPolygons" :enable-poi="true" :enable-rotate="false" :enable-overlooking="false"
       @markertap="pick" @labeltap="pick" @callouttap="pick" @regionchange="region">
       <cover-view slot="callout">
-        <cover-view v-for="item in shopCards" :key="item.id" :marker-id="item.id" class="shop-callout"
-          :style="{ width: cardWidth + 'px', height: cardHeight + 'px' }">
-          <cover-view class="shop-callout-thumb">
-            <cover-image v-if="item.photo" :key="item.photo" class="shop-callout-photo" :src="item.photo" mode="aspectFill"
-              @error="loadLocalCover(item.card, item.photo)" />
-          </cover-view>
-          <cover-view class="shop-callout-copy">
-            <cover-view class="shop-callout-title">{{ item.card.name }}</cover-view>
-            <cover-view v-if="item.card.address" class="shop-callout-address">{{ item.card.address }}</cover-view>
-            <cover-view class="shop-callout-action">{{ shopCardAction(item.card.shopCount) }}</cover-view>
+        <cover-view v-for="item in shopCards" :key="item.id" :marker-id="item.id">
+          <cover-view class="shop-callout" :style="shopCardStyle">
+            <cover-view class="shop-callout-thumb">
+              <cover-image v-if="item.photo" class="shop-callout-photo" :src="item.photo" mode="aspectFill"
+                @error="loadLocalCover(item.card, item.photo)" />
+            </cover-view>
+            <cover-view class="shop-callout-copy">
+              <cover-view class="shop-callout-title">{{ item.card.name }}</cover-view>
+              <cover-view v-if="item.card.address" class="shop-callout-address">{{ item.card.address }}</cover-view>
+              <cover-view class="shop-callout-footer">
+                <cover-view v-if="item.distance" class="shop-callout-distance">{{ item.distance }}</cover-view>
+                <cover-view class="shop-callout-action">{{ shopCardAction(item.card.shopCount) }}</cover-view>
+              </cover-view>
+            </cover-view>
           </cover-view>
         </cover-view>
       </cover-view>
@@ -338,6 +364,7 @@ watch(() => props.pins, () => schedulePins(), { flush: 'post' })
           <cover-image class="action-icon" src="/static/my_local.png" />
         </cover-view>
       </cover-view>
+      <cover-view v-if="loading" class="map-loading">正在加载地图数据</cover-view>
     </map>
   </view>
 </template>
@@ -352,8 +379,11 @@ watch(() => props.pins, () => schedulePins(), { flush: 'post' })
 .shop-callout-title, .shop-callout-address { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .shop-callout-title { color: #5A1219; font-size: 13px; line-height: 16px; font-weight: bold; }
 .shop-callout-address { color: #72565A; font-size: 11px; line-height: 15px; }
-.shop-callout-action { align-self: flex-end; margin-top: 1px; padding: 0 6px; border-radius: 5px; background: #F5E8E9; color: #73151D; font-size: 11px; line-height: 17px; font-weight: bold; }
+.shop-callout-footer { display: flex; align-items: center; margin-top: 1px; }
+.shop-callout-distance { color: #72565A; font-size: 10px; line-height: 17px; white-space: nowrap; }
+.shop-callout-action { flex: none; margin-left: auto; padding: 0 5px; border-radius: 5px; background: #F5E8E9; color: #73151D; font-size: 11px; line-height: 17px; font-weight: bold; }
 .map-actions { position: absolute; right: 14rpx; bottom: 51rpx; }
 .map-action { width: 64rpx; height: 64rpx; margin-top: 4rpx; }
 .action-icon { width: 50rpx; height: 50rpx; margin: 7rpx; }
+.map-loading { position: absolute; top: 16rpx; left: 20rpx; padding: 9rpx 17rpx; border: 1px solid #e0c8cb; border-radius: 24rpx; background: #fffefa; color: #73151d; font-size: 22rpx; line-height: 1.35; pointer-events: none; }
 </style>

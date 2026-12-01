@@ -6,13 +6,13 @@ import UserAvatar from '../../components/UserAvatar.vue'
 import { errorMessage } from '../../lib/api'
 import { loadMyProfile, myProfile } from '../../lib/user-profile'
 
-const loading = ref(true)
+const loading = ref(!myProfile.value)
 const error = ref('')
 
 async function load() {
-  loading.value = true
+  loading.value = !myProfile.value
   error.value = ''
-  try { await loadMyProfile() }
+  try { await loadMyProfile(10 * 60 * 1000) }
   catch (failure) { error.value = errorMessage(failure) }
   finally { loading.value = false }
 }

@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import { onLoad, onShow, onUnload } from '@dcloudio/uni-app'
-import type { Blogger, Bounds, CityPoint, MapData, Shop, ShopPoint } from '../../../shared/domain'
+import type { Blogger, Bounds, CityOutline, CityPoint, MapData, Shop, ShopPoint } from '../../../shared/domain'
+import type { GeoPoint } from '../../../shared/geo-distance'
 import type { Camera } from '../../../shared/map-layout'
 import CreatorAvatar from '../../components/CreatorAvatar.vue'
 import MapSurface, { type Pin } from '../../components/MapSurface.vue'
@@ -10,6 +11,7 @@ import { api, errorMessage } from '../../lib/api'
 import { applyLocalBloggerOrder, getBloggerDirectory, HOME_BLOGGER_COUNT, loadBloggerDirectory } from '../../lib/blogger-directory'
 import { sectionRevision } from '../../lib/content-revisions'
 import { headerPadding } from '../../lib/layout'
+import { loadCityOverview } from '../../lib/map-overview'
 import { loadMyProfile, myProfile } from '../../lib/user-profile'
 
 const national = { lat: 34, lng: 110, zoom: 4 }
@@ -17,12 +19,20 @@ const imageRefreshInterval = 10 * 60 * 1000
 const maxSelectedBloggers = 3
 const camera = ref<Camera>({ ...national })
 const scale = ref(national.zoom)
-const summary = ref<MapData>()
-const nearby = ref<ShopPoint[]>([])
+const cityFocus = shallowRef<{ city: CityPoint; outline: CityOutline | null }>()
+const cityOutlines = new Map<string, CityOutline>()
+const cityOutlineLoading = ref(false)
+let cityRequest = 0
+const summary = shallowRef<MapData>()
+const nearby = shallowRef<ShopPoint[]>([])
 const selectedBloggers = ref<Blogger[]>([])
 const bloggerIds = computed(() => selectedBloggers.value.map(({ id }) => id).sort())
-const mapFilter = computed(() => bloggerIds.value.length > 1 ? { bloggerIds: bloggerIds.value } : { bloggerId: bloggerIds.value[0] })
-const creators = ref<Blogger[]>([])
+const mapFilter = computed(() => ({
+  ...(bloggerIds.value.length > 1 ? { bloggerIds: bloggerIds.value } : { bloggerId: bloggerIds.value[0] }),
+  city: cityFocus.value?.city.name,
+  cityCode: cityFocus.value?.city.cityCode,
+}))
+const creators = shallowRef<Blogger[]>([])
 const homeCreators = computed(() => {
   const extra = selectedBloggers.value.filter(({ id }) => !creators.value.some((blogger) => blogger.id === id))
   if (!extra.length) return creators.value
@@ -32,11 +42,11 @@ const homeCreators = computed(() => {
 })
 const creatorLoading = ref(false)
 const creatorError = ref(false)
-const recommended = ref<Shop[]>([])
+const recommended = shallowRef<Shop[]>([])
 const recommendationCity = ref('')
+const recommendationState = ref<'loading' | 'ready' | 'error'>('loading')
 const location = ref({ city: '', cityCode: '' })
-const showLocation = ref(false)
-const canOperate = ref(false)
+const userPosition = shallowRef<GeoPoint | null>()
 const error = ref('')
 const selectedPinId = ref<number>()
 const padding = headerPadding()
@@ -45,7 +55,8 @@ const headerRight = Math.max(96, wx.getWindowInfo().windowWidth - capsule.left +
 let viewport: Bounds | undefined
 let viewportMoving = false
 let mapRequest = 0
-let pendingMap = ''
+const pendingMap = ref('')
+const showMapLoading = ref(false)
 let loadedOverview = ''
 let loadedShops = ''
 let shopCoverage: { bounds: Bounds; filterKey: string } | undefined
@@ -56,11 +67,24 @@ let pendingRecommendations: string | undefined
 let loadedRecommendations: string | undefined
 let recommendationsLoadedAt = 0
 let locationRequest = 0
+let locationPending = false
+let locationSettingsPending = false
+let checkingAccess = false
+let canOperate = false
 let pageActive = true
 let lastPublicRevision = publicRevision()
 let lastBloggerRevision = sectionRevision('bloggers')
 let viewportTimer: ReturnType<typeof setTimeout> | undefined
 const pinIds = new Map<string, number>()
+
+watch(() => Boolean(pendingMap.value || cityOutlineLoading.value), (loading, _previous, onCleanup) => {
+  if (!loading) {
+    showMapLoading.value = false
+    return
+  }
+  const delay = setTimeout(() => { showMapLoading.value = true }, 220)
+  onCleanup(() => clearTimeout(delay))
+})
 
 function publicRevision() { return sectionRevision('shops') + sectionRevision('videos') + sectionRevision('bloggers') }
 function needsImageRefresh(loadedAt: number) { return Date.now() - loadedAt >= imageRefreshInterval }
@@ -83,7 +107,7 @@ const locationGroups = computed(() => {
   return cells
 })
 
-const cityLayer = computed(() => scale.value < 9)
+const cityLayer = computed(() => scale.value < 9 && !cityFocus.value)
 const pins = computed<Pin[]>(() => cityLayer.value
   ? [...cityMarkers.value].map(([id, city]) => ({ ...city, id, title: city.name + ' ' + city.count, city: true }))
   : [...locationGroups.value].map(([id, group]) => {
@@ -113,9 +137,9 @@ function containsViewport(coverage: Bounds, bounds: Bounds) {
 
 function mapQuery() {
   if (viewportMoving) return undefined
-  const filterKey = JSON.stringify(bloggerIds.value)
+  const filterKey = JSON.stringify([bloggerIds.value, cityFocus.value?.city.cityCode || cityFocus.value?.city.name])
   const filter = mapFilter.value
-  if (scale.value < 9) return { key: 'cities:' + filterKey, layer: 'cities', filter, filterKey }
+  if (cityLayer.value) return { key: 'cities:' + filterKey, layer: 'cities', filter, filterKey }
   if (!viewport) return undefined
   const { north, south, west, east } = viewport
   const key = ['shops', filterKey, ...[north, south, west, east].map((value) => value.toFixed(5))].join(':')
@@ -123,8 +147,9 @@ function mapQuery() {
 }
 
 async function requestMap(layer: 'cities' | 'shops', filter: typeof mapFilter.value, bounds?: Bounds, cursor?: number) {
-  const result = await api<MapData>('getMap', { layer, ...filter, bounds, cursor })
-  if (filter.bloggerIds && JSON.stringify(result.appliedBloggerIds) !== JSON.stringify(filter.bloggerIds)) {
+  if (layer === 'cities' && !('bloggerIds' in filter) && !filter.bloggerId) return loadCityOverview()
+  const result = await api<MapData>('getMap', { layer, ...filter, bounds, cursor, compact: layer === 'shops' })
+  if ('bloggerIds' in filter && JSON.stringify(result.appliedBloggerIds) !== JSON.stringify(filter.bloggerIds)) {
     throw new Error('多博主筛选暂不可用')
   }
   return result
@@ -145,11 +170,11 @@ async function loadMap() {
   const query = mapQuery()
   if (!query) return
   const { key, layer, bounds, filter, filterKey } = query
-  if (pendingMap === key || (layer === 'cities' ? loadedOverview === key : loadedShops === key && !needsImageRefresh(shopsLoadedAt))) return
+  if (pendingMap.value === key || (layer === 'cities' ? loadedOverview === key : loadedShops === key && !needsImageRefresh(shopsLoadedAt))) return
   if (bounds && shopCoverage?.filterKey === filterKey && !needsImageRefresh(shopsLoadedAt) && containsViewport(shopCoverage.bounds, bounds)) return
   const request = ++mapRequest
   const isCurrent = () => request === mapRequest && mapQuery()?.key === key
-  pendingMap = key
+  pendingMap.value = key
   error.value = ''
   try {
     if (layer === 'cities') {
@@ -173,13 +198,13 @@ async function loadMap() {
   } catch (failure) {
     if (isCurrent()) error.value = errorMessage(failure)
   } finally {
-    if (request === mapRequest) pendingMap = ''
+    if (request === mapRequest) pendingMap.value = ''
   }
 }
 
 function resetMapRequest() {
   ++mapRequest
-  pendingMap = ''
+  pendingMap.value = ''
   if (viewportTimer) clearTimeout(viewportTimer)
 }
 
@@ -198,19 +223,25 @@ function regionChanged(zoom: number, bounds: Bounds) {
   viewport = bounds
   if (selectedPinId.value !== undefined) {
     const shop = locationGroups.value.get(selectedPinId.value)?.[0]
-    if (zoom < 9 || !shop || shop.lat < bounds.south || shop.lat > bounds.north || shop.lng < bounds.west || shop.lng > bounds.east) {
+    if (cityLayer.value || !shop || shop.lat < bounds.south || shop.lat > bounds.north || shop.lng < bounds.west || shop.lng > bounds.east) {
       selectedPinId.value = undefined
     }
   }
   const current = mapQuery()?.key
   if (previous === current) return
   error.value = ''
-  if (pendingMap && pendingMap !== current) resetMapRequest()
+  if (pendingMap.value && pendingMap.value !== current) resetMapRequest()
   if (viewportTimer) clearTimeout(viewportTimer)
   if (current) viewportTimer = setTimeout(() => { void loadMap() }, 240)
 }
 
+function cancelCityRequest() {
+  ++cityRequest
+  cityOutlineLoading.value = false
+}
+
 function regionStarted() {
+  cancelCityRequest()
   resetMapRequest()
   viewportMoving = true
 }
@@ -222,11 +253,38 @@ function move(view: Camera, pinId?: number) {
   selectedPinId.value = pinId
 }
 
-function openCity(city: CityPoint) { move({ lat: city.lat, lng: city.lng, zoom: 13 }) }
+async function openCity(city: CityPoint) {
+  const request = ++cityRequest
+  const key = city.cityCode || city.name
+  let outline = cityOutlines.get(key) || null
+  cityOutlineLoading.value = !outline
+  if (!outline) {
+    try {
+      outline = await api<CityOutline | null>('getCityOutline', { cityCode: city.cityCode, name: city.name })
+      if (outline) cityOutlines.set(key, outline)
+    } catch { /* The known shop coordinates still provide a useful viewport. */ }
+  }
+  if (!pageActive || request !== cityRequest) return
+  const shops = city.shopBounds || { north: city.lat, south: city.lat, east: city.lng, west: city.lng }
+  const area = outline?.bounds
+  const fit = area ? {
+    north: Math.max(area.north, shops.north), south: Math.min(area.south, shops.south),
+    east: Math.max(area.east, shops.east), west: Math.min(area.west, shops.west),
+  } : shops
+  cityFocus.value = { city, outline }
+  nearby.value = []
+  move({ lat: city.lat, lng: city.lng, zoom: 13, fit })
+}
+
+function returnToNational() {
+  cityFocus.value = undefined
+  move(national)
+}
+
 function pick(id: number, opensDetails: boolean) {
-  if (scale.value < 9) {
+  if (cityLayer.value) {
     const city = cityMarkers.value.get(id)
-    if (city) openCity(city)
+    if (city) void openCity(city)
   } else {
     const group = locationGroups.value.get(id)
     if (!group?.length) return
@@ -253,8 +311,17 @@ function openShopsAtPin(shops: ShopPoint[], start = 0) {
 function openSearch() { wx.navigateTo({ url: '/pages/search/index' }) }
 function openBloggers() { wx.navigateTo({ url: '/pages/bloggers/index' }) }
 function openProfile() { wx.navigateTo({ url: '/pages/profile/index' }) }
-function openOperations() { if (canOperate.value) wx.navigateTo({ url: '/pages/ops/index' }) }
+async function openOperations() {
+  if (checkingAccess) return
+  checkingAccess = true
+  try {
+    canOperate = (await api<{ allowed: boolean }>('adminAccess')).allowed
+    if (canOperate && pageActive) wx.navigateTo({ url: '/pages/ops/index' })
+  } catch (failure) { wx.showToast({ title: errorMessage(failure), icon: 'none' }) }
+  finally { checkingAccess = false }
+}
 function applyBloggerSelection(next: Blogger[]) {
+  cancelCityRequest()
   selectedBloggers.value = next
   summary.value = undefined
   nearby.value = []
@@ -300,6 +367,7 @@ async function loadRecommendations(force = false) {
   if (!force && (pendingRecommendations === key || (loadedRecommendations === key && !needsImageRefresh(recommendationsLoadedAt)))) return
   const request = ++recommendationRequest
   pendingRecommendations = key
+  if (loadedRecommendations !== key) recommendationState.value = 'loading'
   try {
     const result = await api<{ city: string; shops: Shop[] }>('recommendations', city)
     if (request !== recommendationRequest) return
@@ -307,16 +375,32 @@ async function loadRecommendations(force = false) {
     recommended.value = result.shops
     loadedRecommendations = key
     recommendationsLoadedAt = Date.now()
-  } catch { /* Preserve the last successful results. */ }
+    recommendationState.value = 'ready'
+  } catch {
+    if (request === recommendationRequest) recommendationState.value = recommendationsLoadedAt ? 'ready' : 'error'
+  }
   finally { if (request === recommendationRequest) pendingRecommendations = undefined }
 }
 
-function locate(recenter = true) {
+function useNationalRecommendations() {
+  userPosition.value = null
+  location.value = { city: '', cityCode: '' }
+  void loadRecommendations()
+}
+
+function locate(recenter: boolean) {
+  if (!pageActive || locationPending) return
+  locationPending = true
+  if (recenter) cancelCityRequest()
   const request = ++locationRequest
   wx.getLocation({ type: 'gcj02', success: async ({ latitude, longitude }) => {
     if (request !== locationRequest) return
-    showLocation.value = true
-    if (recenter) move({ lat: latitude, lng: longitude, zoom: 14 })
+    locationPending = false
+    userPosition.value = { lat: latitude, lng: longitude }
+    if (recenter) {
+      cityFocus.value = undefined
+      move({ lat: latitude, lng: longitude, zoom: 14 })
+    }
     try {
       const city = await api<typeof location.value>('locateCity', { lat: latitude, lng: longitude })
       if (request === locationRequest) location.value = city
@@ -325,14 +409,14 @@ function locate(recenter = true) {
     if (request === locationRequest) void loadRecommendations()
   }, fail(failure) {
     if (request !== locationRequest) return
-    showLocation.value = false
-    if (!recenter || (!recommendationsLoadedAt && pendingRecommendations === undefined)) void loadRecommendations()
+    locationPending = false
+    useNationalRecommendations()
     if (!recenter) return
     const { errno, errMsg } = failure as { errno?: number; errMsg: string }
     if (errno === 112 || errMsg.includes('api scope is not declared in the privacy agreement')) {
       wx.showModal({
         title: '定位暂不可用',
-        content: canOperate.value
+        content: canOperate
           ? '请在微信公众平台的「用户隐私保护指引」中添加「位置信息」，生效后再试。'
           : '小程序的定位声明暂未生效，你仍可在地图上查看门店。',
         showCancel: false,
@@ -343,9 +427,33 @@ function locate(recenter = true) {
   } })
 }
 
-async function loadAccess() {
-  try { canOperate.value = (await api<{ allowed: boolean }>('adminAccess')).allowed }
-  catch { canOperate.value = false }
+function locateFromMap() {
+  if (locationPending || locationSettingsPending) return
+  locationSettingsPending = true
+  wx.getSetting({
+    success: ({ authSetting }) => {
+      if (!pageActive || authSetting['scope.userLocation'] !== false) {
+        locationSettingsPending = false
+        locate(true)
+        return
+      }
+      useNationalRecommendations()
+      wx.showModal({
+        title: '开启定位权限',
+        content: '开启后可查看你与门店的直线距离，并推荐附近门店。',
+        confirmText: '去设置',
+        success: ({ confirm }) => {
+          if (!confirm || !pageActive) { locationSettingsPending = false; return }
+          wx.openSetting({
+            success: ({ authSetting: updated }) => { if (updated['scope.userLocation']) locate(true) },
+            complete: () => { locationSettingsPending = false },
+          })
+        },
+        fail: () => { locationSettingsPending = false },
+      })
+    },
+    fail: () => { locationSettingsPending = false; locate(true) },
+  })
 }
 
 onLoad((query) => {
@@ -353,14 +461,13 @@ onLoad((query) => {
   if (query?.bloggerId && query.bloggerName) selectedBloggers.value = [{ id: query.bloggerId, name: query.bloggerName, platform: '' }]
   void loadMap()
   void loadCreators()
-  void loadAccess()
   wx.getSetting({
     success: ({ authSetting }) => {
       if (!pageActive || locationRequest) return
-      if (authSetting['scope.userLocation']) locate(false)
-      else void loadRecommendations()
+      if (authSetting['scope.userLocation'] === false) useNationalRecommendations()
+      else locate(false)
     },
-    fail: () => { if (pageActive && !locationRequest) void loadRecommendations() },
+    fail: () => { if (pageActive && !locationRequest) locate(false) },
   })
 })
 onShow(() => {
@@ -374,7 +481,7 @@ onShow(() => {
     void refreshMap()
     void loadRecommendations(true)
   } else {
-    if (scale.value >= 9 && shopsLoadedAt && needsImageRefresh(shopsLoadedAt)) void loadMap()
+    if (!cityLayer.value && shopsLoadedAt && needsImageRefresh(shopsLoadedAt)) void loadMap()
     if (recommendationsLoadedAt && needsImageRefresh(recommendationsLoadedAt)) void loadRecommendations()
   }
   if (bloggerRevision !== lastBloggerRevision || (creatorsLoadedAt && needsImageRefresh(creatorsLoadedAt))) {
@@ -384,6 +491,7 @@ onShow(() => {
 })
 onUnload(() => {
   pageActive = false
+  cancelCityRequest()
   resetMapRequest()
   ++creatorRequest
   ++recommendationRequest
@@ -405,8 +513,9 @@ onUnload(() => {
         bg-color="#fffefa" border-color="#dde3d8" search-icon-color="#81575D" @click="openSearch" />
     </view>
     <view class="map-frame">
-      <MapSurface :camera="camera" :pins="pins" :min-zoom="national.zoom" :show-national="scale >= 9" :show-location="showLocation"
-        @pick="pick" @region-start="regionStarted" @region="regionChanged" @national="move(national)" @locate="locate()" />
+      <MapSurface :camera="camera" :pins="pins" :min-zoom="national.zoom" :show-national="!cityLayer" :show-location="!!userPosition"
+        :outline="cityFocus?.outline?.rings" :loading="showMapLoading && !error" :user-position="userPosition"
+        @pick="pick" @region-start="regionStarted" @region="regionChanged" @national="returnToNational" @locate="locateFromMap" />
       <cover-view v-if="error" class="map-error" @click="refreshMap()">{{ error }} · 重试</cover-view>
     </view>
     <view class="creators-panel">
@@ -440,13 +549,25 @@ onUnload(() => {
 
     <view class="recommend-panel">
       <text class="panel-title">{{ recommendationCity ? recommendationCity + '探店上新' : '店铺推荐' }}</text>
-      <view class="recommend-grid">
+      <view v-if="recommended.length" class="recommend-grid">
         <button v-for="shop in recommended" :key="shop.id" class="recommend-card" @click="openShop(shop)">
           <up-image :src="shop.photo || ''" mode="aspectFill" width="100%" height="200rpx" lazy-load />
           <view class="recommend-caption"><text class="result-title">{{ shop.name }}</text><text class="micro">{{ shop.city }}{{ shop.category ? ' · ' + shop.category : '' }}</text></view>
         </button>
       </view>
-      <text v-if="!recommended.length" class="micro empty-recommendations">暂无已发布门店</text>
+      <view v-else-if="recommendationState === 'loading'" class="recommend-grid" aria-label="正在加载店铺推荐">
+        <view v-for="slot in 2" :key="slot" class="recommend-card recommend-placeholder">
+          <view class="recommend-placeholder-photo skeleton" />
+          <view class="recommend-caption">
+            <view class="recommend-placeholder-title skeleton" />
+            <view class="recommend-placeholder-meta skeleton" />
+          </view>
+        </view>
+      </view>
+      <view v-else class="empty-recommendations">
+        <button v-if="recommendationState === 'error'" class="quiet-link" @click="loadRecommendations()">加载失败，点此重试</button>
+        <text v-else class="micro">暂无已发布门店</text>
+      </view>
     </view>
   </view>
 </template>
@@ -486,6 +607,11 @@ onUnload(() => {
 .recommend-card { display: flex; width: 100%; flex-direction: column; padding: 0; background: var(--surface); overflow: hidden; border: 2rpx solid var(--line); border-radius: 18rpx; text-align: left; line-height: 1.4; }
 .recommend-caption { padding: 14rpx; }
 .recommend-card text { display: block; }
+.recommend-placeholder { box-sizing: border-box; }
+.recommend-placeholder-photo { width: 100%; height: 200rpx; }
+.recommend-placeholder-title, .recommend-placeholder-meta { border-radius: 10rpx; }
+.recommend-placeholder-title { width: 72%; height: 24rpx; margin: 7rpx 0 13rpx; }
+.recommend-placeholder-meta { width: 48%; height: 18rpx; margin-bottom: 8rpx; }
 .result-title { font-size: 27rpx; font-weight: 750; color: var(--ink); }
 .empty-recommendations { display: block; padding: 8rpx 0 35rpx; text-align: center; }
 </style>

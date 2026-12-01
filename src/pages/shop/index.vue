@@ -36,10 +36,18 @@ async function load() {
   detailLoading = true
   pageError.value = ''
   try {
-    shop.value = await api('getShopDetail', { id: shopId })
+    const commentsRevision = sectionRevision('comments')
+    const detail = await api<ShopDetail>('getShopDetail', { id: shopId, includeComments: firstLoad })
+    shop.value = detail
     detailLoadedAt = Date.now()
     loadedDetailRevision = revision
-    if (firstLoad) void loadComments(true)
+    if (firstLoad) {
+      if (detail.comments && commentsRevision === sectionRevision('comments')) {
+        comments.value = detail.comments.rows
+        cursor.value = detail.comments.next
+        requestedCommentsRevision = commentsRevision
+      } else void loadComments(true)
+    }
   }
   catch (failure) { shop.value = undefined; pageError.value = errorMessage(failure) }
   finally { detailLoading = false }

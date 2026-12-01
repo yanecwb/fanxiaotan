@@ -2,13 +2,24 @@ import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { Readable } from 'node:stream'
 import test from 'node:test'
-import { cameraFrame, cameraStops, placeCovers, projectMapPoint, viewportCamera } from '../shared/map-layout.ts'
+import { distanceInMeters, formatDistance } from '../shared/geo-distance.ts'
+import { cameraFrame, cameraStops, fitMapBounds, placeCovers, projectMapPoint, viewportCamera } from '../shared/map-layout.ts'
 import { catalog } from '../cloudfunctions/explore/catalog.js'
 import { operations } from '../cloudfunctions/explore/operations.js'
 import { profiles } from '../cloudfunctions/explore/profiles.js'
 import { createMedia } from '../cloudfunctions/explore/media.js'
-import { poi } from '../cloudfunctions/explore/tencent-location.js'
+import { districtOutline, poi } from '../cloudfunctions/explore/tencent-location.js'
 import { normalizedSource, videoInfo } from '../cloudfunctions/explore/bilibili.js'
+import { cityOverviewMaxAge, parseCitySnapshot } from '../src/lib/map-overview-prefetch.ts'
+
+test('门店距离在 1000 米切换单位，保留两位公里小数', () => {
+  assert.equal(formatDistance(0), '0米')
+  assert.equal(formatDistance(999.9), '999米')
+  assert.equal(formatDistance(1000), '1.00公里')
+  assert.equal(formatDistance(2920), '2.92公里')
+  assert.equal(formatDistance(distanceInMeters({ lat: 30, lng: 120 }, { lat: 30, lng: 120 })), '0米')
+  assert.equal(formatDistance(distanceInMeters({ lat: 30, lng: 120 }, { lat: 30.02625, lng: 120 })), '2.92公里')
+})
 
 function memory() {
   let state = {}
@@ -241,6 +252,38 @@ test('视频两侧关系独立，博主和门店筛选去重', async () => {
   assert.deepEqual((await catalog.getVideo({ id: firstVideo.id }, context)).shops.map(({ id }) => id), [first.id, second.id])
 })
 
+test('已发布的 R2 门店封面可同步到云存储并供地图读取', async () => {
+  const context = fixture()
+  const { first } = await published(context)
+  const shop = await context.repo.get('shops', first.id)
+  const cover = await context.repo.get('images', shop.coverImageId)
+  const link = 'https://pub-fa234d73b115449b81ada5c631af54af.r2.dev/shop.jpg'
+  const bytes = Buffer.from([255, 216, 255, 224, 0, 16, 74, 70, 73, 70, 0, 1])
+  const uploads = []
+  const media = createMedia({
+    async uploadFile({ cloudPath, fileContent }) {
+      assert.deepEqual(fileContent, bytes)
+      assert.match(cloudPath, /^fanxao-media\/thumb\/[a-f0-9-]{36}\.jpg$/)
+      uploads.push(cloudPath)
+      return { fileID: 'cloud://env.bucket/' + cloudPath }
+    },
+    async getTempFileURL({ fileList }) { return { fileList: fileList.map((fileID) => ({ fileID, tempFileURL: 'https://images.example/thumbnail.jpg' })) } },
+  }, context.repo)
+  await context.repo.put('images', { ...cover, thumbFileId: link })
+  const input = { shopId: first.id, sourceUrl: link, base64: bytes.toString('base64') }
+  const operation = (params) => operations.adminCacheMapCover(params, { ...context, media })
+  await assert.rejects(operation({ ...input, base64: 'AAAA' }), /512 KB/)
+  await assert.rejects(operation({ ...input, sourceUrl: 'https://other.example/shop.jpg' }), /来源不匹配/)
+  const { fileId } = await operation(input)
+  assert.deepEqual(await operation(input), { fileId })
+  assert.equal(uploads.length, 1)
+  const { shops } = await catalog.getMap({ layer: 'shops', bounds: { north: 31, south: 30, west: 104, east: 105 } }, { ...context, media })
+  assert.equal(shops.find(({ id }) => id === first.id).photoFileId, fileId)
+  assert.equal((await context.repo.get('images', cover.id)).thumbFileId, link)
+  await context.repo.put('shops', { ...shop, status: 'archived' })
+  await assert.rejects(operation(input), /尚未发布/)
+})
+
 test('外链图片支持发布、回显和编辑，并可与云存储门店照片混用', async () => {
   const context = fixture()
   const uploadedPhoto = photo('inside')
@@ -332,6 +375,55 @@ test('门店探店卡片显示来源发布日期，签名失败时仍提供云�
   assert.equal(imported.cover, '')
   assert.equal(imported.coverFileId, row.coverFileId)
   assert.equal(undated.visitDate, '')
+})
+
+test('地图和店名搜索只查询一次门店关联，轻量地图保留图钉和封面', async () => {
+  const context = fixture()
+  const { first, author } = await published(context)
+  const originalList = context.repo.list.bind(context.repo)
+  let linkReads = 0
+  context.repo.list = async (table, ...args) => {
+    if (table === 'links') linkReads++
+    return originalList(table, ...args)
+  }
+  const bounds = { south: 30, north: 31, west: 104, east: 104.2 }
+  const map = await catalog.getMap({ layer: 'shops', bounds, bloggerId: author.id, compact: true }, context)
+  assert.equal(linkReads, 1)
+  const shop = map.shops.find(({ id }) => id === first.id)
+  assert.deepEqual(shop.bloggers, [])
+  assert.ok(shop.photoFileId)
+  linkReads = 0
+  const { name } = await context.repo.get('shops', first.id)
+  const search = await catalog.search({ type: 'shops', query: name }, context)
+  assert.equal(linkReads, 1)
+  assert.ok(search.results.find(({ id }) => id === first.id)?.count > 0)
+})
+
+test('预拉取接受微信返回的城市概览，拒绝过期或不完整的快照', async () => {
+  const context = fixture()
+  await published(context)
+  const data = await catalog.getMap({ layer: 'cities' }, context)
+  const now = Date.parse(context.now)
+  const snapshot = { version: 1, generatedAt: now, total: data.total, cities: data.cities }
+  const raw = JSON.stringify(snapshot)
+  assert.deepEqual(parseCitySnapshot(raw, now), { loadedAt: now, data })
+  assert.deepEqual(parseCitySnapshot(JSON.stringify(raw), now), { loadedAt: now, data })
+  assert.equal(parseCitySnapshot(raw, now + cityOverviewMaxAge), undefined)
+  assert.equal(parseCitySnapshot(JSON.stringify({ ...snapshot, total: snapshot.total + 1 }), now), undefined)
+  assert.equal(parseCitySnapshot(JSON.stringify({ ...snapshot, cities: [{ ...data.cities[0], lat: 140 }] }), now), undefined)
+})
+
+test('门店首屏合并查询评论，只返回审核通过的记录', async () => {
+  const context = fixture()
+  const { first } = await published(context)
+  const records = [['public-comment', 'approved'], ['private-comment', 'pending']]
+  for (const [id, status] of records) {
+    await context.repo.put('comments', { id, status, shopId: first.id, body: status, createdAt: context.now })
+  }
+  const combined = await catalog.getShopDetail({ id: first.id, includeComments: true }, context)
+  assert.deepEqual(combined.comments, await catalog.listComments({ shopId: first.id }, context))
+  assert.deepEqual(combined.comments.rows.map(({ id }) => id), ['public-comment'])
+  assert.equal((await catalog.getShopDetail({ id: first.id }, context)).comments, undefined)
 })
 
 test('换封面与审核评论只更新各自业务记录', async () => {
@@ -462,6 +554,44 @@ test('聚焦门店时先移动中心，再保持目标居中放大', () => {
   }
   assert.equal(centered.east - centered.west, view.east - view.west)
   assert.ok((final.east - final.west) < (centered.east - centered.west) / 100)
+})
+
+test('市域取景给分散门店留出边距，单店回退到正常缩放', () => {
+  const current = { zoom: 9, bounds: { west: 104, east: 106, north: 31.7, south: 30 } }
+  const city = { west: 104.04, east: 105.36, north: 31.4, south: 30.25 }
+  const camera = fitMapBounds(city, { width: 390, height: 400 }, 4, 13, current)
+  assert.equal(camera.zoom, 9)
+  const [sw, ne] = cameraFrame(current.bounds, current.zoom, camera)
+  assert.ok(sw.longitude < city.west && sw.latitude < city.south && ne.longitude > city.east && ne.latitude > city.north)
+  const single = { west: 104.06, east: 104.06, north: 30.65, south: 30.65 }
+  assert.equal(fitMapBounds(single, { width: 390, height: 400 }, 4, 13, current).zoom, 13)
+})
+
+test('城市标记返回实际门店范围，聚焦后只读取该市符合筛选的门店', async () => {
+  const context = fixture()
+  const { first, second, nextAuthor } = await published(context)
+  const east = await context.repo.get('shops', second.id)
+  await context.repo.put('shops', { ...east, lat: 31.0, lng: 104.9 })
+  const overview = await catalog.getMap({ layer: 'cities' }, context)
+  assert.deepEqual(overview.cities[0].shopBounds, { north: 31, south: 30.65, west: 104.06, east: 104.9 })
+  const bounds = { north: 32, south: 30, west: 103, east: 106 }
+  const { shops } = await catalog.getMap({ layer: 'shops', bounds, cityCode: '510100', bloggerId: nextAuthor.id }, context)
+  assert.deepEqual(shops.map(({ id }) => id), [first.id])
+  assert.deepEqual((await catalog.getMap({ layer: 'shops', bounds, cityCode: '440300' }, context)).shops, [])
+})
+
+test('行政区划轮廓支持直辖市市级编码和多个独立边界', async () => {
+  const result = await districtOutline({ name: '北京市', cityCode: '110100' }, 'test', async (endpoint) => {
+    const query = new URL(endpoint).searchParams
+    assert.equal(query.get('keyword'), '110000')
+    assert.equal(query.get('get_polygon'), '1')
+    return { status: 0, result: [[{ id: '110000', location: { lng: 116.4, lat: 39.9 }, polygon: [
+      [116, 39.2, 117.4, 39.4, 116.3, 40.7], [[39.4, 116.8], [39.5, 116.9], [39.4, 117.01]],
+    ] }]] }
+  })
+  assert.deepEqual(result.bounds, { north: 40.7, south: 39.2, east: 117.4, west: 116 })
+  assert.equal(result.rings.length, 2)
+  assert.deepEqual(result.rings[1][0], { latitude: 39.4, longitude: 116.8 })
 })
 
 test('地图封面避开屏幕边缘、控件和其它封面', () => {

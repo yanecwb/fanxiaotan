@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { onLoad, onUnload } from '@dcloudio/uni-app'
-import type { MapData, SearchResult, Shop } from '../../../shared/domain'
+import type { SearchResult, Shop } from '../../../shared/domain'
 import { verificationLabels } from '../../../shared/domain'
 import CreatorAvatar from '../../components/CreatorAvatar.vue'
 import AppButton from '../../components/AppButton.vue'
 import AppSearch from '../../components/AppSearch.vue'
 import { api, errorMessage } from '../../lib/api'
+import { loadCityOverview } from '../../lib/map-overview'
 
 type SearchType = 'shops' | 'bloggers'
 const type = ref<SearchType>('shops')
@@ -77,7 +78,7 @@ function openRequest() {
 
 onLoad(async () => {
   try {
-    const data = await api<MapData>('getMap', { layer: 'cities' })
+    const data = await loadCityOverview()
     cities.value = ['全部城市', ...data.cities.map(({ name }) => name)]
   } catch { /* 全国检索仍可使用 */ }
 })

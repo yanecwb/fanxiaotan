@@ -4,7 +4,7 @@ import { onLoad, onUnload } from '@dcloudio/uni-app'
 import type { Blogger } from '../../../shared/domain'
 import AppSearch from '../../components/AppSearch.vue'
 import CreatorAvatar from '../../components/CreatorAvatar.vue'
-import { applyLocalBloggerOrder, HOME_BLOGGER_COUNT, loadBloggerDirectory, saveLocalBloggerOrder } from '../../lib/blogger-directory'
+import { applyLocalBloggerOrder, getBloggerDirectory, HOME_BLOGGER_COUNT, loadBloggerDirectory, saveLocalBloggerOrder } from '../../lib/blogger-directory'
 
 type TouchPoint = { identifier: number; clientX: number; clientY: number }
 type TouchEvent = { touches: ArrayLike<TouchPoint>; changedTouches: ArrayLike<TouchPoint> }
@@ -20,7 +20,7 @@ type GridBounds = {
 }
 
 const columns = 5
-const bloggers = ref<Blogger[]>([])
+const bloggers = ref(applyLocalBloggerOrder(getBloggerDirectory().bloggers))
 const query = ref('')
 const loading = ref(true)
 const failed = ref(false)
@@ -181,7 +181,7 @@ onUnload(cancelDrag)
 
     <scroll-view id="blogger-scroll" class="directory-scroll" scroll-y enhanced :scroll-top="scrollTarget"
       :show-scrollbar="false" @scroll="onScroll">
-      <view v-if="loading" class="directory-grid" aria-label="正在加载博主">
+      <view v-if="loading && !bloggers.length" class="directory-grid" aria-label="正在加载博主">
         <view v-for="slot in HOME_BLOGGER_COUNT" :key="slot" class="directory-cell">
           <view class="directory-avatar-skeleton skeleton" /><view class="directory-name-skeleton skeleton" />
         </view>

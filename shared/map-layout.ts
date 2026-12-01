@@ -3,7 +3,7 @@ import type { Bounds } from './domain'
 export interface Rectangle { left: number; top: number; right: number; bottom: number }
 export interface Anchor { id: number; x: number; y: number; selected?: boolean }
 export interface CoverPlacement { id: number; offsetX: number; below: boolean }
-export interface Camera { lat: number; lng: number; zoom: number }
+export interface Camera { lat: number; lng: number; zoom: number; fit?: Bounds }
 
 function mercatorLatitude(latitude: number) {
   const limit = 85.05112878
@@ -27,6 +27,23 @@ export function viewportCamera(bounds: Bounds, zoom: number): Camera {
     lng: (bounds.west + bounds.east) / 2,
     zoom,
   }
+}
+
+export function fitMapBounds(bounds: Bounds, size: { width: number; height: number }, minZoom: number, maxZoom: number,
+  current?: { zoom: number; bounds: Bounds }): Camera {
+  const width = bounds.east - bounds.west
+  const height = mercatorLatitude(bounds.north) - mercatorLatitude(bounds.south)
+  const currentWidth = current ? current.bounds.east - current.bounds.west : 0
+  const currentHeight = current ? mercatorLatitude(current.bounds.north) - mercatorLatitude(current.bounds.south) : 0
+  const measured = current && currentWidth > 0 && currentHeight > 0
+  const baseZoom = measured ? current.zoom : 0
+  const baseWidth = measured ? currentWidth : size.width / 256 * 360
+  const baseHeight = measured ? currentHeight : size.height / 256 * 2 * Math.PI
+  const zoom = Math.min(
+    width > 0 ? baseZoom + Math.log2(baseWidth * 0.84 / width) : maxZoom,
+    height > 0 ? baseZoom + Math.log2(baseHeight * 0.78 / height) : maxZoom,
+  )
+  return viewportCamera(bounds, Math.max(minZoom, Math.min(maxZoom, Math.floor(zoom))))
 }
 
 export function cameraFrame(bounds: Bounds, zoom: number, target: Camera) {

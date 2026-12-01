@@ -1,8 +1,9 @@
 const { randomUUID } = require('node:crypto')
 const { fail, text, required, oneOf, number, url, imageLink, day, chinaDate, page, idFor, nameKey, mustFind, contentStates } = require('./validation')
-const { isExternalImage } = require('./media')
+const { isExternalImage, mapCoverKey } = require('./media')
 const { poi } = require('./tencent-location')
 const bili = require('./bilibili')
+const { readyBlogger, readyShop } = require('./public-catalog')
 
 const statuses = {
   shops: contentStates, bloggers: ['active', 'archived'], videos: contentStates,
@@ -16,9 +17,6 @@ const revision = (previous, input) => {
 const price = (value, label) => value == null || value === '' ? undefined : number(value, 0, 100000, label)
 const sortOrder = [['position', 'asc']]
 const createdOrder = [['createdAt', 'desc'], ['_id', 'asc']]
-
-function readyShop(shop) { return shop?.status === 'published' && Boolean(shop.coverImageId) }
-function readyBlogger(blogger) { return blogger?.status === 'active' }
 
 function imageAsset({ media, operator }, uploadId, link, kind, existingId) {
   const externalUrl = imageLink(link)
@@ -477,6 +475,18 @@ const operations = {
     })
   },
   adminPoi: (input, { poiKey }) => poi(input, poiKey),
+  async adminCacheMapCover(input, { repo, media, now }) {
+    const shop = await repo.get('shops', required(input.shopId, 80, '门店编号'))
+    if (!readyShop(shop)) fail('门店尚未发布', 'NOT_FOUND')
+    const image = await repo.get('images', shop.coverImageId)
+    const id = mapCoverKey(image)
+    if (!id || image.thumbFileId !== input.sourceUrl) fail('门店封面已更换或来源不匹配', 'CONFLICT')
+    const existing = await repo.get('settings', id)
+    if (existing?.fileId) return { fileId: existing.fileId }
+    const fileId = await media.storeMapCover(input.base64, id)
+    await repo.put('settings', { id, fileId, updatedAt: now })
+    return { fileId }
+  },
   adminPrepareUpload: (input, { media, operator }) => media.prepare(input, operator),
   adminCompleteUpload: ({ id }, { media, operator }) => media.complete(id, operator),
 }

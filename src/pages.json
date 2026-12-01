@@ -16,10 +16,17 @@
     { "path": "pages/video/index", "style": { "navigationBarTitleText": "探店视频" } },
     { "path": "pages/profile/index", "style": { "navigationBarTitleText": "个人中心" } },
     { "path": "pages/profile/editor", "style": { "navigationBarTitleText": "编辑资料" } },
-    { "path": "pages/submit/index", "style": { "navigationBarTitleText": "信息反馈" } },
-    { "path": "pages/ops/index", "style": { "navigationBarTitleText": "运营管理", "enablePullDownRefresh": true } },
-    { "path": "pages/ops/editor", "style": { "navigationBarTitleText": "运营编辑" } },
-    { "path": "pages/ops/visit", "style": { "navigationBarTitleText": "录入探店" } }
+    { "path": "pages/submit/index", "style": { "navigationBarTitleText": "信息反馈" } }
+  ],
+  "subPackages": [
+    {
+      "root": "pages/ops",
+      "pages": [
+        { "path": "index", "style": { "navigationBarTitleText": "运营管理", "enablePullDownRefresh": true } },
+        { "path": "editor", "style": { "navigationBarTitleText": "运营编辑" } },
+        { "path": "visit", "style": { "navigationBarTitleText": "录入探店" } }
+      ]
+    }
   ],
   "globalStyle": {
     "navigationBarTextStyle": "black",

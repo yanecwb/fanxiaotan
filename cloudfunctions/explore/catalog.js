@@ -1,44 +1,15 @@
 const { randomInt } = require('node:crypto')
 const { fail, text, required, number, page, oneOf, idFor, nameKey, mustFind, chinaDate } = require('./validation')
-const { readyShop, readyBlogger, validOffer } = require('./operations')
-const { isExternalImage } = require('./media')
-const { geocode } = require('./tencent-location')
+const { validOffer } = require('./operations')
+const { available, byId, cityKey, getCityOverview, group, readyBlogger, readyShop, related, shopGraph } = require('./public-catalog')
+const { isExternalImage, mapCoverKey } = require('./media')
+const { districtOutline, geocode } = require('./tencent-location')
 
 const latestShops = [['publishedAt', 'desc'], ['_id', 'asc']]
 const latestVideos = [['publishedAt', 'desc'], ['_id', 'asc']]
 const recent = [['createdAt', 'desc'], ['_id', 'asc']]
-const stable = [['_id', 'asc']]
 const ordered = [['position', 'asc'], ['_id', 'asc']]
-const available = { status: 'published' }
 
-async function all(repo, table, filter, sort = stable) {
-  const result = []
-  for (let offset = 0; ; offset += 80) {
-    const rows = await repo.list(table, filter, { limit: 80, offset, sort })
-    result.push(...rows)
-    if (rows.length < 80) return result
-  }
-}
-
-async function related(repo, table, key, values, filter = {}, sort) {
-  const ids = [...new Set(values.filter(Boolean))]
-  const work = []
-  for (let offset = 0; offset < ids.length; offset += 20) {
-    work.push(all(repo, table, { ...filter, ids: { ...filter.ids, [key]: ids.slice(offset, offset + 20) } }, sort))
-  }
-  return (await Promise.all(work)).flat()
-}
-
-function byId(rows) { return new Map(rows.map((entry) => [entry.id, entry])) }
-function group(rows, key) {
-  const groups = new Map()
-  for (const entry of rows) {
-    const list = groups.get(entry[key]) || []
-    list.push(entry)
-    groups.set(entry[key], list)
-  }
-  return groups
-}
 function publicBlogger({ id, name, platform, bio, avatarFileId }, urls) {
   return { id, name, platform, bio, avatar: urls[avatarFileId] || '' }
 }
@@ -50,50 +21,33 @@ function publicVideo({ id, title, platform, summary, visitDate, bilibili, coverF
     cover: urls[coverFileId] || '', coverFileId: isExternalImage(coverFileId) ? undefined : coverFileId, blogger }
 }
 
-async function shopGraph(repo, shops, bloggerIds = []) {
-  const ready = shops.filter(readyShop)
-  const links = await related(repo, 'links', 'shopId', ready.map(({ id }) => id))
-  const videos = await related(repo, 'videos', '_id', links.map(({ videoId }) => videoId), {
-    match: available, ids: bloggerIds.length ? { bloggerId: bloggerIds } : undefined,
-  })
-  const bloggers = byId((await related(repo, 'bloggers', '_id', videos.map((video) => video.bloggerId), { match: { status: 'active' } })).filter(readyBlogger))
-  const videoById = byId(videos.filter((item) => bloggers.has(item.bloggerId)))
-  const linksByShop = group(links.filter(({ videoId }) => videoById.has(videoId)), 'shopId')
-  return {
-    shops: ready.filter(({ id }) => linksByShop.has(id)), bloggers,
-    videosFor(shopId) {
-      return (linksByShop.get(shopId) || []).map(({ videoId }) => videoById.get(videoId))
-        .sort((a, b) => b.publishedAt.localeCompare(a.publishedAt) || a.id.localeCompare(b.id))
-    },
-  }
-}
-
-async function coverUrls({ repo, media }, shops, extra = []) {
+async function coverUrls({ repo, media }, shops, extra = [], forMap = false) {
   const photos = byId(await related(repo, 'images', '_id', shops.map(({ coverImageId }) => coverImageId)))
-  const urls = await media.urls([...photos.values()].map(({ thumbFileId }) => thumbFileId).concat(extra))
-  const thumbnail = (shop) => photos.get(shop.coverImageId)?.thumbFileId || ''
+  const mapCopies = forMap ? byId(await related(repo, 'settings', '_id', [...photos.values()].map(mapCoverKey))) : new Map()
+  const file = (image) => mapCopies.get(mapCoverKey(image))?.fileId || image?.thumbFileId || ''
+  const urls = await media.urls([...photos.values()].map(file).concat(extra))
+  const thumbnail = (shop) => file(photos.get(shop.coverImageId))
   return { urls, thumbnail, photo: (shop) => urls[thumbnail(shop)] || '' }
 }
 
 async function eligiblePage(repo, collection, filter, sort, paging, filterRows) {
   const results = []
-  const size = 30
+  const size = Math.max(30, paging.limit)
   let offset = paging.offset
   while (offset <= 10000) {
     const rows = await repo.list(collection, filter, { sort, offset, limit: size })
-    const accepted = new Set((await filterRows(rows)).map(({ id }) => id))
+    const accepted = byId(await filterRows(rows))
     for (const row of rows) {
       offset += 1
-      if (!accepted.has(row.id)) continue
-      results.push(row)
+      const eligible = accepted.get(row.id)
+      if (!eligible) continue
+      results.push(eligible)
       if (results.length === paging.limit) return { results, next: offset }
     }
     if (rows.length < size) break
   }
   return { results, next: null }
 }
-
-function cityKey(city) { return (city || '').replace(/市$/, '') }
 
 function mapBloggerIds(input) {
   if (input.bloggerIds === undefined) {
@@ -110,26 +64,7 @@ async function getMap(input, context) {
   const layer = oneOf(input.layer, ['cities', 'shops'], '地图层级')
   const bloggerIds = mapBloggerIds(input)
   const appliedFilter = input.bloggerIds === undefined ? {} : { appliedBloggerIds: bloggerIds }
-  if (layer === 'cities') {
-    const cities = new Map()
-    let total = 0
-    // Stream shop summaries by page. Only relation and video rows for the current batch are read.
-    for (let offset = 0; ; offset += 60) {
-      const rows = await repo.list('shops', { match: available }, { offset, limit: 60, sort: stable })
-      const { shops } = await shopGraph(repo, rows, bloggerIds)
-      for (const shop of shops) {
-        const key = shop.cityCode || cityKey(shop.city)
-        const entry = cities.get(key) || { name: shop.city, cityCode: shop.cityCode, count: 0, lat: 0, lng: 0 }
-        entry.count += 1
-        entry.lat += shop.lat
-        entry.lng += shop.lng
-        cities.set(key, entry)
-        total += 1
-      }
-      if (rows.length < 60) break
-    }
-    return { ...appliedFilter, total, cities: [...cities.values()].map((entry) => ({ ...entry, lat: entry.lat / entry.count, lng: entry.lng / entry.count })), shops: [] }
-  }
+  if (layer === 'cities') return { ...appliedFilter, ...(await getCityOverview(repo, bloggerIds)) }
   if (!input.bounds) return { ...appliedFilter, cities: [], shops: [], total: 0 }
   const { bounds } = input
   const range = {
@@ -137,15 +72,26 @@ async function getMap(input, context) {
     lng: [number(bounds.west, -180, 180, '西边界'), number(bounds.east, -180, 180, '东边界')],
   }
   if (range.lat[0] > range.lat[1] || range.lng[0] > range.lng[1]) return { ...appliedFilter, cities: [], shops: [], total: 0 }
-  const filtered = await eligiblePage(repo, 'shops', { match: available, range }, latestShops, page(input, 60), async (rows) => (await shopGraph(repo, rows, bloggerIds)).shops)
-  const graph = await shopGraph(repo, filtered.results, bloggerIds)
-  const { urls, photo, thumbnail } = await coverUrls(context, graph.shops, [...graph.bloggers.values()].map(({ avatarFileId }) => avatarFileId))
-  const shops = graph.shops.map((shop) => {
-    const authors = new Set(graph.videosFor(shop.id).map(({ bloggerId }) => bloggerId))
+  const selectedCode = text(input.cityCode, 6, '城市编号')
+  const selectedName = cityKey(text(input.city, 30, '城市名称'))
+  const match = selectedCode ? { ...available, cityCode: selectedCode } : available
+  const compact = input.compact === true
+  const filtered = await eligiblePage(repo, 'shops', { match, range }, latestShops, page(input, 60), async (rows) => {
+    const cityRows = selectedName && !selectedCode ? rows.filter((shop) => !shop.cityCode && cityKey(shop.city) === selectedName) : rows
+    const graph = await shopGraph(repo, cityRows, bloggerIds)
+    if (compact) return graph.shops
+    return graph.shops.map((shop) => {
+      const authors = new Set(graph.videosFor(shop.id).map(({ bloggerId }) => bloggerId))
+      return { ...shop, authors: [...authors].map((id) => graph.bloggers.get(id)) }
+    })
+  })
+  const avatars = compact ? [] : filtered.results.flatMap(({ authors }) => authors.map(({ avatarFileId }) => avatarFileId))
+  const { urls, photo, thumbnail } = await coverUrls(context, filtered.results, avatars, true)
+  const shops = filtered.results.map((shop) => {
     const photoFileId = thumbnail(shop)
     return {
       ...publicShop(shop, photo(shop)), photoFileId: isExternalImage(photoFileId) ? undefined : photoFileId,
-      bloggers: [...authors].map((id) => publicBlogger(graph.bloggers.get(id), urls)),
+      bloggers: compact ? [] : shop.authors.map((blogger) => publicBlogger(blogger, urls)),
     }
   })
   return { ...appliedFilter, cities: [], shops, total: shops.length, next: filtered.next }
@@ -168,11 +114,15 @@ async function search(input, context) {
   const { repo } = context
   const result = await eligiblePage(repo, 'shops', {
     match: { ...available, ...(city ? { city } : {}) }, like: { nameKey: query },
-  }, latestShops, page(input), async (rows) => (await shopGraph(repo, rows)).shops)
-  const graph = await shopGraph(repo, result.results)
-  const { photo } = await coverUrls(context, graph.shops)
-  return { next: result.next, results: graph.shops.map((row) => ({
-    ...publicShop(row, photo(row)), count: new Set(graph.videosFor(row.id).map(({ bloggerId }) => bloggerId)).size,
+  }, latestShops, page(input), async (rows) => {
+    const graph = await shopGraph(repo, rows)
+    return graph.shops.map((row) => ({
+      ...row, bloggerCount: new Set(graph.videosFor(row.id).map(({ bloggerId }) => bloggerId)).size,
+    }))
+  })
+  const { photo } = await coverUrls(context, result.results)
+  return { next: result.next, results: result.results.map((row) => ({
+    ...publicShop(row, photo(row)), count: row.bloggerCount,
   })) }
 }
 
@@ -214,10 +164,11 @@ async function getShopDetail(input, context) {
   const row = await repo.get('shops', input.id)
   const graph = await shopGraph(repo, row ? [row] : [])
   const shop = mustFind(graph.shops[0], '门店')
-  const [images, offers, settings] = await Promise.all([
+  const [images, offers, settings, comments] = await Promise.all([
     repo.list('images', { match: { shopId: shop.id } }, { limit: 9, sort: ordered }),
     repo.list('offers', { match: { shopId: shop.id, status: 'active' } }),
     repo.get('settings', 'app'),
+    input.includeComments === true ? approvedComments(repo, shop.id, page({})).catch(() => undefined) : undefined,
   ])
   const videos = graph.videosFor(shop.id).slice(0, 20)
   const urls = await media.urls(images.map(({ fileId }) => fileId).concat(
@@ -226,6 +177,7 @@ async function getShopDetail(input, context) {
   return {
     ...publicShop(shop), phone: shop.phone, hours: shop.hours, verifyTime: shop.verifyTime,
     images: images.map(({ fileId }) => urls[fileId]).filter(Boolean),
+    ...(comments ? { comments } : {}),
     videos: videos.map((video) => publicVideo(video, urls, publicBlogger(graph.bloggers.get(video.bloggerId), urls))),
     offers: settings?.meituan ? offers.filter((offer) => validOffer(offer, now)) : [],
   }
@@ -272,11 +224,14 @@ async function publicBranch(repo, id) {
   return mustFind((await shopGraph(repo, [shop])).shops[0], '门店')
 }
 
+async function approvedComments(repo, shopId, paging) {
+  const rows = await repo.list('comments', { match: { shopId, status: 'approved' } }, { ...paging, limit: paging.limit + 1, sort: recent })
+  return { rows: rows.slice(0, paging.limit).map(({ id, body, createdAt }) => ({ id, body, createdAt })), next: rows.length > paging.limit ? paging.offset + paging.limit : null }
+}
+
 async function listComments(input, { repo }) {
   const shop = await publicBranch(repo, input.shopId)
-  const paging = page(input)
-  const rows = await repo.list('comments', { match: { shopId: shop.id, status: 'approved' } }, { ...paging, limit: paging.limit + 1, sort: recent })
-  return { rows: rows.slice(0, paging.limit).map(({ id, body, createdAt }) => ({ id, body, createdAt })), next: rows.length > paging.limit ? paging.offset + paging.limit : null }
+  return approvedComments(repo, shop.id, page(input))
 }
 
 async function submit(action, input, { repo, actor, now }) {
@@ -311,6 +266,7 @@ async function submit(action, input, { repo, actor, now }) {
 const catalog = {
   getMap, listBloggers, search, recommendations, getShopDetail, getBlogger, getVideo, listComments,
   locateCity: (input, { poiKey }) => geocode(input, poiKey),
+  getCityOutline: (input, { poiKey }) => districtOutline(input, poiKey),
   submitComment: (input, context) => submit('submitComment', input, context),
   submitFeedback: (input, context) => submit('submitFeedback', input, context),
   submitShopRequest: (input, context) => submit('submitShopRequest', input, context),

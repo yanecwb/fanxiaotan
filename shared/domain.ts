@@ -79,6 +79,7 @@ export interface Offer {
 }
 
 export interface ShopDetail extends Shop {
+  comments?: PageResult<Comment>
   phone?: string
   hours?: string
   verifyTime?: string
@@ -88,8 +89,9 @@ export interface ShopDetail extends Shop {
 }
 
 export interface ShopPoint extends Shop { bloggers: Blogger[]; photoFileId?: string }
-export interface CityPoint { name: string; cityCode?: string; count: number; lat: number; lng: number }
+export interface CityPoint { name: string; cityCode?: string; count: number; lat: number; lng: number; shopBounds?: Bounds }
 export interface Bounds { north: number; south: number; east: number; west: number }
+export interface CityOutline { bounds: Bounds; rings: { latitude: number; longitude: number }[][] }
 export interface MapData { total: number; cities: CityPoint[]; shops: ShopPoint[]; next?: number | null; appliedBloggerIds?: string[] }
 export type SearchResult = (Shop | Blogger) & { count?: number }
 

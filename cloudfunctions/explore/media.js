@@ -1,11 +1,13 @@
 const { randomUUID } = require('node:crypto')
 const { get } = require('node:https')
-const { AppError, fail, oneOf, mustFind } = require('./validation')
+const { AppError, fail, oneOf, mustFind, idFor } = require('./validation')
 
 const kinds = ['shop', 'thumb', 'video', 'avatar']
 const imageLimit = 5 * 1024 * 1024
 const profileAvatarLimit = 256 * 1024
 const profileAvatarDirectory = 'fanxao-profile-avatars/'
+const mapCoverOrigin = 'https://pub-fa234d73b115449b81ada5c631af54af.r2.dev'
+const mapCoverLimit = 512 * 1024
 const pngHeader = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
 const storedImage = /^cloud:\/\/([a-z0-9-]+)\.([a-z0-9-]+)\/((?:fanxao-media\/(?:shop|thumb|video|avatar)\/|fanxao-profile-avatars\/)[a-f0-9-]{36}\.(?:jpg|png|webp))$/
 const isExternalImage = (reference) => typeof reference === 'string' && /^https:\/\//i.test(reference)
@@ -47,6 +49,18 @@ function validHeader(header) {
     (header.toString('ascii', 0, 4) === 'RIFF' && header.toString('ascii', 8, 12) === 'WEBP')
 }
 
+function isMapCoverLink(value) {
+  if (!isExternalImage(value)) return false
+  try {
+    const url = new URL(value)
+    return url.origin === mapCoverOrigin && !url.username && !url.password
+  } catch { return false }
+}
+
+function mapCoverKey(image) {
+  if (image && isMapCoverLink(image.thumbFileId)) return idFor('map-cover', image.id, image.thumbFileId)
+}
+
 function inspectImage(url, requestImage) {
   if (!url) return Promise.resolve(false)
   return new Promise((resolve, reject) => {
@@ -82,6 +96,17 @@ function inspectImage(url, requestImage) {
 
 function createMedia(storage, repo, requestImage = get, signOrigin = () => '') {
   return {
+    async storeMapCover(encoded, cacheId) {
+      const invalid = '请选择不超过 512 KB 的 JPG、PNG 或 WebP 缩略图'
+      if (typeof encoded !== 'string' || encoded.length > Math.ceil(mapCoverLimit / 3) * 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) fail(invalid)
+      const buffer = Buffer.from(encoded, 'base64')
+      if (buffer.length < 12 || buffer.length > mapCoverLimit || !validHeader(buffer)) fail(invalid)
+      const extension = buffer[0] === 255 ? 'jpg' : buffer[0] === 137 ? 'png' : 'webp'
+      const filename = cacheId.slice(0, 32).replace(/^(........)(....)(....)(....)(............)$/, '$1-$2-$3-$4-$5')
+      const { fileID } = await storage.uploadFile({ cloudPath: 'fanxao-media/thumb/' + filename + '.' + extension, fileContent: buffer })
+      if (!fileID) fail('地图封面暂时无法写入云存储', 'UNAVAILABLE')
+      return fileID
+    },
     async storeProfileAvatar(encoded) {
       const maxLength = Math.ceil(profileAvatarLimit / 3) * 4
       const invalidImage = '请选择不超过 256 KB 的 JPG、PNG 或 WebP 头像'
@@ -165,4 +190,4 @@ function createMedia(storage, repo, requestImage = get, signOrigin = () => '') {
   }
 }
 
-module.exports = { createMedia, createOriginSigner, isExternalImage }
+module.exports = { createMedia, createOriginSigner, isExternalImage, mapCoverKey }

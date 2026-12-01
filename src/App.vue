@@ -1,5 +1,12 @@
 <script setup lang="ts">
+import { onLaunch } from '@dcloudio/uni-app'
+import { readCitySnapshot } from './lib/map-overview-prefetch'
 import './styles.css'
+
+onLaunch((options) => {
+  const path = options?.path
+  if (!path || path === 'pages/map/index') void readCitySnapshot()
+})
 </script>
 
 <style lang="scss">

@@ -45,6 +45,52 @@ async function geocode(input, key) {
   return { city, cityCode: cityCodeFor(data.result?.ad_info?.adcode) }
 }
 
+function outlineRing(ring, center) {
+  if (!Array.isArray(ring)) return []
+  const pairs = Array.isArray(ring[0]) ? ring : Array.from({ length: Math.floor(ring.length / 2) }, (_, index) => ring.slice(index * 2, index * 2 + 2))
+  if (!pairs.length || pairs.some(([a, b]) => !Number.isFinite(a) || !Number.isFinite(b))) return []
+  const [first, second] = pairs[0]
+  const latitudeFirst = Math.abs(first - center.lat) + Math.abs(second - center.lng) < Math.abs(second - center.lat) + Math.abs(first - center.lng)
+  const points = pairs.map(([a, b]) => latitudeFirst ? { latitude: a, longitude: b } : { latitude: b, longitude: a })
+  return points.every(({ latitude, longitude }) => Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180) ? points : []
+}
+
+async function districtOutline(input, key, request = requestMap) {
+  if (!key?.trim()) return null
+  const cityCode = text(input.cityCode, 6, '城市编号')
+  const name = text(input.name, 30, '城市名称')
+  const find = (keyword, includePolygon = false) => {
+    const query = new URLSearchParams({ key: key.trim(), keyword })
+    if (includePolygon) query.set('get_polygon', '1')
+    return request('https://apis.map.qq.com/ws/district/v1/search?' + query)
+  }
+  const municipalities = /^(11|12|31|50)\d{4}$/
+  let code = /^\d{6}$/.test(cityCode) ? cityCode.replace(municipalities, (_, province) => province + '0000') : ''
+  if (!code && name) {
+    const result = await find(name)
+    const normalized = name.replace(/市$/, '')
+    if (result.status === 0) code = String(result.result?.[0]?.find((item) =>
+      [item.name, item.fullname?.replace(/市$/, '')].includes(normalized))?.id || '')
+  }
+  if (!/^\d{6}$/.test(code || '')) return null
+  const result = await find(code, true)
+  if (result.status !== 0) return null
+  const district = result.result?.[0]?.find((item) => String(item.id) === code)
+  if (!Array.isArray(district?.polygon) || !Number.isFinite(district.location?.lat) || !Number.isFinite(district.location?.lng)) return null
+  const rings = district.polygon.map((ring) => outlineRing(ring, district.location)).filter((ring) => ring.length >= 3)
+  if (!rings.length) return null
+  const bounds = { north: -90, south: 90, east: -180, west: 180 }
+  for (const ring of rings) {
+    for (const { latitude, longitude } of ring) {
+      bounds.north = Math.max(bounds.north, latitude)
+      bounds.south = Math.min(bounds.south, latitude)
+      bounds.east = Math.max(bounds.east, longitude)
+      bounds.west = Math.min(bounds.west, longitude)
+    }
+  }
+  return { bounds, rings }
+}
+
 async function poi(input, key, request = requestMap) {
   const keyword = required(input.keyword, 96, '店名')
   if (Buffer.byteLength(keyword, 'utf8') > 96) fail('店名搜索词太长，请缩短后重试')
@@ -82,4 +128,4 @@ async function poi(input, key, request = requestMap) {
   return { rows, cities, next }
 }
 
-module.exports = { geocode, poi }
+module.exports = { districtOutline, geocode, poi }
