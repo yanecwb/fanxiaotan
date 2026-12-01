@@ -3,10 +3,16 @@ import { ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import UserAvatar from '../../components/UserAvatar.vue'
 import { errorMessage } from '../../lib/api'
-import { loadMyProfile, myProfile } from '../../lib/user-profile'
+import { readProfileAvatar } from '../../lib/media'
+import { loadMyProfile, myProfile, saveMyProfile } from '../../lib/user-profile'
 
 const loading = ref(!myProfile.value)
 const error = ref('')
+const saving = ref<'avatar' | 'nickname'>()
+const saveError = ref('')
+const avatarPreview = ref('')
+const editingNickname = ref(false)
+const nicknameDraft = ref<string>()
 const shortcuts = [
   { label: '收藏夹', icon: 'bookmark', tone: 'wine', color: '#FFFEFA' },
   { label: '我的打卡', icon: 'map', tone: 'rose', color: '#73151D' },
@@ -22,8 +28,62 @@ async function load() {
   finally { loading.value = false }
 }
 
-function openEditor() {
-  wx.navigateTo({ url: '/pages/profile/editor' })
+async function updateAvatar(path: string | null) {
+  if (!myProfile.value || saving.value) return
+  saving.value = 'avatar'
+  saveError.value = ''
+  avatarPreview.value = path ?? ''
+  try {
+    await saveMyProfile({ avatarBase64: path ? await readProfileAvatar(path) : null })
+    wx.showToast({ title: path ? '头像已更新' : '已恢复默认头像', icon: 'success' })
+  } catch (failure) { saveError.value = errorMessage(failure) }
+  finally {
+    avatarPreview.value = ''
+    saving.value = undefined
+  }
+}
+
+function chooseAvatar({ detail }: { detail: { avatarUrl?: string } }) {
+  if (detail.avatarUrl) void updateAvatar(detail.avatarUrl)
+}
+
+function resetAvatar() {
+  if (!myProfile.value?.hasAvatar || saving.value) return
+  wx.showActionSheet({
+    itemList: ['恢复默认头像'],
+    success: ({ tapIndex }) => { if (tapIndex === 0) void updateAvatar(null) },
+  })
+}
+
+function changeNickname(event: Event) {
+  nicknameDraft.value = (event as CustomEvent<{ value: string }>).detail.value
+  saveError.value = ''
+}
+
+function closeNickname() {
+  editingNickname.value = false
+  nicknameDraft.value = undefined
+  saveError.value = ''
+}
+
+async function submitNickname(event: Event) {
+  const current = myProfile.value
+  if (!current || saving.value) return
+  const nickname = (event as CustomEvent<{ value?: { nickname?: string } }>).detail?.value?.nickname?.trim()
+  if (nickname == null || (!nickname && (nicknameDraft.value ?? current.nickname).trim())) {
+    nicknameDraft.value = undefined
+    saveError.value = '请重新填写昵称'
+    return
+  }
+  if (nickname === current.nickname) { closeNickname(); return }
+  saving.value = 'nickname'
+  saveError.value = ''
+  try {
+    await saveMyProfile({ nickname })
+    closeNickname()
+    wx.showToast({ title: '昵称已保存', icon: 'success' })
+  } catch (failure) { saveError.value = errorMessage(failure) }
+  finally { saving.value = undefined }
 }
 
 function openPrivacy() {
@@ -49,7 +109,12 @@ onShow(() => { if (!error.value) void load() })
         <view class="identity-row">
           <view class="avatar-frame">
             <view v-if="loading" class="avatar-placeholder skeleton" />
-            <UserAvatar v-else :src="myProfile?.avatar" />
+            <button v-else-if="myProfile" class="avatar-picker" open-type="chooseAvatar" aria-label="更换头像"
+              :disabled="!!saving" @chooseavatar="chooseAvatar" @longpress="resetAvatar">
+              <UserAvatar :src="avatarPreview || myProfile.avatar" />
+              <text v-if="saving === 'avatar'" class="avatar-saving">保存中</text>
+            </button>
+            <UserAvatar v-else />
           </view>
           <view class="account-counts">
             <view v-for="label in ['关注', '粉丝']" :key="label" class="account-count">
@@ -57,10 +122,6 @@ onShow(() => { if (!error.value) void load() })
               <text class="count-label">{{ label }}</text>
             </view>
           </view>
-          <button v-if="myProfile" class="edit-button" @click="openEditor">
-            <up-icon name="edit-pen" size="14" color="#FFFEFA" />
-            <text>编辑</text>
-          </button>
         </view>
         <view class="identity-copy">
           <template v-if="loading">
@@ -70,10 +131,19 @@ onShow(() => { if (!error.value) void load() })
             <text>{{ error }}</text>
             <button class="profile-retry" @click="load">重新加载</button>
           </view>
-          <template v-else>
-            <text class="profile-name">{{ myProfile?.nickname || '微信用户' }}</text>
+          <form v-else @submit="submitNickname">
+            <view class="nickname-row" :class="{ editing: editingNickname }">
+              <input class="profile-nickname" name="nickname" type="nickname" maxlength="24" aria-label="编辑昵称"
+                :value="nicknameDraft ?? myProfile?.nickname ?? ''" placeholder="微信用户" placeholder-class="nickname-placeholder"
+                :disabled="!!saving" @focus="editingNickname = true" @input="changeNickname" />
+              <view v-if="editingNickname" class="nickname-actions">
+                <button class="nickname-cancel" :disabled="!!saving" @click="closeNickname">取消</button>
+                <button class="nickname-save" form-type="submit" :disabled="!!saving">{{ saving === 'nickname' ? '保存中' : '保存' }}</button>
+              </view>
+            </view>
             <text class="profile-intro">还没有填写简介</text>
-          </template>
+          </form>
+          <text v-if="saveError" class="save-error">{{ saveError }}</text>
         </view>
       </view>
 
@@ -120,14 +190,23 @@ onShow(() => { if (!error.value) void load() })
 .profile-identity { padding: 0 9rpx 24rpx; }
 .identity-row { display: flex; align-items: center; min-height: 112rpx; gap: 22rpx; }
 .avatar-frame { flex: none; margin-top: -82rpx; padding: 5rpx; border-radius: 50%; background: var(--surface); box-shadow: 0 6rpx 18rpx rgba(70, 18, 24, .13); }
+.avatar-picker, .avatar-picker[disabled] { position: relative; padding: 0; border-radius: 50%; background: transparent; overflow: hidden; }
+.avatar-saving { position: absolute; right: 0; bottom: 0; left: 0; padding: 5rpx 0 11rpx; background: rgba(65, 14, 19, .7); color: #fffefa; font-size: 20rpx; line-height: 1.3; }
 .account-counts { display: flex; flex: 1; justify-content: space-around; min-width: 0; gap: 12rpx; }
 .account-count, .visit-stat { display: flex; flex-direction: column; align-items: center; gap: 6rpx; }
 .count-number { color: var(--ink); font-size: 37rpx; line-height: 1.1; font-weight: 780; font-variant-numeric: tabular-nums; }
 .count-label { color: #73635F; font-size: 24rpx; line-height: 1.35; white-space: nowrap; }
-.edit-button { flex: none; display: flex; align-items: center; justify-content: center; min-width: 126rpx; height: 62rpx; padding: 0 20rpx; gap: 8rpx; border-radius: 36rpx; background: var(--brand); color: #fffefa; font-size: 26rpx; font-weight: 680; }
-.edit-button.button-hover { background: #561016; }
 .identity-copy { min-height: 92rpx; margin-top: 11rpx; }
-.profile-name { display: block; font-size: 40rpx; line-height: 1.28; font-weight: 780; overflow-wrap: anywhere; }
+.nickname-row { display: flex; align-items: center; gap: 12rpx; min-height: 56rpx; box-sizing: border-box; }
+.nickname-row.editing { padding: 4rpx 6rpx 4rpx 12rpx; border-radius: 14rpx; background: #F7EFEB; }
+.profile-nickname { flex: 1; min-width: 0; height: 56rpx; color: var(--ink); font-size: 40rpx; font-weight: 780; }
+.nickname-placeholder { color: var(--ink); }
+.nickname-actions { display: flex; flex: none; gap: 8rpx; }
+.nickname-actions button { min-height: 45rpx; box-sizing: border-box; padding: 0 15rpx; border-radius: 22rpx; font-size: 23rpx; line-height: 45rpx; white-space: nowrap; }
+.nickname-cancel { background: transparent; color: var(--muted); }
+.nickname-save { background: var(--brand); color: #fffefa; }
+.nickname-save[disabled] { background: #E8C9CB; color: var(--brand); }
+.save-error { display: block; margin-top: 10rpx; color: #8C4C52; font-size: 25rpx; }
 .profile-intro { display: block; margin-top: 9rpx; color: #7D6D68; font-size: 25rpx; line-height: 1.4; }
 .profile-error { display: flex; flex-wrap: wrap; align-items: center; gap: 12rpx; font-size: 25rpx; color: #8C4C52; }
 .profile-retry { min-height: 46rpx; padding: 0 17rpx; border-radius: 24rpx; background: var(--brand-soft); color: var(--brand); font-size: 24rpx; }

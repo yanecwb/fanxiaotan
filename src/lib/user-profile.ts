@@ -22,7 +22,7 @@ export async function loadMyProfile(maxAge = 0) {
   return pending
 }
 
-export type ProfileChanges = { nickname?: string; avatarBase64?: string | null; avatarLink?: string }
+type ProfileChanges = { nickname?: string; avatarBase64?: string | null }
 
 export async function saveMyProfile(changes: ProfileChanges) {
   setProfile(await api<UserProfile>('saveMyProfile', changes))

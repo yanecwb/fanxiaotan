@@ -526,13 +526,14 @@ test('个人资料按调用者隔离，改名保留头像，替换或恢复默�
   const updated = await profiles.saveMyProfile({ avatarBase64 }, context)
   assert.notEqual(updated.avatar, saved.avatar)
   assert.equal(files.has(firstFileId), false)
-  const avatarLink = 'https://images.example/my-avatar.png'
-  await assert.rejects(profiles.saveMyProfile({ avatarLink: 'http://images.example/my-avatar.png' }, context), /HTTPS/)
-  assert.deepEqual(await profiles.saveMyProfile({ avatarLink }, context), { nickname: '饭小探', avatar: avatarLink, hasAvatar: true })
-  assert.equal(files.size, 0)
-  assert.deepEqual(await profiles.getMyProfile({}, context), { nickname: '饭小探', avatar: avatarLink, hasAvatar: true })
+  await assert.rejects(profiles.saveMyProfile({ avatarLink: 'https://images.example/my-avatar.png' }, context), /外部链接/)
+  assert.deepEqual(await profiles.getMyProfile({}, context), updated)
+  assert.equal(files.size, 1)
   assert.deepEqual(await profiles.saveMyProfile({ avatarBase64: null }, context), { ...empty, nickname: '饭小探' })
   assert.equal(files.size, 0)
+  const [legacy] = await context.repo.list('profiles')
+  await context.repo.put('profiles', { ...legacy, avatarFileId: 'https://images.example/legacy.png' })
+  assert.deepEqual(await profiles.getMyProfile({}, context), { ...empty, nickname: '饭小探' })
 })
 
 test('聚焦门店时先移动中心，再保持目标居中放大', () => {

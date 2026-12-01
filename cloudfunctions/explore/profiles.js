@@ -1,11 +1,12 @@
-const { fail, idFor, text, imageLink } = require('./validation')
+const { fail, idFor, text } = require('./validation')
 
 async function displayProfile(row, media) {
   const fileId = row?.avatarFileId
+  const hasAvatar = typeof fileId === 'string' && fileId.startsWith('cloud://')
   return {
     nickname: row?.nickname ?? '',
-    avatar: fileId ? (await media.urls([fileId]))[fileId] || '' : '',
-    hasAvatar: Boolean(fileId),
+    avatar: hasAvatar ? (await media.urls([fileId]))[fileId] || '' : '',
+    hasAvatar,
   }
 }
 
@@ -15,16 +16,11 @@ async function getMyProfile(_, { actor, repo, media }) {
 
 async function saveMyProfile(input, { actor, repo, media, now }) {
   const hasNickname = Object.hasOwn(input, 'nickname')
-  const hasUpload = Object.hasOwn(input, 'avatarBase64')
-  const hasLink = Object.hasOwn(input, 'avatarLink')
-  if (hasUpload && hasLink) fail('请选择上传头像或使用图片链接')
-  const hasAvatar = hasUpload || hasLink
+  const hasAvatar = Object.hasOwn(input, 'avatarBase64')
+  if (Object.hasOwn(input, 'avatarLink')) fail('头像不支持使用外部链接，请直接选择图片')
   if (!hasNickname && !hasAvatar) fail('请修改昵称或头像后保存')
   const nickname = hasNickname ? text(input.nickname, 24, '昵称') : undefined
-  let avatarFileId = ''
-  if (hasLink) avatarFileId = imageLink(input.avatarLink)
-  else if (hasUpload && input.avatarBase64 !== null) avatarFileId = await media.storeProfileAvatar(input.avatarBase64)
-  if (hasLink && !avatarFileId) fail('请填写头像链接')
+  const avatarFileId = hasAvatar && input.avatarBase64 !== null ? await media.storeProfileAvatar(input.avatarBase64) : ''
   const id = idFor(actor)
   const { row, replacedAvatar } = await repo.transaction(async (tx) => {
     const current = await tx.get('profiles', id)
