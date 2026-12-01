@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 
-const props = withDefaults(defineProps<{ src?: string; size?: 'header' | 'small' | 'large' }>(), { size: 'large' })
-const iconSizes = { header: 21, small: '48rpx', large: '62rpx' }
+const props = withDefaults(defineProps<{ src?: string; size?: 'small' | 'large' }>(), { size: 'large' })
+const iconSizes = { small: '48rpx', large: '68rpx' }
 const failed = ref(false)
 watch(() => props.src, () => { failed.value = false })
 </script>
@@ -15,8 +15,7 @@ watch(() => props.src, () => { failed.value = false })
 </template>
 
 <style scoped>
-.user-avatar { display: grid; place-items: center; flex: none; width: 144rpx; height: 144rpx; border-radius: 50%; background: var(--brand-soft); overflow: hidden; }
-.user-avatar.header { width: 62rpx; height: 62rpx; }
+.user-avatar { display: grid; place-items: center; flex: none; width: 168rpx; height: 168rpx; border-radius: 50%; background: var(--brand-soft); overflow: hidden; }
 .user-avatar.small { width: 112rpx; height: 112rpx; }
 .user-avatar image { width: 100%; height: 100%; }
 </style>

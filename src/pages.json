@@ -14,10 +14,20 @@
     { "path": "pages/shop/index", "style": { "navigationBarTitleText": "门店详情" } },
     { "path": "pages/blogger/index", "style": { "navigationBarTitleText": "探店博主" } },
     { "path": "pages/video/index", "style": { "navigationBarTitleText": "探店视频" } },
-    { "path": "pages/profile/index", "style": { "navigationBarTitleText": "个人中心" } },
+    { "path": "pages/profile/index", "style": { "navigationStyle": "custom", "navigationBarTitleText": "我的", "navigationBarTextStyle": "white", "backgroundColorTop": "#73151D" } },
     { "path": "pages/profile/editor", "style": { "navigationBarTitleText": "编辑资料" } },
     { "path": "pages/submit/index", "style": { "navigationBarTitleText": "信息反馈" } }
   ],
+  "tabBar": {
+    "color": "#756B67",
+    "selectedColor": "#73151D",
+    "backgroundColor": "#FFFEFA",
+    "borderStyle": "black",
+    "list": [
+      { "pagePath": "pages/map/index", "text": "探店", "iconPath": "static/tabbar/explore-normal.png", "selectedIconPath": "static/tabbar/explore-selected.png" },
+      { "pagePath": "pages/profile/index", "text": "我的", "iconPath": "static/tabbar/profile-normal.png", "selectedIconPath": "static/tabbar/profile-selected.png" }
+    ]
+  },
   "subPackages": [
     {
       "root": "pages/ops",

@@ -51,9 +51,11 @@ function resetAvatar() {
   saveError.value = ''
 }
 
-function cancel() {
-  if (!saving.value) wx.navigateBack({ delta: 1 })
+function returnToProfile() {
+  wx.navigateBack({ delta: 1, fail: () => wx.switchTab({ url: '/pages/profile/index' }) })
 }
+
+function cancel() { if (!saving.value) returnToProfile() }
 
 function changeNickname(event: Event) {
   nickname.value = (event as CustomEvent<{ value: string }>).detail.value
@@ -82,7 +84,7 @@ async function save(event: Event) {
     else if (avatarChange.kind === 'remove') changes.avatarBase64 = null
     await saveMyProfile(changes)
     if (active) {
-      wx.navigateBack({ delta: 1, fail: () => wx.redirectTo({ url: '/pages/profile/index' }) })
+      returnToProfile()
       wx.showToast({ title: '资料已保存', icon: 'success' })
     }
   } catch (failure) {

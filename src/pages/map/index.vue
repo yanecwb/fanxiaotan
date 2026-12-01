@@ -6,13 +6,11 @@ import type { GeoPoint } from '../../../shared/geo-distance'
 import type { Camera } from '../../../shared/map-layout'
 import CreatorAvatar from '../../components/CreatorAvatar.vue'
 import MapSurface, { type Pin } from '../../components/MapSurface.vue'
-import UserAvatar from '../../components/UserAvatar.vue'
 import { api, errorMessage } from '../../lib/api'
 import { applyLocalBloggerOrder, getBloggerDirectory, HOME_BLOGGER_COUNT, loadBloggerDirectory } from '../../lib/blogger-directory'
 import { sectionRevision } from '../../lib/content-revisions'
 import { headerPadding } from '../../lib/layout'
 import { loadCityOverview } from '../../lib/map-overview'
-import { loadMyProfile, myProfile } from '../../lib/user-profile'
 
 const national = { lat: 34, lng: 110, zoom: 4 }
 const imageRefreshInterval = 10 * 60 * 1000
@@ -50,8 +48,6 @@ const userPosition = shallowRef<GeoPoint | null>()
 const error = ref('')
 const selectedPinId = ref<number>()
 const padding = headerPadding()
-const capsule = wx.getMenuButtonBoundingClientRect()
-const headerRight = Math.max(96, wx.getWindowInfo().windowWidth - capsule.left + 8)
 let viewport: Bounds | undefined
 let viewportMoving = false
 let mapRequest = 0
@@ -310,7 +306,6 @@ function openShopsAtPin(shops: ShopPoint[], start = 0) {
 }
 function openSearch() { wx.navigateTo({ url: '/pages/search/index' }) }
 function openBloggers() { wx.navigateTo({ url: '/pages/bloggers/index' }) }
-function openProfile() { wx.navigateTo({ url: '/pages/profile/index' }) }
 async function openOperations() {
   if (checkingAccess) return
   checkingAccess = true
@@ -471,7 +466,6 @@ onLoad((query) => {
   })
 })
 onShow(() => {
-  void loadMyProfile(imageRefreshInterval).catch(() => { /* The profile button keeps its default icon. */ })
   showHomeCreators()
   const revision = publicRevision()
   const bloggerRevision = sectionRevision('bloggers')
@@ -503,11 +497,8 @@ onUnload(() => {
 <template>
   <view class="explore-screen" :style="{ paddingTop: padding }">
     <view class="explore-header">
-      <view class="headline" :style="{ paddingRight: headerRight + 'px' }">
+      <view class="headline">
         <button class="wordmark" @click="openOperations"><image class="brand-pin" src="/static/map2-fill.png" />饭小探</button>
-        <button class="profile-icon" aria-label="用户中心" @click="openProfile">
-          <UserAvatar :src="myProfile?.avatar" size="header" />
-        </button>
       </view>
       <up-search placeholder="搜索店名或博主" disabled :show-action="false" height="74rpx" shape="square"
         bg-color="#fffefa" border-color="#dde3d8" search-icon-color="#81575D" @click="openSearch" />
@@ -573,12 +564,11 @@ onUnload(() => {
 </template>
 
 <style scoped>
-.explore-screen { background: var(--paper); min-height: 100vh; padding-bottom: calc(34rpx + env(safe-area-inset-bottom)); box-sizing: border-box; }
+.explore-screen { background: var(--paper); min-height: 100vh; padding-bottom: 34rpx; box-sizing: border-box; }
 .explore-header { padding: 10rpx 26rpx 17rpx; }
-.headline { display: flex; justify-content: space-between; align-items: center; gap: 14rpx; min-height: 71rpx; margin: 0 1rpx 11rpx; }
+.headline { display: flex; align-items: center; min-height: 71rpx; margin: 0 1rpx 11rpx; }
 .wordmark { padding: 0; background: transparent; display: flex; align-items: center; gap: 14rpx; color: var(--ink); font-size: 36rpx; font-weight: 820; line-height: initial; white-space: nowrap; }
 .brand-pin { width: 60rpx; height: 60rpx; }
-.profile-icon { display: flex; align-items: center; justify-content: center; width: 62rpx; height: 62rpx; flex: none; padding: 0; border-radius: 50%; background: transparent; }
 .map-frame { position: relative; background: #dfe7d7; }
 .map-error { position: absolute; top: 12rpx; left: 20rpx; right: 20rpx; padding: 14rpx; border-radius: 12rpx; background-color: #fff1e8; color: #742d19; font-size: 24rpx; }
 .empty-map { padding: 14rpx 26rpx; color: var(--muted); font-size: 24rpx; }

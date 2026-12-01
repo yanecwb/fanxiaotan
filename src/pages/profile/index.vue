@@ -1,19 +1,24 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { onLoad } from '@dcloudio/uni-app'
-import AppButton from '../../components/AppButton.vue'
+import { onShow } from '@dcloudio/uni-app'
 import UserAvatar from '../../components/UserAvatar.vue'
 import { errorMessage } from '../../lib/api'
 import { loadMyProfile, myProfile } from '../../lib/user-profile'
 
 const loading = ref(!myProfile.value)
 const error = ref('')
+const shortcuts = [
+  { label: '收藏夹', icon: 'bookmark', tone: 'wine', color: '#FFFEFA' },
+  { label: '我的打卡', icon: 'map', tone: 'rose', color: '#73151D' },
+  { label: '我的反馈', icon: 'chat', tone: 'amber', color: '#795020' },
+]
+const visitStats = ['想去门店', '已探门店', '门店评论', '收录申请']
 
 async function load() {
   loading.value = !myProfile.value
   error.value = ''
   try { await loadMyProfile(10 * 60 * 1000) }
-  catch (failure) { error.value = errorMessage(failure) }
+  catch (failure) { if (!myProfile.value) error.value = errorMessage(failure) }
   finally { loading.value = false }
 }
 
@@ -31,39 +36,119 @@ function openPrivacy() {
   }
 }
 
-onLoad(load)
+onShow(() => { if (!error.value) void load() })
 </script>
 
 <template>
-  <view class="content-shell profile-screen">
-    <view class="profile-card">
-      <template v-if="loading">
-        <view class="avatar-placeholder skeleton" />
-        <view class="name-placeholder skeleton" />
-      </template>
-      <template v-else-if="error">
-        <text class="profile-error">{{ error }}</text>
-        <AppButton variant="secondary" size="small" @click="load">重新加载</AppButton>
-      </template>
-      <template v-else>
-        <UserAvatar :src="myProfile?.avatar" />
-        <text class="profile-name">{{ myProfile?.nickname || '微信用户' }}</text>
-        <AppButton size="small" icon="edit-pen" @click="openEditor">编辑资料</AppButton>
-      </template>
+  <view class="profile-screen">
+    <view class="profile-banner" aria-hidden="true">
+      <image class="banner-art" src="/static/profile-table.jpg" mode="aspectFill" />
     </view>
-    <view class="privacy-card">
-      <up-cell title="隐私保护指引" icon="lock" is-link :border="false" @click="openPrivacy" />
+    <view class="profile-body">
+      <view class="profile-identity">
+        <view class="identity-row">
+          <view class="avatar-frame">
+            <view v-if="loading" class="avatar-placeholder skeleton" />
+            <UserAvatar v-else :src="myProfile?.avatar" />
+          </view>
+          <view class="account-counts">
+            <view v-for="label in ['关注', '粉丝']" :key="label" class="account-count">
+              <text class="count-number">0</text>
+              <text class="count-label">{{ label }}</text>
+            </view>
+          </view>
+          <button v-if="myProfile" class="edit-button" @click="openEditor">
+            <up-icon name="edit-pen" size="14" color="#FFFEFA" />
+            <text>编辑</text>
+          </button>
+        </view>
+        <view class="identity-copy">
+          <template v-if="loading">
+            <view class="name-placeholder skeleton" aria-label="正在加载资料" />
+          </template>
+          <view v-else-if="error" class="profile-error">
+            <text>{{ error }}</text>
+            <button class="profile-retry" @click="load">重新加载</button>
+          </view>
+          <template v-else>
+            <text class="profile-name">{{ myProfile?.nickname || '微信用户' }}</text>
+            <text class="profile-intro">还没有填写简介</text>
+          </template>
+        </view>
+      </view>
+
+      <view class="profile-shortcuts">
+        <view v-for="item in shortcuts" :key="item.label" class="profile-shortcut">
+          <view class="shortcut-icon" :class="item.tone">
+            <up-icon :name="item.icon" size="22" :color="item.color" />
+          </view>
+          <text>{{ item.label }}</text>
+        </view>
+      </view>
+
+      <view class="visits-card">
+        <text class="profile-section-title">我的探店</text>
+        <view class="visits-stats">
+          <view v-for="label in visitStats" :key="label" class="visit-stat">
+            <text class="count-number">0</text>
+            <text class="count-label">{{ label }}</text>
+          </view>
+        </view>
+        <button class="privacy-row" @click="openPrivacy">
+          <up-icon name="lock" size="17" color="#73151D" />
+          <text>隐私保护指引</text>
+          <up-icon name="arrow-right" size="12" color="#826B68" />
+        </button>
+      </view>
+
+      <view class="footprint-section">
+        <text class="profile-section-title">我的足迹</text>
+        <view class="footprint-empty">
+          <view class="footprint-icon"><up-icon name="map" size="28" color="#8C4C52" /></view>
+          <text>暂无探店足迹</text>
+        </view>
+      </view>
     </view>
   </view>
 </template>
 
 <style scoped>
-.profile-screen { padding: 16rpx 28rpx calc(32rpx + env(safe-area-inset-bottom)); }
-.profile-card, .privacy-card { border: 1px solid var(--line); border-radius: 32rpx; background: var(--surface); }
-.profile-card { display: flex; flex-direction: column; align-items: center; min-height: 330rpx; justify-content: center; gap: 22rpx; padding: 36rpx 28rpx; box-sizing: border-box; }
-.profile-name { max-width: 100%; font-size: 40rpx; line-height: 1.3; font-weight: 720; overflow-wrap: anywhere; text-align: center; }
-.profile-error { color: var(--muted); font-size: 26rpx; text-align: center; }
-.avatar-placeholder { width: 144rpx; height: 144rpx; border-radius: 50%; }
-.name-placeholder { width: 136rpx; height: 26rpx; border-radius: 13rpx; }
-.privacy-card { margin-top: 20rpx; }
+.profile-screen { min-height: 100vh; background: var(--paper); }
+.profile-banner { position: relative; height: 350rpx; overflow: hidden; background: #591219; }
+.banner-art { display: block; width: 100%; height: 100%; }
+.profile-body { position: relative; margin-top: -32rpx; padding: 0 24rpx 34rpx; border-radius: 38rpx 38rpx 0 0; background: var(--paper); }
+.profile-identity { padding: 0 9rpx 24rpx; }
+.identity-row { display: flex; align-items: center; min-height: 112rpx; gap: 22rpx; }
+.avatar-frame { flex: none; margin-top: -82rpx; padding: 5rpx; border-radius: 50%; background: var(--surface); box-shadow: 0 6rpx 18rpx rgba(70, 18, 24, .13); }
+.account-counts { display: flex; flex: 1; justify-content: space-around; min-width: 0; gap: 12rpx; }
+.account-count, .visit-stat { display: flex; flex-direction: column; align-items: center; gap: 6rpx; }
+.count-number { color: var(--ink); font-size: 37rpx; line-height: 1.1; font-weight: 780; font-variant-numeric: tabular-nums; }
+.count-label { color: #73635F; font-size: 24rpx; line-height: 1.35; white-space: nowrap; }
+.edit-button { flex: none; display: flex; align-items: center; justify-content: center; min-width: 126rpx; height: 62rpx; padding: 0 20rpx; gap: 8rpx; border-radius: 36rpx; background: var(--brand); color: #fffefa; font-size: 26rpx; font-weight: 680; }
+.edit-button.button-hover { background: #561016; }
+.identity-copy { min-height: 92rpx; margin-top: 11rpx; }
+.profile-name { display: block; font-size: 40rpx; line-height: 1.28; font-weight: 780; overflow-wrap: anywhere; }
+.profile-intro { display: block; margin-top: 9rpx; color: #7D6D68; font-size: 25rpx; line-height: 1.4; }
+.profile-error { display: flex; flex-wrap: wrap; align-items: center; gap: 12rpx; font-size: 25rpx; color: #8C4C52; }
+.profile-retry { min-height: 46rpx; padding: 0 17rpx; border-radius: 24rpx; background: var(--brand-soft); color: var(--brand); font-size: 24rpx; }
+.avatar-placeholder { width: 168rpx; height: 168rpx; border-radius: 50%; }
+.name-placeholder { width: 170rpx; height: 30rpx; border-radius: 15rpx; }
+.profile-shortcuts, .visits-card { border: 1px solid #EDE4DB; border-radius: 30rpx; background: var(--surface); }
+.profile-shortcuts { display: grid; grid-template-columns: repeat(3, 1fr); padding: 18rpx 12rpx; }
+.profile-shortcut { display: flex; flex-direction: column; align-items: center; gap: 10rpx; padding: 2rpx 0; color: #665450; font-size: 25rpx; }
+.shortcut-icon { display: grid; place-items: center; width: 72rpx; height: 72rpx; border-radius: 50%; }
+.shortcut-icon.wine { background: var(--brand); }
+.shortcut-icon.rose { background: #F0D9DA; }
+.shortcut-icon.amber { background: #F3E0C8; }
+.visits-card { margin-top: 22rpx; padding: 24rpx; }
+.profile-section-title { display: block; color: var(--ink); font-size: 32rpx; line-height: 1.25; font-weight: 760; }
+.visits-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4rpx; margin: 27rpx 0 24rpx; }
+.visit-stat .count-number { font-size: 34rpx; }
+.visit-stat .count-label { font-size: 22rpx; }
+.privacy-row { display: flex; align-items: center; justify-content: flex-start; width: 100%; min-height: 74rpx; gap: 14rpx; padding: 0 18rpx; border-radius: 15rpx; background: #F7EFEB; color: var(--brand); font-size: 25rpx; text-align: left; }
+.privacy-row text { flex: 1; }
+.footprint-section { padding: 29rpx 9rpx 0; }
+.footprint-section .profile-section-title::after { content: ''; display: block; width: 38rpx; height: 5rpx; margin-top: 8rpx; border-radius: 4rpx; background: #AB6870; }
+.footprint-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 184rpx; gap: 12rpx; color: #7D6D68; font-size: 24rpx; }
+.footprint-icon { display: grid; place-items: center; width: 90rpx; height: 78rpx; border-radius: 28rpx; background: var(--brand-soft); transform: rotate(-7deg); }
 </style>
