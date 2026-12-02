@@ -1,15 +1,30 @@
 <script setup lang="ts">
-import { ref } from 'vue'
-import { onLoad, onShow } from '@dcloudio/uni-app'
+import { computed, ref } from 'vue'
+import { onLoad, onShareAppMessage, onShow } from '@dcloudio/uni-app'
 import type { Comment, Offer, PageResult, ShopDetail } from '../../../shared/domain'
 import { chinaDate, verificationLabels } from '../../../shared/domain'
+import { distanceInMeters, formatDistance } from '../../../shared/geo-distance'
 import AppButton from '../../components/AppButton.vue'
 import VideoCard from '../../components/VideoCard.vue'
 import { api, errorMessage } from '../../lib/api'
 import { markSectionsChanged, sectionRevision } from '../../lib/content-revisions'
+import { userPosition } from '../../lib/user-location'
 
 const shop = ref<ShopDetail>()
+const cover = computed(() => shop.value?.photo || shop.value?.images[0] || '')
+const distance = computed(() => userPosition.value && shop.value
+  ? formatDistance(distanceInMeters(userPosition.value, shop.value)) : '')
+const { windowWidth, statusBarHeight } = wx.getWindowInfo()
+const capsule = wx.getMenuButtonBoundingClientRect()
+const toolbarStyle = {
+  paddingTop: (capsule.top || (statusBarHeight ?? 20) + 4) + 'px',
+  paddingRight: (capsule.left > 0 ? windowWidth - capsule.left + 8 : 110) + 'px',
+}
+const toolbarHeight = (capsule.height || 32) + 'px'
+const favoritesKey = 'fanxao-shop-favorites'
+const favorite = ref(false)
 const pageError = ref('')
+const showSkeleton = computed(() => !shop.value && !pageError.value)
 const comments = ref<Comment[]>([])
 const cursor = ref<number | null>(0)
 const commentsLoading = ref(false)
@@ -27,6 +42,29 @@ let requestedCommentsRevision = sectionRevision('comments')
 
 function detailRevision() {
   return sectionRevision('shops') + sectionRevision('videos') + sectionRevision('bloggers') + sectionRevision('offers')
+}
+
+function readFavorites(): string[] {
+  const stored: unknown = wx.getStorageSync(favoritesKey)
+  return Array.isArray(stored) ? stored.filter((id): id is string => typeof id === 'string') : []
+}
+
+function toggleFavorite() {
+  if (!shop.value) return
+  try {
+    const ids = new Set(readFavorites())
+    const next = !ids.delete(shopId)
+    if (next) ids.add(shopId)
+    wx.setStorageSync(favoritesKey, [...ids])
+    favorite.value = next
+    wx.showToast({ title: next ? '已收藏' : '已取消收藏', icon: 'none' })
+  } catch { wx.showToast({ title: '暂时无法保存收藏，请重试', icon: 'none' }) }
+}
+
+function goBack() {
+  const goHome = () => wx.switchTab({ url: '/pages/map/index' })
+  if (getCurrentPages().length > 1) wx.navigateBack({ fail: goHome })
+  else goHome()
 }
 
 async function load() {
@@ -97,8 +135,19 @@ function buy(offer: Offer) {
 function feedback() {
   if (shop.value) wx.navigateTo({ url: '/pages/submit/index?kind=feedback&id=' + encodeURIComponent(shopId) + '&name=' + encodeURIComponent(shop.value.name) })
 }
-onLoad((options) => { shopId = options?.id || ''; void load() })
+onLoad((options) => {
+  shopId = options?.id || ''
+  if (shopId) void load()
+  else pageError.value = '缺少门店编号'
+})
+onShareAppMessage(() => ({
+  title: shop.value?.name || '饭小探',
+  path: '/pages/shop/index?id=' + encodeURIComponent(shopId),
+  ...(cover.value ? { imageUrl: cover.value } : {}),
+}))
 onShow(() => {
+  try { favorite.value = readFavorites().includes(shopId) }
+  catch { /* The page remains usable when local settings cannot be read. */ }
   if (!shop.value) return
   if (detailRevision() !== loadedDetailRevision || Date.now() - detailLoadedAt >= imageRefreshInterval) void load()
   if (sectionRevision('comments') !== requestedCommentsRevision) void loadComments(true)
@@ -106,63 +155,204 @@ onShow(() => {
 </script>
 
 <template>
-  <view class="content-shell shop-page">
-    <view v-if="!shop" class="state">
-      <up-loading-icon v-if="!pageError" text="加载门店…" />
-      <template v-else><up-alert type="error" :description="pageError" show-icon /><AppButton class="detail-action" variant="secondary" @click="load">重试</AppButton></template>
-    </view>
-    <template v-else>
-      <up-swiper v-if="shop.images.length" class="shop-photos" :list="shop.images" :autoplay="false"
-        :indicator="shop.images.length > 1" :circular="shop.images.length > 1" height="405rpx" radius="22rpx"
-        @click="preview(shop.images[$event])" />
-      <view class="detail-card">
-        <text class="shop-title">{{ shop.name }}</text>
-        <view class="tags">
-          <up-tag v-if="shop.category" :text="shop.category" size="mini" plain plain-fill type="primary" />
-          <up-tag v-if="shop.avgPrice != null" :text="'人均 ¥' + shop.avgPrice" size="mini" plain plain-fill type="warning" />
-          <up-tag :text="verificationLabels[shop.verifyStatus]" :type="shop.verifyStatus === 'suspect' ? 'warning' : 'primary'" size="mini" plain />
+  <view class="shop-page">
+    <view class="shop-hero" :class="{ 'hero-loading': showSkeleton }">
+      <image v-if="cover" class="hero-cover" :src="cover" mode="aspectFill" aria-hidden="true" />
+      <view class="shop-toolbar" :style="toolbarStyle">
+        <view class="toolbar-row" :style="{ height: toolbarHeight }">
+          <button class="tool-button back-button" aria-label="返回" @click="goBack">
+            <image style="width: 36rpx; height: 36rpx;" src="/static/back.png"  mode="aspectFit" />
+          </button>
+          <view v-if="shop" class="toolbar-actions">
+            <button class="tool-button" :aria-label="favorite ? '取消收藏' : '收藏'" @click="toggleFavorite">
+              <image :src="favorite ? '/static/collect_active.png' : '/static/collect.png'"  mode="aspectFit" />
+            </button>
+            <button class="tool-button" aria-label="转发" open-type="share">
+              <image style="width: 36rpx; height: 36rpx;"  src="/static/share.png"  mode="aspectFit" />
+            </button>
+            <button class="tool-button" aria-label="纠错反馈" @click="feedback">
+              <image style="width: 36rpx; height: 36rpx;"  src="/static/feedback.png"  mode="aspectFit" />
+            </button>
+          </view>
         </view>
-        <text class="address">{{ shop.city }} · {{ shop.address }}</text>
-        <view class="basic"><text v-if="shop.hours">营业时间 {{ shop.hours }}</text><text v-if="shop.verifyTime">最近核验 {{ chinaDate(shop.verifyTime) }}</text></view>
-        <view class="actions"><AppButton size="small" icon="map" @click="navigate">去这里</AppButton><AppButton v-if="shop.phone" size="small" variant="secondary" icon="phone" @click="call">拨打电话</AppButton><AppButton size="small" variant="quiet" @click="feedback">信息有误？</AppButton></view>
+      </view>
+      <view v-if="shop?.images.length" class="gallery">
+        <scroll-view scroll-x enhanced :show-scrollbar="false" class="gallery-scroll" aria-label="门店相册">
+          <view class="gallery-track" :class="{ single: shop.images.length === 1 }">
+            <button v-for="(photo, index) in shop.images" :key="index" class="gallery-frame"
+              :aria-label="'预览门店图片 ' + (index + 1)" @click="preview(photo)">
+              <image :src="photo" mode="aspectFill" :lazy-load="index > 2" />
+            </button>
+          </view>
+        </scroll-view>
+        <button class="album-button" @click="preview(shop.images[0])">
+          <text>相册 {{ shop.images.length }}</text><up-icon name="arrow-right" color="#FFFEFA" size="10" />
+        </button>
+      </view>
+      <view v-else-if="showSkeleton" class="gallery gallery-skeleton" aria-hidden="true">
+        <view class="gallery-track">
+          <view v-for="slot in 3" :key="slot" class="gallery-frame skeleton" />
+        </view>
+      </view>
+    </view>
+
+    <view v-if="showSkeleton" class="content-shell shop-content" aria-label="正在加载门店详情">
+      <view class="store-summary">
+        <view class="skeleton skeleton-shop-title" />
+        <view class="headline-details">
+          <view class="shop-meta">
+            <view v-for="slot in 3" :key="slot" class="skeleton skeleton-tag" />
+          </view>
+        </view>
+        <view class="business-hours"><view class="skeleton skeleton-line" /></view>
+        <view class="location-row">
+          <view class="skeleton skeleton-line skeleton-address" />
+          <view v-for="slot in 2" :key="slot" class="skeleton skeleton-control" />
+        </view>
+      </view>
+      <view class="detail-card">
+        <view class="skeleton skeleton-heading" />
+        <view class="skeleton skeleton-line" />
+      </view>
+      <view class="detail-card">
+        <view class="skeleton skeleton-heading" />
+        <view class="video-grid">
+          <view v-for="slot in 2" :key="slot" class="skeleton-video">
+            <view class="skeleton skeleton-video-cover" />
+            <view class="skeleton skeleton-line" />
+          </view>
+        </view>
+      </view>
+    </view>
+    <view v-else-if="!shop" class="state">
+      <up-alert type="error" :description="pageError" show-icon />
+      <AppButton v-if="shopId" class="detail-action" variant="secondary" @click="load">重试</AppButton>
+    </view>
+    <view v-else class="content-shell shop-content">
+      <view class="store-summary">
+        <text class="shop-title">{{ shop.name }}</text>
+        <view class="headline-details">
+          <view class="shop-meta">
+            <view v-if="shop.rating != null" class="rating">
+              <up-icon name="star-fill" color="#AB4D39" size="14" />
+              <text>{{ shop.rating.toFixed(1) }}</text><text class="rating-unit">分</text>
+            </view>
+            <text v-else class="unrated">暂无评分</text>
+            <text v-if="shop.category" class="meta-tag">{{ shop.category }}</text>
+            <text class="meta-tag" :class="{ suspect: shop.verifyStatus === 'suspect' }">{{ verificationLabels[shop.verifyStatus] }}</text>
+          </view>
+          <text v-if="shop.avgPrice != null" class="average-price">¥{{ shop.avgPrice }}<text class="price-unit">/人</text></text>
+        </view>
+        <view v-if="shop.hours || shop.verifyTime" class="business-hours">
+          <view v-if="shop.hours" class="hours-line"><text class="hours-label">营业时间</text><text>{{ shop.hours }}</text></view>
+          <text v-if="shop.verifyTime" class="micro">最近核验 {{ chinaDate(shop.verifyTime) }}</text>
+        </view>
+        <view class="location-row">
+          <button class="address-button" aria-label="查看门店位置" @click="navigate">
+            <view class="address-copy">
+              <text v-if="distance" class="distance">距你 {{ distance }}</text>
+              <text class="address">{{ shop.city }} · {{ shop.address }}</text>
+            </view>
+          </button>
+          <button class="utility-button" @click="navigate">
+            <view class="utility-icon"><image class="navigation-icon" src="/static/navigation.png" mode="aspectFit" /></view>
+          </button>
+          <button v-if="shop.phone" class="utility-button" @click="call">
+            <view class="utility-icon"><image class="navigation-icon" src="/static/call_phone.png" mode="aspectFit" /></view>
+          </button>
+        </view>
       </view>
 
       <view class="detail-card">
-        <text class="section-title">团购</text><text v-if="!shop.offers.length" class="line-note">暂无团购信息</text>
+        <view class="section-title">团购</view>
+        <text v-if="!shop.offers.length" class="line-note">暂无团购信息</text>
         <view v-for="offer in shop.offers" :key="offer.id" class="offer"><view><text>{{ offer.title }}</text><text class="price">¥{{ offer.price }}</text></view><AppButton size="small" @click="buy(offer)">查看团购</AppButton></view>
       </view>
       <view class="detail-card">
-        <text class="section-title">他们探过这里</text>
+        <view class="section-title">他们探过这里</view>
         <view class="video-grid"><VideoCard v-for="video in shop.videos" :key="video.id" :video="video" /></view>
       </view>
       <view class="detail-card">
-        <text class="section-title">评论</text>
-        <up-textarea v-model="comment" class="detail-action" :maxlength="300" height="76" placeholder="聊聊你的到店体验" count />
-        <view class="comment-actions"><text class="micro">审核通过后公开</text><AppButton size="small" :loading="sending" :disabled="sending || !comment.trim()" @click="submitComment">提交评论</AppButton></view>
+        <view class="section-title">评论</view>
+        <up-textarea v-model="comment" :maxlength="300" height="76" placeholder="聊聊你的到店体验" count />
+        <view class="comment-actions">
+          <AppButton class="comment-submit" size="small" full-width :loading="sending" :disabled="sending || !comment.trim()" @click="submitComment">提交评论</AppButton>
+        </view>
         <view v-for="entry in comments" :key="entry.id" class="comment-row"><text class="micro">微信用户 · {{ chinaDate(entry.createdAt) }}</text><text>{{ entry.body }}</text></view>
-        <up-loading-icon v-if="commentsLoading && !comments.length" text="加载评论…" />
+        <view v-if="commentsLoading && !comments.length" class="comment-row" aria-label="正在加载评论">
+          <view class="skeleton skeleton-line" />
+          <view class="skeleton skeleton-line skeleton-comment" />
+        </view>
         <AppButton v-else-if="commentError" variant="quiet" size="small" @click="loadComments(!comments.length)">{{ commentError }} · 重试</AppButton>
         <text v-else-if="!comments.length" class="line-note">暂无评论</text>
         <up-loadmore v-else-if="cursor !== null" :status="commentsLoading ? 'loading' : 'loadmore'" loadmore-text="查看更多评论" @loadmore="loadComments()" />
       </view>
-    </template>
+    </view>
   </view>
 </template>
 
 <style scoped>
-.shop-page { padding: 23rpx; }
-.shop-photos { display: block; margin-bottom: 16rpx; }
-.detail-card { padding: 23rpx; margin-bottom: 16rpx; background: var(--surface); border: 2rpx solid var(--line); border-radius: 20rpx; }
-.shop-title { display: block; font-size: 43rpx; font-weight: 820; line-height: 1.25; }
-.tags, .actions, .comment-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 11rpx; margin-top: 16rpx; }
-.address { display: block; margin-top: 18rpx; line-height: 1.55; }
-.basic { display: flex; flex-wrap: wrap; gap: 12rpx; font-size: 23rpx; color: var(--muted); margin-top: 11rpx; }
-.actions { border-top: 2rpx solid var(--line); padding-top: 16rpx; }
-.line-note { display: block; margin: 13rpx 0 0; font-size: 25rpx; color: var(--muted); }
+.shop-page { min-height: 100vh; background: var(--paper); }
+.shop-hero { position: relative; overflow: hidden; min-height: 144rpx; padding-bottom: 50rpx;}
+.hero-cover { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; }
+.hero-cover { filter: blur(19px); transform: scale(1.16); }
+.shop-toolbar { position: relative; z-index: 1; padding-left: 24rpx; }
+.toolbar-row { display: flex; justify-content: space-between; align-items: center; }
+.toolbar-actions { display: flex; gap: 12rpx; }
+.tool-button { display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; min-width: 0; padding: 2rpx; border: 1px solid rgba(255, 254, 250, .15); border-radius: 50%; background: rgba(44, 29, 27, .33); line-height: 1; }
+.tool-button.button-hover, .album-button.button-hover { background: rgba(49, 28, 28, .82); }
+.gallery { position: relative; margin-top: 25rpx; }
+.gallery-scroll { width: 100%; white-space: nowrap; }
+.gallery-track { display: inline-flex; align-items: center; gap: 9rpx; padding: 0 20rpx; box-sizing: border-box; }
+.gallery-track.single { display: flex; width: 100%; }
+.gallery-frame { flex: none; width: 242rpx; height: 192rpx; overflow: hidden; padding: 0; border-radius: 17rpx; background: rgba(255, 250, 246, .14); }
+.single .gallery-frame { width: 100%; height: 218rpx; }
+.gallery-frame image { display: block; width: 100%; height: 100%; }
+.album-button { position: absolute; right: 31rpx; bottom: 13rpx; display: flex; align-items: center; gap: 5rpx; padding: 0 15rpx; border-radius: 24rpx; background: rgba(38, 23, 23, .72); color: #FFFEFA; font-size: 22rpx; line-height: 41rpx; }
+.shop-content { position: relative; margin-top: -28rpx; padding: 0 20rpx calc(24rpx + env(safe-area-inset-bottom)); border-radius: 32rpx 32rpx 0 0; background: var(--paper); }
+.store-summary { margin: 0 -20rpx 16rpx; padding: 24rpx 26rpx 20rpx; border-radius: 32rpx 32rpx 23rpx 23rpx; background: var(--surface); }
+.shop-title { display: block; color: var(--ink); font-size: 40rpx; font-weight: 820; line-height: 1.28; overflow-wrap: anywhere; }
+.headline-details, .shop-meta { display: flex; align-items: center; gap: 10rpx; }
+.headline-details { justify-content: space-between; margin-top: 12rpx; }
+.shop-meta { flex-wrap: wrap; }
+.rating { display: flex; align-items: center; gap: 5rpx; min-height: 42rpx; padding: 0 10rpx; border-radius: 9rpx; background: #F9EAE3; color: #9F432E; font-size: 24rpx; font-weight: 780; font-variant-numeric: tabular-nums; }
+.rating-unit, .price-unit { font-size: 22rpx; font-weight: 550; }
+.unrated, .meta-tag { color: #725E59; font-size: 22rpx; }
+.meta-tag { padding: 4rpx 9rpx; border-radius: 6rpx; background: #F1EEE8; }
+.meta-tag.suspect { color: #9F432E; background: #F9EAE3; }
+.average-price { flex: none; color: var(--ink); font-size: 28rpx; font-weight: 680; }
+.average-price .price-unit { margin-left: 2rpx; color: var(--muted); }
+.business-hours { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8rpx 17rpx; margin-top: 19rpx; padding: 15rpx 0; border-bottom: 1px solid #EEE6DE; }
+.hours-line { display: flex; flex-wrap: wrap; align-items: center; gap: 10rpx; font-size: 25rpx; }
+.hours-label { color: var(--brand); font-weight: 700; }
+.location-row { display: flex; align-items: center; gap: 8rpx; padding-top: 14rpx; }
+.address-button { flex: 1; display: flex; align-items: center; justify-content: space-between; gap: 7rpx; min-width: 0; padding: 0; background: transparent; text-align: left; line-height: 1.45; }
+.address-copy { flex: 1; min-width: 0; }
+.distance, .address { display: block; }
+.distance { margin-bottom: 3rpx; color: var(--ink); font-size: 25rpx; font-weight: 680; }
+.address { display: -webkit-box; overflow: hidden; -webkit-line-clamp: 2; -webkit-box-orient: vertical; color: #776660; font-size: 24rpx; }
+.utility-button { flex: none; display: flex; flex-direction: column; align-items: center; gap: 5rpx; min-width: 65rpx; padding: 0; background: transparent; color: #6C5753; font-size: 18rpx; line-height: 1.35; }
+.utility-icon { display: flex; place-items: center; width: 50rpx; height: 50rpx; border-radius: 50%; background: transparent;box-sizing: border-box;padding: 6rpx; }
+.navigation-icon { display: block; width: 40rpx; height: 40rpx; }
+.detail-card { padding: 23rpx; margin-bottom: 16rpx; background: var(--surface); border: 1px solid #EDE4DB; border-radius: 23rpx; }
+.line-note { display: block; font-size: 25rpx; color: var(--muted);}
 .offer { display: flex; align-items: center; justify-content: space-between; gap: 12rpx; padding: 14rpx; margin-top: 13rpx; border-radius: 13rpx; background: var(--paper); }
 .price { margin-left: 15rpx; color: var(--orange); font-weight: 750; }
-.video-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 13rpx; margin-top: 14rpx; }
+.video-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 13rpx; }
 .detail-action { display: block; margin-top: 13rpx; }
-.comment-actions { justify-content: space-between; margin: 11rpx 0 12rpx; }
+.comment-actions { margin: 14rpx 0 12rpx; }
+.comment-submit { display: block; width: 100%; }
 .comment-row { display: grid; gap: 9rpx; padding: 15rpx 0; border-top: 2rpx solid var(--line); white-space: pre-wrap; }
+.hero-loading { background: linear-gradient(155deg, #745455, #AA9290); }
+.gallery-skeleton .gallery-frame { background: rgba(255, 250, 246, .36); }
+.skeleton-shop-title { width: 68%; height: 42rpx; border-radius: 12rpx; }
+.skeleton-tag { width: 78rpx; height: 34rpx; border-radius: 8rpx; }
+.skeleton-heading { width: 30%; height: 30rpx; margin-bottom: 15rpx; border-radius: 8rpx; }
+.skeleton-line { width: 44%; height: 24rpx; border-radius: 7rpx; }
+.skeleton-address { flex: 1; margin-right: 23rpx; }
+.skeleton-control { width: 50rpx; height: 50rpx; border-radius: 50%; }
+.skeleton-video { overflow: hidden; border: 1px solid var(--line); border-radius: 17rpx; }
+.skeleton-video-cover { height: 200rpx; }
+.skeleton-video .skeleton-line { width: 76%; margin: 13rpx; }
+.skeleton-comment { width: 74%; }
 </style>

@@ -2,7 +2,6 @@
 import { computed, ref, shallowRef, watch } from 'vue'
 import { onLoad, onShow, onUnload } from '@dcloudio/uni-app'
 import type { Blogger, Bounds, CityOutline, CityPoint, MapData, Shop, ShopPoint } from '../../../shared/domain'
-import type { GeoPoint } from '../../../shared/geo-distance'
 import type { Camera } from '../../../shared/map-layout'
 import CreatorAvatar from '../../components/CreatorAvatar.vue'
 import MapSurface, { type Pin } from '../../components/MapSurface.vue'
@@ -11,6 +10,7 @@ import { applyLocalBloggerOrder, getBloggerDirectory, HOME_BLOGGER_COUNT, loadBl
 import { sectionRevision } from '../../lib/content-revisions'
 import { headerPadding } from '../../lib/layout'
 import { loadCityOverview } from '../../lib/map-overview'
+import { userPosition } from '../../lib/user-location'
 
 const national = { lat: 34, lng: 110, zoom: 4 }
 const imageRefreshInterval = 10 * 60 * 1000
@@ -44,7 +44,6 @@ const recommended = shallowRef<Shop[]>([])
 const recommendationCity = ref('')
 const recommendationState = ref<'loading' | 'ready' | 'error'>('loading')
 const location = ref({ city: '', cityCode: '' })
-const userPosition = shallowRef<GeoPoint | null>()
 const error = ref('')
 const selectedPinId = ref<number>()
 const padding = headerPadding()

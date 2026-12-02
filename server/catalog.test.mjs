@@ -118,10 +118,10 @@ test('统一录入可先建草稿，再一次发布视频、博主、门店及�
   const shop = await operations.adminSaveShop({ ...shopFields, status: 'draft', poiId: 'old-point' }, context)
   const visit = {
     requestId: 'publish',
-    video: { ...draftVideo, status: 'published', title: '两家面馆', coverUploadId: 'video-cover' },
+    video: { ...draftVideo, status: 'published', title: '两家面馆', coverUploadId: 'video-cover', bilibili: { bv, aid: 170001 } },
     blogger: { ...bloggerFields, platform: '哔哩哔哩', profile: 'https://space.bilibili.com/123/' },
     shops: [{ id: shop.id }, { ...shopFields, name: '第二家店', address: '中心路 2 号', poiId: 'new-point',
-      category: '面馆', phone: '028-12345678', hours: '10:30–23:00', avgPrice: '38.5', checks: [true, false, true, true], photos: [] }],
+      category: '面馆', phone: '028-12345678', hours: '10:30–23:00', avgPrice: '38.5', rating: '4.5', checks: [true, false, true, true], photos: [] }],
   }
   await assert.rejects(operations.adminSaveVisit(visit, context), /至少一张图片/)
   assert.equal(await repo.total('bloggers'), 0)
@@ -135,13 +135,16 @@ test('统一录入可先建草稿，再一次发布视频、博主、门店及�
   assert.equal(await repo.total('shops'), 2)
   assert.equal(await repo.total('videos'), 1)
   assert.equal(await repo.total('links'), 2)
-  assert.equal((await catalog.getVideo({ id: draft.id }, context)).shops.length, 2)
+  const videoDetail = await catalog.getVideo({ id: draft.id }, context)
+  assert.equal(videoDetail.shops.length, 2)
+  assert.equal(videoDetail.aid, 170001)
   const newShop = await operations.adminMatchPoi({ poiId: 'new-point' }, context)
   assert.equal(newShop.name, '第二家店')
   const savedShop = await operations.adminRecord({ section: 'shops', id: newShop.id }, context)
   assert.deepEqual([savedShop.category, savedShop.phone, savedShop.hours, savedShop.avgPrice], ['面馆', '028-12345678', '10:30–23:00', 38.5])
   assert.deepEqual(savedShop.checks, [true, false, true, true])
   assert.equal(savedShop.verifyStatus, 'verified')
+  assert.equal((await catalog.getShopDetail({ id: newShop.id }, context)).rating, 4.5)
   const source = 'https://m.bilibili.com/video/' + bv + '/?share_source=copy_web'
   assert.equal((await operations.adminFindVisit({ source }, context)).id, draft.id)
   await assert.rejects(operations.adminSaveVisit({ requestId: 'duplicate', video: { status: 'draft', sourceUrl: source }, shops: [] }, context), /已录入/)
@@ -156,7 +159,7 @@ test('探店草稿同步更新已有门店，保留未编辑的照片并检查�
   const visit = {
     requestId: 'shop-details', video: { status: 'draft', platform: '抖音', sourceUrl: 'https://example.com/visit-one' },
     shops: [{ id, updatedAt: original.updatedAt, details: {
-      category: '面馆', phone: '028-12345678', hours: '18:00–02:00', avgPrice: '36', checks: [true, true, true, false], verifyStatus: 'suspect',
+      category: '面馆', phone: '028-12345678', hours: '18:00–02:00', avgPrice: '36', rating: '4.2', checks: [true, true, true, false], verifyStatus: 'suspect',
     } }],
   }
   await operations.adminSaveVisit(visit, context)
@@ -165,6 +168,7 @@ test('探店草稿同步更新已有门店，保留未编辑的照片并检查�
   assert.deepEqual(updated.checks, [true, true, true, false])
   assert.equal(updated.verifyStatus, 'suspect')
   assert.equal(updated.status, 'published')
+  assert.equal(updated.rating, 4.2)
   assert.deepEqual(updated.photos, original.photos)
   await assert.rejects(operations.adminSaveVisit({ ...visit, requestId: 'stale', video: { ...visit.video, sourceUrl: 'https://example.com/visit-two' } }, context), /已有新修改/)
 
@@ -249,7 +253,9 @@ test('视频两侧关系独立，博主和门店筛选去重', async () => {
   const detail = await catalog.getShopDetail({ id: first.id }, context)
   assert.equal(detail.videos.length, 2)
   assert.deepEqual(detail.images, ['https://images.example/shop-cover', 'https://images.example/shop-inside'])
-  assert.deepEqual((await catalog.getVideo({ id: firstVideo.id }, context)).shops.map(({ id }) => id), [first.id, second.id])
+  const videoDetail = await catalog.getVideo({ id: firstVideo.id }, context)
+  assert.deepEqual(videoDetail.shops.map(({ id }) => id), [first.id, second.id])
+  assert.equal(videoDetail.aid, undefined)
 })
 
 test('已发布的 R2 门店封面可同步到云存储并供地图读取', async () => {
@@ -361,20 +367,22 @@ test('地图按多位博主取门店并集，重复门店只计一次', async ()
   await assert.rejects(catalog.getMap({ layer: 'cities', bloggerIds: [...bloggerIds, outsideAuthor.id, 'fourth'] }, context), /最多可选 3 位博主/)
 })
 
-test('门店探店卡片显示来源发布日期，签名失败时仍提供云端封面文件', async () => {
+test('门店探店卡片显示来源发布日期与公开数据，签名失败时仍提供云端封面文件', async () => {
   const context = fixture()
   const { first, firstVideo, secondVideo } = await published(context)
   const row = await context.repo.get('videos', firstVideo.id)
   await context.repo.put('videos', { ...row, sourceUrl: 'https://www.bilibili.com/video/BV17x411w7KC',
-    visitDate: '2026-11-23', bilibili: { bv: 'BV17x411w7KC', publishedAt: '2023-11-14T22:13:20.000Z' } })
+    visitDate: '2026-11-23', bilibili: { bv: 'BV17x411w7KC', publishedAt: '2023-11-14T22:13:20.000Z', stats: { view: 775879, like: 0, coin: 747 } } })
   context.media.urls = async () => ({})
   const result = await catalog.getShopDetail({ id: first.id }, context)
   const imported = result.videos.find(({ id }) => id === firstVideo.id)
   const undated = result.videos.find(({ id }) => id === secondVideo.id)
   assert.equal(imported.visitDate, '2023-11-15')
+  assert.deepEqual(imported.stats, { view: 775879, like: 0 })
   assert.equal(imported.cover, '')
   assert.equal(imported.coverFileId, row.coverFileId)
   assert.equal(undated.visitDate, '')
+  assert.equal(undated.stats, undefined)
 })
 
 test('地图和店名搜索只查询一次门店关联，轻量地图保留图钉和封面', async () => {
@@ -424,6 +432,27 @@ test('门店首屏合并查询评论，只返回审核通过的记录', async ()
   assert.deepEqual(combined.comments, await catalog.listComments({ shopId: first.id }, context))
   assert.deepEqual(combined.comments.rows.map(({ id }) => id), ['public-comment'])
   assert.equal((await catalog.getShopDetail({ id: first.id }, context)).comments, undefined)
+})
+
+test('运营评分可选、限制一位小数并随门店详情返回，旧客户端保存时保留评分', async () => {
+  const context = fixture()
+  const { first } = await published(context)
+  const initial = await catalog.getShopDetail({ id: first.id }, context)
+  assert.equal(initial.rating, undefined)
+  assert.ok(initial.photo)
+  assert.equal(initial.photo, initial.images[0])
+  const update = async (extra) => {
+    const { updatedAt } = await context.repo.get('shops', first.id)
+    return operations.adminSaveShop({ ...shopFields, id: first.id, updatedAt, ...extra }, context)
+  }
+  await update({ rating: '4.7' })
+  await update({ category: '面食' })
+  assert.equal((await catalog.getShopDetail({ id: first.id }, context)).rating, 4.7)
+  await assert.rejects(update({ rating: 5.1 }), /评分超出范围/)
+  await assert.rejects(update({ rating: 4.75 }), /一位小数/)
+  await assert.rejects(update({ rating: true }), /评分格式不正确/)
+  await update({ rating: '' })
+  assert.equal((await catalog.getShopDetail({ id: first.id }, context)).rating, undefined)
 })
 
 test('换封面与审核评论只更新各自业务记录', async () => {

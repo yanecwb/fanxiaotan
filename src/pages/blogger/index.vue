@@ -76,5 +76,5 @@ onReachBottom(() => { void load() })
 .city-list { display: flex; flex-wrap: wrap; gap: 9rpx; margin-top: 15rpx; }
 .map-link { display: block; margin-top: 22rpx; }
 .video-list { margin-top: 27rpx; }
-.video-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13rpx; margin-top: 14rpx; }
+.video-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13rpx; }
 </style>

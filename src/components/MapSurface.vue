@@ -364,7 +364,10 @@ watch(() => props.pins, () => schedulePins(), { flush: 'post' })
           <cover-image class="action-icon" src="/static/my_local.png" />
         </cover-view>
       </cover-view>
-      <cover-view v-if="loading" class="map-loading">正在加载地图数据</cover-view>
+      <cover-view v-if="loading" class="map-loading">
+        正在加载地图数据
+        <image class="spin-around" src="/static/map_loading.png" mode="aspectFit" style="width: 30rpx; height: 30rpx;margin-left: 8rpx;" />
+      </cover-view>
     </map>
   </view>
 </template>
@@ -385,5 +388,5 @@ watch(() => props.pins, () => schedulePins(), { flush: 'post' })
 .map-actions { position: absolute; right: 14rpx; bottom: 51rpx; }
 .map-action { width: 64rpx; height: 64rpx; margin-top: 4rpx; }
 .action-icon { width: 50rpx; height: 50rpx; margin: 7rpx; }
-.map-loading { position: absolute; top: 16rpx; left: 20rpx; padding: 9rpx 17rpx; border: 1px solid #e0c8cb; border-radius: 24rpx; background: #fffefa; color: #73151d; font-size: 22rpx; line-height: 1.35; pointer-events: none; }
+.map-loading { position: absolute; top: 16rpx; left: 20rpx; padding: 9rpx 17rpx; border: 1px solid #e0c8cb; border-radius: 24rpx; background: #fffefa; color: #73151d; font-size: 22rpx; line-height: 1.35; pointer-events: none; display: flex; }
 </style>

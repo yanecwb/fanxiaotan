@@ -17,7 +17,12 @@ function publicShop({ id, name, city, cityCode, category, address, lat, lng, avg
   return { id, name, city, cityCode, category, address, lat, lng, avgPrice, verifyStatus, photo: cover }
 }
 function publicVideo({ id, title, platform, summary, visitDate, bilibili, coverFileId }, urls, blogger) {
+  const stats = Object.fromEntries(['view', 'like'].flatMap((key) => {
+    const value = bilibili?.stats?.[key]
+    return Number.isSafeInteger(value) && value >= 0 ? [[key, value]] : []
+  }))
   return { id, title, platform, summary, visitDate: chinaDate(bilibili?.publishedAt) || visitDate || '',
+    ...(Object.keys(stats).length ? { stats } : {}),
     cover: urls[coverFileId] || '', coverFileId: isExternalImage(coverFileId) ? undefined : coverFileId, blogger }
 }
 
@@ -174,9 +179,11 @@ async function getShopDetail(input, context) {
   const urls = await media.urls(images.map(({ fileId }) => fileId).concat(
     videos.map(({ coverFileId }) => coverFileId), [...graph.bloggers.values()].map(({ avatarFileId }) => avatarFileId),
   ))
+  const album = images.map(({ fileId }) => urls[fileId]).filter(Boolean)
+  const cover = images.find(({ id }) => id === shop.coverImageId)
   return {
-    ...publicShop(shop), phone: shop.phone, hours: shop.hours, verifyTime: shop.verifyTime,
-    images: images.map(({ fileId }) => urls[fileId]).filter(Boolean),
+    ...publicShop(shop, (cover && urls[cover.fileId]) || album[0]), phone: shop.phone, hours: shop.hours,
+    verifyTime: shop.verifyTime, rating: shop.rating, images: album,
     ...(comments ? { comments } : {}),
     videos: videos.map((video) => publicVideo(video, urls, publicBlogger(graph.bloggers.get(video.bloggerId), urls))),
     offers: settings?.meituan ? offers.filter((offer) => validOffer(offer, now)) : [],
@@ -215,6 +222,7 @@ async function getVideo(input, context) {
   const { photo, urls } = await coverUrls(context, relatedShops, [video.coverFileId, blogger.avatarFileId])
   return {
     ...publicVideo(video, urls, publicBlogger(blogger, urls)), sourceUrl: video.sourceUrl, appId: video.appId, path: video.path,
+    aid: video.bilibili?.aid ?? undefined,
     shops: relatedShops.map((shop) => ({ ...publicShop(shop, photo(shop)), phone: shop.phone })),
   }
 }

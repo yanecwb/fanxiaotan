@@ -38,6 +38,7 @@ type ShopDetails = {
   phone: string
   hours: string
   avgPrice: string
+  rating: string
   status: ContentStatus | 'follow'
   verifyStatus: VerifyStatus
   checks: boolean[]
@@ -215,6 +216,7 @@ function shopDetails(source: Partial<ManagedShop> = {}): ShopDetails {
   return {
     category: (source.category || '').slice(0, 40), phone: (source.phone || '').trim().slice(0, 30),
     hours: source.hours || '', avgPrice: source.avgPrice == null ? '' : String(source.avgPrice),
+    rating: source.rating == null ? '' : String(source.rating),
     status: source.status === 'published' || source.status === 'archived' ? source.status : 'follow',
     verifyStatus: source.verifyStatus || 'pending', checks: Array.from({ length: 4 }, (_, index) => source.checks?.[index] === true),
   }

@@ -27,7 +27,8 @@ export function catalogFields(section: Section, shops: AdminChoice[], bloggers: 
   switch (section) {
     case 'shops': return [
       { name: 'category', label: '品类' }, phone, { name: 'hours', label: '营业时间', kind: 'time-range' },
-      { name: 'avgPrice', label: '人均消费', kind: 'digit' }, status,
+      { name: 'avgPrice', label: '人均消费', kind: 'digit' },
+      { name: 'rating', label: '门店评分（选填）', kind: 'digit', hint: '0–5 分，可填一位小数，如 4.5' }, status,
     ]
     case 'bloggers': return [
       { name: 'name', label: '博主昵称' }, platformField, { name: 'bio', label: '简介', kind: 'multiline' },

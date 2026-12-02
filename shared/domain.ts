@@ -28,6 +28,7 @@ export interface Shop {
   lat: number
   lng: number
   avgPrice?: number
+  rating?: number
   verifyStatus: VerifyStatus
   photo?: string
 }
@@ -52,6 +53,7 @@ export interface Video {
   title: string
   platform: string
   visitDate: string
+  stats?: { view?: number; like?: number }
   summary?: string
   cover: string
   coverFileId?: string
@@ -63,6 +65,7 @@ export interface VideoDetail extends Video {
   sourceUrl: string
   appId?: string
   path?: string
+  aid?: number
 }
 
 export interface Offer {

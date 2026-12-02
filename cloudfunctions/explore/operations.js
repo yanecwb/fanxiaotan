@@ -25,6 +25,14 @@ function imageAsset({ media, operator }, uploadId, link, kind, existingId) {
   return uploadId ? media.asset(uploadId, kind, operator, existingId) : null
 }
 
+function shopRating(value) {
+  if (value == null || typeof value === 'string' && !value.trim()) return undefined
+  if (typeof value !== 'number' && typeof value !== 'string') fail('门店评分格式不正确')
+  const rating = number(value, 0, 5, '门店评分')
+  if (!Number.isInteger(rating * 10)) fail('门店评分最多保留一位小数')
+  return rating
+}
+
 function shopFields(input, previous, repo, now) {
   const lat = number(input.lat, -90, 90, '纬度')
   const lng = number(input.lng, -180, 180, '经度')
@@ -45,6 +53,7 @@ function shopFields(input, previous, repo, now) {
     ...previous, id: previous?.id || randomUUID(), name, nameKey: nameKey(name), city, cityCode,
     category: text(input.category, 40, '品类'), address, lat, lng, location: repo.point(lng, lat), phone, hours,
     avgPrice: price(input.avgPrice, '人均消费'), poiId: text(input.poiId, 128, 'POI 编号'),
+    rating: Object.hasOwn(input, 'rating') ? shopRating(input.rating) : previous?.rating,
     status, checks, verifyStatus, verifyTime: changed ? now : previous?.verifyTime,
     publishedAt: status === 'published' ? (previous?.status === status ? previous.publishedAt || now : now) : '',
     updatedAt: now,
@@ -266,7 +275,7 @@ async function findVideo(input, { repo }) {
   return found ? { id: found.id, title: found.title || '未命名视频', status: found.status } : null
 }
 
-const visitShopFields = ['category', 'phone', 'hours', 'avgPrice', 'checks', 'verifyStatus']
+const visitShopFields = ['category', 'phone', 'hours', 'avgPrice', 'rating', 'checks', 'verifyStatus']
 
 function shopPhotoSource({ uploadId, thumbUploadId, fileId }) {
   return isExternalImage(fileId) ? { externalUrl: fileId } : { uploadId, thumbUploadId }

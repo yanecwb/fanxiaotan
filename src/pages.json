@@ -11,7 +11,7 @@
     { "path": "pages/map/index", "style": { "navigationStyle": "custom", "enablePullDownRefresh": false } },
     { "path": "pages/bloggers/index", "style": { "navigationBarTitleText": "全部博主", "disableScroll": true } },
     { "path": "pages/search/index", "style": { "navigationBarTitleText": "搜索" } },
-    { "path": "pages/shop/index", "style": { "navigationBarTitleText": "门店详情" } },
+    { "path": "pages/shop/index", "style": { "navigationStyle": "custom", "navigationBarTitleText": "门店详情", "navigationBarTextStyle": "white", "backgroundColorTop": "#48272A" } },
     { "path": "pages/blogger/index", "style": { "navigationBarTitleText": "探店博主" } },
     { "path": "pages/video/index", "style": { "navigationBarTitleText": "探店视频" } },
     { "path": "pages/profile/index", "style": { "navigationStyle": "custom", "navigationBarTitleText": "我的", "navigationBarTextStyle": "white", "backgroundColorTop": "#73151D" } },
