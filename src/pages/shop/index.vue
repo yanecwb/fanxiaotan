@@ -6,6 +6,7 @@ import { chinaDate, verificationLabels } from '../../../shared/domain'
 import { distanceInMeters, formatDistance } from '../../../shared/geo-distance'
 import AppButton from '../../components/AppButton.vue'
 import VideoCard from '../../components/VideoCard.vue'
+import VideoCover from '../../components/VideoCover.vue'
 import { api, errorMessage } from '../../lib/api'
 import { markSectionsChanged, sectionRevision } from '../../lib/content-revisions'
 import { userPosition } from '../../lib/user-location'
@@ -51,6 +52,8 @@ function readFavorites(): string[] {
 
 function toggleFavorite() {
   if (!shop.value) return
+  wx.showToast({ title: '请期待', icon: 'none' }) 
+  return
   try {
     const ids = new Set(readFavorites())
     const next = !ids.delete(shopId)
@@ -128,7 +131,7 @@ function navigate() {
 function call() { if (shop.value?.phone) wx.makePhoneCall({ phoneNumber: shop.value.phone }) }
 function buy(offer: Offer) {
   if (offer.expireAt && Date.parse(offer.expireAt + 'T23:59:59+08:00') <= Date.now()) { wx.showToast({ title: '套餐已过期', icon: 'none' }); void load(); return }
-  wx.navigateToMiniProgram({ appId: offer.appId, path: offer.path, fail: ({ errMsg }) => {
+  wx.navigateToMiniProgram({ appId: offer.appId, shortLink: offer.path, fail: ({ errMsg }) => {
     if (!errMsg.includes('cancel')) wx.showToast({ title: '暂时无法打开团购', icon: 'none' })
   } })
 }
@@ -264,12 +267,24 @@ onShow(() => {
       </view>
 
       <view class="detail-card">
-        <view class="section-title">团购</view>
+        <view class="section-title">推荐团购</view>
         <text v-if="!shop.offers.length" class="line-note">暂无团购信息</text>
-        <view v-for="offer in shop.offers" :key="offer.id" class="offer"><view><text>{{ offer.title }}</text><text class="price">¥{{ offer.price }}</text></view><AppButton size="small" @click="buy(offer)">查看团购</AppButton></view>
+        <view v-for="offer in shop.offers" :key="offer.id" class="offer">
+          <view v-if="offer.photo || offer.photoFileId" class="offer-thumb">
+            <VideoCover :url="offer.photo" :file-id="offer.photoFileId" lazy />
+          </view>
+          <view class="offer-info">
+            <text class="offer-name">{{ offer.title }}</text>
+            <view class="offer-prices">
+              <text class="price">¥{{ offer.price }}</text>
+              <text v-if="offer.originalPrice != null" class="offer-original-price">¥{{ offer.originalPrice }}</text>
+            </view>
+          </view>
+          <AppButton size="small" @click="buy(offer)">查看</AppButton>
+        </view>
       </view>
       <view class="detail-card">
-        <view class="section-title">他们探过这里</view>
+        <view class="section-title">他们来过这里</view>
         <view class="video-grid"><VideoCard v-for="video in shop.videos" :key="video.id" :video="video" /></view>
       </view>
       <view class="detail-card">
@@ -336,8 +351,13 @@ onShow(() => {
 .navigation-icon { display: block; width: 40rpx; height: 40rpx; }
 .detail-card { padding: 23rpx; margin-bottom: 16rpx; background: var(--surface); border: 1px solid #EDE4DB; border-radius: 23rpx; }
 .line-note { display: block; font-size: 25rpx; color: var(--muted);}
-.offer { display: flex; align-items: center; justify-content: space-between; gap: 12rpx; padding: 14rpx; margin-top: 13rpx; border-radius: 13rpx; background: var(--paper); }
-.price { margin-left: 15rpx; color: var(--orange); font-weight: 750; }
+.offer { display: flex; align-items: center; gap: 14rpx; padding: 14rpx; margin-top: 13rpx; border-radius: 13rpx; background: var(--paper); }
+.offer-thumb { position: relative; flex: none; width: 108rpx; height: 96rpx; overflow: hidden; border-radius: 10rpx; background: var(--brand-soft); }
+.offer-info { flex: 1; min-width: 0; }
+.offer-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 27rpx; font-weight: 650; }
+.offer-prices { display: flex; align-items: baseline; flex-wrap: wrap; gap: 7rpx 12rpx; margin-top: 6rpx; }
+.price { color: var(--orange); font-weight: 750; }
+.offer-original-price { color: var(--muted); font-size: 22rpx; text-decoration: line-through; }
 .video-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 13rpx; }
 .detail-action { display: block; margin-top: 13rpx; }
 .comment-actions { margin: 14rpx 0 12rpx; }

@@ -39,7 +39,9 @@ onBeforeUnmount(() => { ++revision })
 <template>
   <view class="video-cover-fill">
     <image v-if="source" :key="source" class="video-cover-image" :src="source" :lazy-load="lazy" mode="aspectFill" @error="showLocalCover" />
-    <text v-else-if="unavailable" class="cover-unavailable">封面暂不可用</text>
+    <template v-else-if="unavailable">
+      <slot name="fallback"><text class="cover-unavailable">封面暂不可用</text></slot>
+    </template>
   </view>
 </template>
 

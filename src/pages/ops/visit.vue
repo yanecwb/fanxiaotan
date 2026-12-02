@@ -89,11 +89,11 @@ let submitId = ''
 let entryId = ''
 
 const sourcePlatformField: Field = { ...platformField, label: '视频平台' }
-const videoFields = catalogFields('videos', [], [])
+const videoFields = catalogFields('videos')
 const mainVideoFields = videoFields.filter((field) => ['title', 'summary'].includes(field.name))
 const extraVideoFields = videoFields.filter((field) => ['appId', 'path'].includes(field.name))
 const publicationDateField = videoFields.find((field) => field.name === 'visitDate')!
-const bloggerFields = catalogFields('bloggers', [], []).filter(({ name }) => name !== 'status')
+const bloggerFields = catalogFields('bloggers').filter(({ name }) => name !== 'status')
 const loadingShops = computed(() => shops.value.some((shop) => shop.loading))
 const isBili = computed(() => video.value.platform === '哔哩哔哩')
 const formLabel = { fontWeight: '650', color: '#202b24' }
@@ -217,7 +217,7 @@ function shopDetails(source: Partial<ManagedShop> = {}): ShopDetails {
     category: (source.category || '').slice(0, 40), phone: (source.phone || '').trim().slice(0, 30),
     hours: source.hours || '', avgPrice: source.avgPrice == null ? '' : String(source.avgPrice),
     rating: source.rating == null ? '' : String(source.rating),
-    status: source.status === 'published' || source.status === 'archived' ? source.status : 'follow',
+    status: source.status === 'draft' ? 'follow' : source.status ?? 'published',
     verifyStatus: source.verifyStatus || 'pending', checks: Array.from({ length: 4 }, (_, index) => source.checks?.[index] === true),
   }
 }

@@ -3,7 +3,7 @@ const { fail, text, required, oneOf, number, url, imageLink, day, chinaDate, pag
 const { isExternalImage, mapCoverKey } = require('./media')
 const { poi } = require('./tencent-location')
 const bili = require('./bilibili')
-const { readyBlogger, readyShop } = require('./public-catalog')
+const { byId, readyBlogger, readyShop, related } = require('./public-catalog')
 
 const statuses = {
   shops: contentStates, bloggers: ['active', 'archived'], videos: contentStates,
@@ -365,8 +365,19 @@ function offerFields(input, now) {
   return item
 }
 
-async function saveOffer(input, { repo, operator, now }) {
+async function saveOffer(input, context) {
+  const { repo, operator, now } = context
   const item = offerFields(input, now)
+  const previous = input.id ? mustFind(await repo.get('offers', input.id), '套餐') : null
+  revision(previous, input)
+  if (Object.hasOwn(input, 'photoUploadId') || Object.hasOwn(input, 'photoLink')) {
+    const photo = await imageAsset(context, input.photoUploadId, input.photoLink, 'offer', previous?.photoUploadId)
+    item.photoFileId = photo?.fileId || ''
+    item.photoUploadId = photo?.id || ''
+  } else if (previous?.photoFileId) {
+    item.photoFileId = previous.photoFileId
+    item.photoUploadId = previous.photoUploadId
+  }
   await repo.transaction(async (tx) => {
     if (input.id) revision(mustFind(await tx.get('offers', input.id), '套餐'), input)
     mustFind(await tx.get('shops', item.shopId), '门店')
@@ -381,7 +392,10 @@ async function importOffers(input, { repo, operator, now }) {
   const entries = input.rows.map((row) => offerFields({ ...row, id: idFor('offer', row.shopId, row.title), status: 'paused' }, now))
   await repo.transaction(async (tx) => {
     for (const shopId of new Set(entries.map(({ shopId }) => shopId))) mustFind(await tx.get('shops', shopId), '门店')
-    for (const item of entries) await tx.put('offers', item)
+    for (const item of entries) {
+      const previous = await tx.get('offers', item.id)
+      await tx.put('offers', { ...previous, ...item })
+    }
     await audit(tx, 'offer.import', 'meituan', operator, now, String(entries.length))
   })
   return { count: entries.length }
@@ -418,7 +432,7 @@ async function reviewComment(input, { repo, operator, now }) {
   return { id: input.id }
 }
 
-async function adminList(input, { repo }) {
+async function adminList(input, { repo, media }) {
   const section = oneOf(input.section, Object.keys(statuses), '管理模块')
   const paging = page(input)
   const status = input.status ? oneOf(input.status, statuses[section], '状态') : undefined
@@ -427,7 +441,25 @@ async function adminList(input, { repo }) {
   const field = { shops: 'name', bloggers: 'name', videos: 'title', offers: 'title', tasks: 'name', comments: 'body' }[section]
   if (query) filter.like = { [field]: query }
   const rows = await repo.list(section, filter, { ...paging, limit: paging.limit + 1, sort: section === 'tasks' || section === 'comments' ? createdOrder : undefined })
-  return { rows: rows.slice(0, paging.limit), next: rows.length > paging.limit ? paging.offset + paging.limit : null }
+  const items = rows.slice(0, paging.limit)
+  const next = rows.length > paging.limit ? paging.offset + paging.limit : null
+  if (!items.length || !['shops', 'bloggers', 'videos'].includes(section)) return { rows: items, next }
+
+  const covers = section === 'shops' ? byId(await related(repo, 'images', '_id', items.map(({ coverImageId }) => coverImageId))) : null
+  const fileIds = items.map((row) => {
+    if (section === 'bloggers') return row.avatarFileId
+    if (section === 'videos') return row.coverFileId
+    const cover = covers.get(row.coverImageId)
+    return cover?.thumbFileId || cover?.fileId
+  })
+  const urls = await media.urls(fileIds)
+  return {
+    rows: items.map((row, index) => {
+      const fileId = fileIds[index]
+      return fileId ? { ...row, thumbnail: urls[fileId] || '', thumbnailFileId: isExternalImage(fileId) ? undefined : fileId } : row
+    }),
+    next,
+  }
 }
 
 async function adminRecord(input, { repo, media }) {
@@ -446,6 +478,13 @@ async function adminRecord(input, { repo, media }) {
   if (section === 'bloggers') {
     const avatarLink = isExternalImage(item.avatarFileId) ? item.avatarFileId : ''
     return { ...item, avatarLink, avatar: (await media.urls([item.avatarFileId]))[item.avatarFileId] || '' }
+  }
+  if (section === 'offers') {
+    const [shop, urls] = await Promise.all([repo.get('shops', item.shopId), media.urls([item.photoFileId])])
+    return {
+      ...item, shop: shop ? shopOption(shop) : undefined,
+      photoLink: isExternalImage(item.photoFileId) ? item.photoFileId : '', photo: urls[item.photoFileId] || '',
+    }
   }
   return item
 }

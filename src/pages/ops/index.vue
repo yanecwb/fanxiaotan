@@ -3,13 +3,18 @@ import { computed, reactive, ref } from 'vue'
 import { onPullDownRefresh, onShow } from '@dcloudio/uni-app'
 import AppButton from '../../components/AppButton.vue'
 import AppSearch from '../../components/AppSearch.vue'
+import VideoCover from '../../components/VideoCover.vue'
 import type { FeedbackType, PageResult, VerifyStatus } from '../../../shared/domain'
 import { feedbackLabels, verificationLabels } from '../../../shared/domain'
 import { api, errorMessage } from '../../lib/api'
 import { sectionRevision } from '../../lib/content-revisions'
 import { commentStates, sections, taskStates, type Section } from '../../lib/operations'
 
-interface Row { id: string; name?: string; title?: string; city?: string; address?: string; status: string; verifyStatus?: VerifyStatus; platform?: string; body?: string; summary?: string; kind?: string; type?: FeedbackType; price?: number }
+interface Row {
+  id: string; name?: string; title?: string; city?: string; address?: string; status: string; verifyStatus?: VerifyStatus
+  platform?: string; body?: string; summary?: string; kind?: string; type?: FeedbackType; price?: number
+  thumbnail?: string; thumbnailFileId?: string
+}
 interface ListState {
   rows: Row[]
   cursor: number | null
@@ -36,6 +41,8 @@ const current = computed(() => sections.find(({ key }) => key === section.value)
 const filters = computed(() => section.value === 'tasks' ? taskStates : section.value === 'comments' ? commentStates : [])
 const sectionIndex = computed(() => sections.findIndex(({ key }) => key === section.value))
 const sectionTabs = [...sections]
+const thumbnailIcons: Partial<Record<Section, string>> = { shops: 'photo', bloggers: 'account-fill', videos: 'play-right-fill' }
+const thumbnailIcon = computed(() => thumbnailIcons[section.value])
 const filterIndex = computed(() => filters.value.findIndex(({ key }) => key === selection.value.status))
 const activeTab = { color: '#73151D', fontWeight: '700' }
 const inactiveTab = { color: '#596759' }
@@ -148,6 +155,13 @@ onPullDownRefresh(async () => {
       <up-cell-group v-else :border="false">
         <up-cell v-for="(row, index) in list.rows" :key="row.id" :title="row.name || row.title || '门店评论'" :label="description(row)"
           :title-style="{ fontWeight: '650' }" :border="index < list.rows.length - 1" is-link @click="open(row.id)">
+          <template v-if="thumbnailIcon" #icon>
+            <view class="row-thumbnail" :class="{ 'row-avatar': section === 'bloggers' }">
+              <VideoCover :url="row.thumbnail" :file-id="row.thumbnailFileId" lazy>
+                <template #fallback><up-icon :name="thumbnailIcon" size="18" color="#96686C" /></template>
+              </VideoCover>
+            </view>
+          </template>
           <template #value>
             <up-tag v-if="statusLabel(row)" :text="statusLabel(row)" size="mini" shape="circle"
               :type="row.verifyStatus === 'suspect' ? 'warning' : 'primary'" plain plain-fill />
@@ -173,5 +187,7 @@ onPullDownRefresh(async () => {
 .platform { padding: 14rpx; border: 1px solid var(--line); border-radius: 16rpx; }
 .rows { margin-top: 14rpx; }
 .rows-skeleton { padding: 24rpx 30rpx; }
+.row-thumbnail { position: relative; flex: none; width: 94rpx; height: 76rpx; overflow: hidden; border-radius: 12rpx; background: var(--brand-soft); }
+.row-thumbnail.row-avatar { width: 76rpx; border-radius: 50%; }
 .ops-state { display: grid; gap: 16rpx; margin-top: 16rpx; }
 </style>

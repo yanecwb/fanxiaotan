@@ -5,6 +5,7 @@ import AppSearch from './AppSearch.vue'
 import type { PageResult, Poi, PoiSearchResult, VisitShopChoice } from '../../shared/domain'
 import { api, errorMessage } from '../lib/api'
 
+defineProps<{ existingOnly?: boolean }>()
 const emit = defineEmits<{ existing: [shop: VisitShopChoice]; newPoint: [point: Poi] }>()
 const searchMap = ref(false)
 const keyword = ref('')
@@ -60,7 +61,7 @@ function pickCity(event: { detail: { value: string[] } }) { changeCity(event.det
 
 <template>
   <view class="shop-search">
-    <up-tabs :list="sources" :current="searchMap ? 1 : 0" :scrollable="false" line-color="#73151D"
+    <up-tabs v-if="!existingOnly" :list="sources" :current="searchMap ? 1 : 0" :scrollable="false" line-color="#73151D"
       :active-style="{ color: '#73151D', fontWeight: '700' }" :item-style="{ height: '70rpx' }" @change="changeSource($event.map)" />
     <picker v-if="searchMap" mode="region" level="city" @change="pickCity">
       <view class="city-filter"><up-icon name="map" color="#73151D" size="16" />{{ city || '全国' }}<up-icon name="arrow-down" size="12" /></view>

@@ -2,14 +2,14 @@ const { randomUUID } = require('node:crypto')
 const { get } = require('node:https')
 const { AppError, fail, oneOf, mustFind, idFor } = require('./validation')
 
-const kinds = ['shop', 'thumb', 'video', 'avatar']
+const kinds = ['shop', 'thumb', 'video', 'avatar', 'offer']
 const imageLimit = 5 * 1024 * 1024
 const profileAvatarLimit = 256 * 1024
 const profileAvatarDirectory = 'fanxao-profile-avatars/'
 const mapCoverOrigin = 'https://pub-fa234d73b115449b81ada5c631af54af.r2.dev'
 const mapCoverLimit = 512 * 1024
 const pngHeader = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
-const storedImage = /^cloud:\/\/([a-z0-9-]+)\.([a-z0-9-]+)\/((?:fanxao-media\/(?:shop|thumb|video|avatar)\/|fanxao-profile-avatars\/)[a-f0-9-]{36}\.(?:jpg|png|webp))$/
+const storedImage = /^cloud:\/\/([a-z0-9-]+)\.([a-z0-9-]+)\/((?:fanxao-media\/(?:shop|thumb|video|avatar|offer)\/|fanxao-profile-avatars\/)[a-f0-9-]{36}\.(?:jpg|png|webp))$/
 const isExternalImage = (reference) => typeof reference === 'string' && /^https:\/\//i.test(reference)
 
 function createOriginSigner(runtime, environment) {

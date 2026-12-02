@@ -23,7 +23,7 @@ function play() {
   const item = video.value;
   if (!item) return;
   const timestamp = new Date().getTime();
-  item.appId = "wx7564fd5313d24844";
+  item.appId = "wx7564fd5313d24844";//美团wx2c348cf579062e56
   item.path = `pages/video/video?__preload_=${timestamp * 10 + 3}&__key_=${timestamp * 10 + 4}&avid=${item.aid}`;
   if (item.appId && item.path) {
     wx.navigateToMiniProgram({

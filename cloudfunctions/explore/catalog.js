@@ -176,8 +176,10 @@ async function getShopDetail(input, context) {
     input.includeComments === true ? approvedComments(repo, shop.id, page({})).catch(() => undefined) : undefined,
   ])
   const videos = graph.videosFor(shop.id).slice(0, 20)
+  const activeOffers = settings?.meituan ? offers.filter((offer) => validOffer(offer, now)) : []
   const urls = await media.urls(images.map(({ fileId }) => fileId).concat(
     videos.map(({ coverFileId }) => coverFileId), [...graph.bloggers.values()].map(({ avatarFileId }) => avatarFileId),
+    activeOffers.map(({ photoFileId }) => photoFileId),
   ))
   const album = images.map(({ fileId }) => urls[fileId]).filter(Boolean)
   const cover = images.find(({ id }) => id === shop.coverImageId)
@@ -186,7 +188,10 @@ async function getShopDetail(input, context) {
     verifyTime: shop.verifyTime, rating: shop.rating, images: album,
     ...(comments ? { comments } : {}),
     videos: videos.map((video) => publicVideo(video, urls, publicBlogger(graph.bloggers.get(video.bloggerId), urls))),
-    offers: settings?.meituan ? offers.filter((offer) => validOffer(offer, now)) : [],
+    offers: activeOffers.map(({ photoUploadId, photoFileId, ...offer }) => ({
+      ...offer,
+      ...(photoFileId ? { photo: urls[photoFileId] || '', photoFileId: isExternalImage(photoFileId) ? undefined : photoFileId } : {}),
+    })),
   }
 }
 

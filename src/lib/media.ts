@@ -2,6 +2,7 @@ import { api } from './api'
 
 interface UploadTicket { id: string; path: string; fileId: string }
 interface ImageReceipt { id: string; fileId: string; url: string }
+type CoverKind = 'video' | 'avatar' | 'offer'
 
 async function shrink(path: string, width: number, height: number) {
   const image = await wx.getImageInfo({ src: path })
@@ -13,7 +14,7 @@ async function shrink(path: string, width: number, height: number) {
   return result.tempFilePath
 }
 
-async function transfer(path: string, kind: 'shop' | 'thumb' | 'video' | 'avatar'): Promise<ImageReceipt> {
+async function transfer(path: string, kind: 'shop' | 'thumb' | CoverKind): Promise<ImageReceipt> {
   const image = await wx.getImageInfo({ src: path })
   const extension = image.type.toLowerCase().replace('jpeg', 'jpg')
   if (!['jpg', 'png', 'webp'].includes(extension)) throw new Error('请选择 JPG、PNG 或 WebP 图片')
@@ -31,8 +32,8 @@ export async function uploadShopPhoto(path: string) {
   return { uploadId: results[0].id, thumbUploadId: results[1].id, url: results[1].url || results[0].url }
 }
 
-export async function uploadCover(path: string, kind: 'video' | 'avatar') {
-  const size = kind === 'avatar' ? 400 : 1000
+export async function uploadCover(path: string, kind: CoverKind) {
+  const size = kind === 'video' ? 1000 : 400
   return transfer(await shrink(path, size, size), kind)
 }
 

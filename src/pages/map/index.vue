@@ -497,7 +497,7 @@ onUnload(() => {
   <view class="explore-screen" :style="{ paddingTop: padding }">
     <view class="explore-header">
       <view class="headline">
-        <button class="wordmark" @click="openOperations"><image class="brand-pin" src="/static/map2-fill.png" />饭小探</button>
+        <button class="wordmark" @click="openOperations"><image class="brand-pin" src="https://pub-fa234d73b115449b81ada5c631af54af.r2.dev/Shops_Img/logo.png" />饭小探</button>
       </view>
       <up-search placeholder="搜索店名或博主" disabled :show-action="false" height="74rpx" shape="square"
         bg-color="#fffefa" border-color="#dde3d8" search-icon-color="#81575D" @click="openSearch" />
@@ -567,7 +567,7 @@ onUnload(() => {
 .explore-header { padding: 10rpx 26rpx 17rpx; }
 .headline { display: flex; align-items: center; min-height: 71rpx; margin: 0 1rpx 11rpx; }
 .wordmark { padding: 0; background: transparent; display: flex; align-items: center; gap: 14rpx; color: var(--ink); font-size: 36rpx; font-weight: 820; line-height: initial; white-space: nowrap; }
-.brand-pin { width: 60rpx; height: 60rpx; }
+.brand-pin { width: 60rpx; height: 60rpx; border-radius: 50%; object-fit: cover; }
 .map-frame { position: relative; background: #dfe7d7; }
 .map-error { position: absolute; top: 12rpx; left: 20rpx; right: 20rpx; padding: 14rpx; border-radius: 12rpx; background-color: #fff1e8; color: #742d19; font-size: 24rpx; }
 .empty-map { padding: 14rpx 26rpx; color: var(--muted); font-size: 24rpx; }

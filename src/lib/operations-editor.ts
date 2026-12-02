@@ -23,7 +23,7 @@ export function displayPlatform(value: unknown) {
 
 export const reviewFields: Field[] = [address, ...location, phone]
 
-export function catalogFields(section: Section, shops: AdminChoice[], bloggers: AdminChoice[]): Field[] {
+export function catalogFields(section: Section, bloggers: AdminChoice[] = []): Field[] {
   switch (section) {
     case 'shops': return [
       { name: 'category', label: '品类' }, phone, { name: 'hours', label: '营业时间', kind: 'time-range' },
@@ -43,9 +43,8 @@ export function catalogFields(section: Section, shops: AdminChoice[], bloggers: 
       { name: 'visitDate', label: '视频发布日期', kind: 'date' }, { name: 'summary', label: '视频简介', kind: 'multiline' }, status,
     ]
     case 'offers': return [
-      { name: 'shopId', label: '实际店铺', kind: 'select', options: shops.map(({ id, name, city }) => ({ label: (city ? city + ' · ' : '') + name, value: id })) },
       { name: 'title', label: '套餐名称' }, { name: 'price', label: '现价', kind: 'digit' },
-      { name: 'originalPrice', label: '原价', kind: 'digit' }, { name: 'expireAt', label: '有效期', kind: 'date' },
+      { name: 'originalPrice', label: '原价（选填）', kind: 'digit' }, { name: 'expireAt', label: '有效期', kind: 'date' },
       { name: 'appId', label: '目标小程序 AppID' }, { name: 'path', label: '套餐推广路径' },
       { name: 'status', label: '套餐状态', kind: 'select', options: [{ label: '停用', value: 'paused' }, { label: '可用', value: 'active' }] },
     ]

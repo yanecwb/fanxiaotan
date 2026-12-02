@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
-import type { AdminChoice, ManagedShop, PageResult, PhotoInput, Poi, PoiSearchResult, Task } from '../../../shared/domain'
+import type { AdminChoice, ManagedShop, PageResult, PhotoInput, Poi, PoiSearchResult, Task, VisitShopChoice } from '../../../shared/domain'
 import { chinaDate, feedbackLabels, verificationChecks } from '../../../shared/domain'
 import AppButton from '../../components/AppButton.vue'
 import AppSearch from '../../components/AppSearch.vue'
 import OpsField from '../../components/OpsField.vue'
 import OpsShopForm from '../../components/OpsShopForm.vue'
 import PhotoPicker from '../../components/PhotoPicker.vue'
+import VideoCover from '../../components/VideoCover.vue'
+import VisitShopPicker from '../../components/VisitShopPicker.vue'
 import { api, errorMessage } from '../../lib/api'
 import { markSectionsChanged } from '../../lib/content-revisions'
 import { sections, type Section } from '../../lib/operations'
@@ -26,6 +28,8 @@ const task = ref<Task>()
 const relatedShop = ref<ManagedShop>()
 const photos = ref<PhotoInput[]>([])
 const shopIds = ref<string[]>([])
+const offerShop = ref<VisitShopChoice>()
+const showOfferShopSearch = ref(true)
 const preview = ref('')
 const uploading = ref(false)
 const error = ref('')
@@ -45,12 +49,14 @@ const closeShop = ref(false)
 const resolution = ref('')
 const batchInput = ref('')
 const action = computed(() => sections.find(({ key }) => key === section.value)!)
-const editorFields = computed(() => catalogFields(section.value, shops.value, bloggers.value))
+const editorFields = computed(() => catalogFields(section.value, bloggers.value))
 const selectedChecks = computed(() => verificationChecks.flatMap((_, index) => checks.value[index] ? [String(index)] : []))
 const formLabel = { fontWeight: '650', color: '#202b24' }
 const parsedOffers = computed(() => parseOfferBatch(batchInput.value, shops.value))
 const hasMapPoint = computed(() => Boolean(form.value.name && form.value.address && Number.isFinite(form.value.lat) && Number.isFinite(form.value.lng)))
-const currentImageLink = computed(() => String(form.value[section.value === 'bloggers' ? 'avatarLink' : 'coverLink'] || ''))
+const imageField = computed(() => section.value === 'bloggers' ? 'avatar' : section.value === 'offers' ? 'photo' : 'cover')
+const currentImageLink = computed(() => String(form.value[imageField.value + 'Link'] || ''))
+const hasOfferPhoto = computed(() => Boolean(form.value.photoUploadId || form.value.photoLink))
 
 async function options(type: 'shops' | 'bloggers') {
   let cursor: number | null = 0
@@ -69,19 +75,23 @@ async function load() {
     const [existing, request, shopOptions, bloggerOptions] = await Promise.all([
       id.value ? api<Record<string, unknown>>('adminRecord', { section: section.value, id: id.value }) : undefined,
       requestId.value ? api<Task>('adminRecord', { section: 'tasks', id: requestId.value }) : undefined,
-      section.value === 'videos' || section.value === 'offers' ? options('shops') : [],
+      section.value === 'videos' || batch.value ? options('shops') : [],
       section.value === 'videos' ? options('bloggers') : [],
     ])
     const defaults: Partial<Record<Section, object>> = {
-      shops: { name: request?.name, city: request?.city, status: 'draft', verifyStatus: 'pending' },
+      shops: { name: request?.name, city: request?.city, status: 'published', verifyStatus: 'pending' },
       bloggers: { status: 'active' }, videos: { status: 'draft' },
-      offers: { status: 'paused' },
+      offers: { appId: 'wx2c348cf579062e56', status: 'active' },
     }
     shops.value = shopOptions
     bloggers.value = bloggerOptions
     task.value = section.value === 'tasks' ? existing as unknown as Task : undefined
     if (task.value?.shopId) relatedShop.value = await api<ManagedShop>('adminRecord', { section: 'shops', id: task.value.shopId })
     form.value = section.value === 'tasks' ? { ...relatedShop.value } : { ...defaults[section.value], ...existing }
+    if (section.value === 'offers') {
+      offerShop.value = existing?.shop as VisitShopChoice | undefined
+      showOfferShopSearch.value = !offerShop.value
+    }
     if (section.value === 'bloggers' && form.value.platform) form.value.platform = displayPlatform(form.value.platform)
     if (section.value === 'shops') {
       poiKeyword.value = String(form.value.name || '')
@@ -90,7 +100,7 @@ async function load() {
     }
     photos.value = Array.isArray(existing?.photos) ? existing.photos : []
     shopIds.value = Array.isArray(existing?.shopIds) ? existing.shopIds : []
-    preview.value = String(existing?.coverUrl || existing?.avatar || '')
+    preview.value = String(existing?.photo || existing?.coverUrl || existing?.avatar || '')
     const savedChecks = form.value.checks
     checks.value = Array.from({ length: 4 }, (_, index) => Array.isArray(savedChecks) && savedChecks[index] === true)
     applyReview.value = Boolean(relatedShop.value)
@@ -114,6 +124,12 @@ function setChecks(values: string[]) {
   checks.value = verificationChecks.map((_, index) => values.includes(String(index)))
 }
 
+function selectOfferShop(shop: VisitShopChoice) {
+  offerShop.value = shop
+  form.value.shopId = shop.id
+  showOfferShopSearch.value = false
+}
+
 function changeSuspect(enabled: boolean) { form.value.verifyStatus = enabled ? 'suspect' : 'pending' }
 function chooseShopCity(event: { detail: { value: string[]; code?: string[] } }) {
   form.value.city = event.detail.value[1] || event.detail.value[0]
@@ -121,16 +137,16 @@ function chooseShopCity(event: { detail: { value: string[]; code?: string[] } })
   form.value.cityCode = code && code.slice(2, 4) !== '90' ? code.slice(0, 4) + '00' : code || ''
 }
 async function upload(paths: string[]) {
-  if (uploading.value || !paths.length) return
+  if (busy.value || uploading.value || !paths.length) return
   uploading.value = true
   error.value = ''
   try {
     if (section.value === 'shops') {
       for (const path of paths) photos.value.push(await uploadShopPhoto(path))
     } else {
-      const avatar = section.value === 'bloggers'
-      const result = await uploadCover(paths[0], avatar ? 'avatar' : 'video')
-      setImage(result.url, result.id)
+      const kind = section.value === 'bloggers' ? 'avatar' : section.value === 'offers' ? 'offer' : 'video'
+      const result = await uploadCover(paths[0], kind)
+      setImage(result.url, result.id, result.fileId)
     }
   } catch (failure) {
     const message = errorMessage(failure)
@@ -138,10 +154,11 @@ async function upload(paths: string[]) {
   } finally { uploading.value = false }
 }
 
-function setImage(url: string, uploadId = '') {
-  const avatar = section.value === 'bloggers'
-  form.value[avatar ? 'avatarUploadId' : 'coverUploadId'] = uploadId
-  form.value[avatar ? 'avatarLink' : 'coverLink'] = uploadId ? '' : url
+function setImage(url: string, uploadId = '', fileId = '') {
+  const field = imageField.value
+  form.value[field + 'UploadId'] = uploadId
+  form.value[field + 'Link'] = uploadId ? '' : url
+  if (field === 'photo') form.value.photoFileId = fileId
   preview.value = url
   error.value = ''
 }
@@ -232,6 +249,10 @@ async function save(statusOverride?: string) {
   if (busy.value || uploading.value) return
   if (section.value === 'shops' && (!hasMapPoint.value || !form.value.city)) {
     error.value = '请先选择门店和所在城市'
+    return
+  }
+  if (section.value === 'offers' && !batch.value && !form.value.shopId) {
+    error.value = '请搜索并选择实际店铺'
     return
   }
   busy.value = true
@@ -350,6 +371,20 @@ onLoad((query) => {
 
       <view v-if="!batch && !task && section !== 'comments' && section !== 'shops'" class="editor-card">
         <up-form :model="form" label-position="top" label-width="100%" :label-style="formLabel">
+          <up-form-item v-if="section === 'offers'" label="实际店铺" prop="shopId">
+            <view class="offer-shop-field">
+              <view v-if="offerShop" class="offer-shop-selection">
+                <view class="offer-shop-details">
+                  <text class="offer-shop-name">{{ offerShop.name }}</text>
+                  <text class="micro">{{ [offerShop.city, offerShop.address].filter(Boolean).join(' · ') }}</text>
+                </view>
+                <AppButton variant="quiet" size="small" @click="showOfferShopSearch = !showOfferShopSearch">
+                  {{ showOfferShopSearch ? '收起' : '更换' }}
+                </AppButton>
+              </view>
+              <VisitShopPicker v-if="showOfferShopSearch" existing-only @existing="selectOfferShop" />
+            </view>
+          </up-form-item>
           <OpsField v-for="field in editorFields" :key="field.name" :field="field" :model-value="form[field.name]" @update:model-value="setField(field.name, $event)" />
         </up-form>
       </view>
@@ -369,6 +404,22 @@ onLoad((query) => {
             :current-link="currentImageLink" @select="upload" @link="setImage($event)" @error="error = $event" />
           <AppButton v-if="section === 'bloggers' && (form.avatarUploadId || form.avatarLink)" variant="quiet" size="small"
             :disabled="busy || uploading" @click="setImage('')">移除头像</AppButton>
+        </view>
+      </view>
+
+      <view v-if="section === 'offers' && !batch" class="editor-card">
+        <text class="section-title">套餐图片（选填）</text>
+        <view class="inline-actions editor-spaced offer-photo-actions">
+          <template v-if="hasOfferPhoto">
+            <view class="offer-photo-preview">
+              <VideoCover :url="preview" :file-id="currentImageLink ? '' : String(form.photoFileId || '')" />
+            </view>
+            <button class="offer-photo-remove" :disabled="busy || uploading" aria-label="移除套餐图片" @click="setImage('')">
+              <image src="/static/del.png" mode="aspectFit" />
+            </button>
+          </template>
+          <PhotoPicker v-else :remaining="1" label="相册或拍照" :loading="uploading" :disabled="busy"
+            @select="upload" @link="setImage($event)" @error="error = $event" />
         </view>
       </view>
 
@@ -417,4 +468,12 @@ onLoad((query) => {
 .poi-cities { display: flex; flex-wrap: wrap; gap: 10rpx; margin-top: 16rpx; }
 .poi-cities .field-label { width: 100%; }
 .editor-error { display: block; margin-bottom: 16rpx; }
+.offer-shop-field { width: 100%; min-width: 0; }
+.offer-shop-selection { display: flex; align-items: center; justify-content: space-between; gap: 14rpx; padding: 12rpx 14rpx; background: var(--paper); border-radius: 12rpx; }
+.offer-shop-details { display: flex; flex-direction: column; gap: 4rpx; min-width: 0; }
+.offer-shop-name { font-weight: 650; }
+.offer-photo-actions { display: flex; }
+.offer-photo-preview { position: relative; width: 190rpx; height: 130rpx; overflow: hidden; border-radius: 14rpx; background: var(--paper); }
+.offer-photo-remove { display: grid; place-items: center; width: 64rpx; height: 64rpx; padding: 0; border-radius: 18rpx; background: var(--brand-soft); }
+.offer-photo-remove image { width: 30rpx; height: 30rpx; }
 </style>

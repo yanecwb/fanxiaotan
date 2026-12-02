@@ -22,13 +22,18 @@ const emit = defineEmits<{
   error: [message: string]
 }>()
 const labelStyle = { fontWeight: '650', color: '#202b24' }
-const shopFields = catalogFields('shops', [], [])
+const shopFields = catalogFields('shops')
 const fields = computed(() => props.embedded ? shopFields.map((field) => field.name === 'status'
   ? { ...field, options: [{ label: '随探店保存', value: 'follow' }, ...(field.options || [])] } : field) : shopFields)
 const selectedChecks = computed(() => verificationChecks.flatMap((_, index) => props.checks[index] ? [String(index)] : []))
+const allChecked = computed(() => selectedChecks.value.length === verificationChecks.length)
 
 function setChecks(values: string[]) {
   emit('update:checks', verificationChecks.map((_, index) => values.includes(String(index))))
+}
+
+function toggleAllChecks() {
+  emit('update:checks', verificationChecks.map(() => !allChecked.value))
 }
 
 function movePhoto(index: number, destination: number) {
@@ -62,13 +67,24 @@ function addPhotoLink(link: string) {
       <text class="section-title">门店图片</text>
       <text class="shop-form-hint">第一张为封面，发布前至少添加一张。</text>
       <view v-for="(photo, index) in photos" :key="photo.uploadId || photo.externalUrl" class="shop-form-photo">
-        <up-image :src="photo.url" mode="aspectFill" width="100rpx" height="72rpx" radius="9rpx" />
-        <text class="micro">{{ index === 0 ? '封面' : '第 ' + (index + 1) + ' 张' }}</text>
-        <view class="shop-photo-actions">
-          <AppButton v-if="index > 0" variant="quiet" size="small" :disabled="uploading" @click="movePhoto(index, 0)">设为封面</AppButton>
-          <AppButton v-if="index > 0" variant="quiet" size="small" :disabled="uploading" @click="movePhoto(index, index - 1)">上移</AppButton>
-          <AppButton v-if="index < photos.length - 1" variant="quiet" size="small" :disabled="uploading" @click="movePhoto(index, index + 1)">下移</AppButton>
-          <AppButton variant="quiet" size="small" :disabled="uploading" @click="emit('update:photos', photos.filter((_, i) => i !== index))">移除</AppButton>
+        <up-image :src="photo.url" mode="aspectFill" width="196rpx" height="134rpx" radius="9rpx" />
+        <view class="shop-photo-info">
+          <text class="micro">{{ index === 0 ? '封面' : '第 ' + (index + 1) + ' 张' }}</text>
+          <view class="shop-photo-actions">
+            <AppButton v-if="index > 0" variant="quiet" size="small" :disabled="uploading" @click="movePhoto(index, 0)">设为封面</AppButton>
+            <button v-if="index > 0" class="shop-photo-action" :disabled="disabled || uploading" aria-label="上移图片"
+              @click="movePhoto(index, index - 1)">
+              <image src="/static/move_up.png" mode="aspectFit" />
+            </button>
+            <button v-if="index < photos.length - 1" class="shop-photo-action" :disabled="disabled || uploading" aria-label="下移图片"
+              @click="movePhoto(index, index + 1)">
+              <image src="/static/move_down.png" mode="aspectFit" />
+            </button>
+            <button class="shop-photo-action" :disabled="disabled || uploading" aria-label="移除图片"
+              @click="emit('update:photos', photos.filter((_, i) => i !== index))">
+              <image src="/static/del.png" mode="aspectFit" />
+            </button>
+          </view>
         </view>
       </view>
       <PhotoPicker :remaining="9 - photos.length" label="相册或拍照" :disabled="disabled || uploading" :loading="uploading"
@@ -76,7 +92,12 @@ function addPhotoLink(link: string) {
     </view>
 
     <view class="shop-form-section">
-      <text class="section-title">核验清单</text>
+      <view class="shop-checks-header">
+        <text class="section-title">核验清单</text>
+        <AppButton variant="quiet" size="small" :disabled="disabled" @click="toggleAllChecks">
+          {{ allChecked ? '取消全选' : '全选' }}
+        </AppButton>
+      </view>
       <up-checkbox-group :model-value="selectedChecks" placement="column" active-color="#73151D" class="shop-checks" @change="setChecks">
         <up-checkbox v-for="(label, index) in verificationChecks" :key="label" :name="String(index)" :label="label" />
       </up-checkbox-group>
@@ -92,8 +113,14 @@ function addPhotoLink(link: string) {
 .shop-form.embedded .shop-form-section:last-child { margin-bottom: 0; }
 .shop-form-busy { pointer-events: none; }
 .shop-form-hint { display: block; margin: 8rpx 0 16rpx; color: var(--muted); font-size: 25rpx; }
-.shop-form-photo, .shop-photo-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10rpx; }
+.shop-photo-info { display: flex; align-items: center; justify-content: space-between; gap: 10rpx; }
+.shop-form-photo, .shop-photo-actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10rpx;  }
 .shop-form-photo { margin: 0 0 13rpx; }
+.shop-photo-action { display: flex; flex: none; align-items: center; justify-content: center; width: 64rpx; height: 64rpx; padding: 0; border-radius: 18rpx; background: var(--brand-soft); }
+.shop-photo-action image { display: block; width: 30rpx; height: 30rpx; }
+.shop-photo-action[disabled] { opacity: 0.5; }
+.shop-checks-header { display: flex; align-items: center; justify-content: space-between; gap: 12rpx; }
+.shop-checks-header .section-title { margin-bottom: 0; }
 .shop-checks { display: block; margin: 14rpx 0; }
 .shop-suspect { display: flex; align-items: center; justify-content: space-between; min-height: 64rpx; gap: 12rpx; font-size: 26rpx; }
 </style>

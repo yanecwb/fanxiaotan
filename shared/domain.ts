@@ -75,6 +75,8 @@ export interface Offer {
   title: string
   price: number
   originalPrice?: number
+  photo?: string
+  photoFileId?: string
   appId: string
   path: string
   expireAt: string
