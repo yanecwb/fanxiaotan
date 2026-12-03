@@ -46,7 +46,10 @@ const recommendationState = ref<'loading' | 'ready' | 'error'>('loading')
 const location = ref({ city: '', cityCode: '' })
 const error = ref('')
 const selectedPinId = ref<number>()
-const padding = headerPadding()
+const statusBarPadding = headerPadding()
+const capsule = wx.getMenuButtonBoundingClientRect()
+const headerRight = capsule.left > 0 ? Math.max(96, wx.getWindowInfo().windowWidth - capsule.left + 8) : 104
+const mapSize = shallowRef(mapWindowSize())
 let viewport: Bounds | undefined
 let viewportMoving = false
 let mapRequest = 0
@@ -71,6 +74,13 @@ let lastPublicRevision = publicRevision()
 let lastBloggerRevision = sectionRevision('bloggers')
 let viewportTimer: ReturnType<typeof setTimeout> | undefined
 const pinIds = new Map<string, number>()
+
+function mapWindowSize() {
+  const { windowWidth, windowHeight } = wx.getWindowInfo()
+  return { width: windowWidth, height: Math.max(windowHeight * 0.62, windowWidth * 520 / 750) }
+}
+
+function resizeMap() { mapSize.value = mapWindowSize() }
 
 watch(() => Boolean(pendingMap.value || cityOutlineLoading.value), (loading, _previous, onCleanup) => {
   if (!loading) {
@@ -451,6 +461,7 @@ function locateFromMap() {
 }
 
 onLoad((query) => {
+  wx.onWindowResize(resizeMap)
   uni.$on('select-blogger', addBlogger)
   if (query?.bloggerId && query.bloggerName) selectedBloggers.value = [{ id: query.bloggerId, name: query.bloggerName, platform: '' }]
   void loadMap()
@@ -483,6 +494,7 @@ onShow(() => {
   }
 })
 onUnload(() => {
+  wx.offWindowResize(resizeMap)
   pageActive = false
   cancelCityRequest()
   resetMapRequest()
@@ -494,84 +506,122 @@ onUnload(() => {
 </script>
 
 <template>
-  <view class="explore-screen" :style="{ paddingTop: padding }">
+  <view class="explore-screen" :style="{ '--explore-status-bar': statusBarPadding, '--explore-map-height': mapSize.height + 'px' }">
     <view class="explore-header">
-      <view class="headline">
-        <button class="wordmark" @click="openOperations"><image class="brand-pin" src="https://pub-fa234d73b115449b81ada5c631af54af.r2.dev/Shops_Img/logo.png" />饭小探</button>
+      <view class="explore-header-art" aria-hidden="true">
+        <image class="explore-header-image" src="/static/home-header-food-street.png" mode="scaleToFill" />
       </view>
-      <up-search placeholder="搜索店名或博主" disabled :show-action="false" height="74rpx" shape="square"
-        bg-color="#fffefa" border-color="#dde3d8" search-icon-color="#81575D" @click="openSearch" />
+      <view class="headline" :style="{ paddingRight: headerRight + 'px' }">
+        <button class="wordmark" @click="openOperations"><image class="brand-pin" src="https://pub-fa234d73b115449b81ada5c631af54af.r2.dev/Shops_Img/logo.png" />饭小探</button>
+        <button class="search-entry" aria-label="搜索店名或博主" @click="openSearch">
+          <up-icon name="search" color="#ffffff" size="22" />
+        </button>
+      </view>
     </view>
     <view class="map-frame">
-      <MapSurface :camera="camera" :pins="pins" :min-zoom="national.zoom" :show-national="!cityLayer" :show-location="!!userPosition"
-        :outline="cityFocus?.outline?.rings" :loading="showMapLoading && !error" :user-position="userPosition"
+      <MapSurface :camera="camera" :pins="pins" :size="mapSize" :min-zoom="national.zoom" :show-national="!cityLayer" :show-location="!!userPosition"
+        :outline="cityFocus?.outline?.rings" :user-position="userPosition" :loading="showMapLoading && !error"
         @pick="pick" @region-start="regionStarted" @region="regionChanged" @national="returnToNational" @locate="locateFromMap" />
       <cover-view v-if="error" class="map-error" @click="refreshMap()">{{ error }} · 重试</cover-view>
     </view>
-    <view class="creators-panel">
-      <view class="creators-heading">
-        <text class="panel-title">探店博主</text>
-        <button class="creators-more" @click="openBloggers">
-          查看全部<up-icon name="arrow-right" size="10" color="#73151D" />
-        </button>
-      </view>
-      <view v-if="creatorLoading && !homeCreators.length" class="creators-grid" aria-label="正在加载探店博主">
-        <view v-for="slot in HOME_BLOGGER_COUNT" :key="slot" class="creator">
-          <view class="avatar-border"><view class="creator-skeleton-avatar skeleton" /></view>
-          <view class="creator-skeleton-name skeleton" />
-        </view>
-      </view>
-      <view v-else-if="homeCreators.length" class="creators-grid">
-        <view v-for="blogger in homeCreators" :key="blogger.id" class="creator-entry" :class="{ active: bloggerIds.includes(blogger.id) }">
-          <button class="creator" :aria-label="bloggerIds.includes(blogger.id) ? '查看' + blogger.name + '的主页' : '筛选' + blogger.name + '探过的门店'"
-            @click="tapCreator(blogger)">
-            <view class="avatar-border"><CreatorAvatar :blogger="blogger" /></view><text>{{ blogger.name }}</text>
-          </button>
-          <button v-if="bloggerIds.includes(blogger.id)" class="creator-remove" :aria-label="'取消选中' + blogger.name" @click.stop="removeBlogger(blogger.id)">
-            <text class="creator-remove-icon" aria-hidden="true">×</text>
+    <view class="creators-recommend">
+      <view class="creators-panel">
+        <view class="creators-heading">
+          <text class="panel-title">探店博主</text>
+          <button class="creators-more" @click="openBloggers">
+            查看全部<up-icon name="arrow-right" size="10" color="#73151D" />
           </button>
         </view>
-      </view>
-      <view v-else class="creator-empty">
-        <button v-if="creatorError" class="quiet-link" @click="loadCreators">加载失败，点此重试</button><text v-else>暂无已收录博主</text>
-      </view>
-    </view>
-
-    <view class="recommend-panel">
-      <text class="panel-title">{{ recommendationCity ? recommendationCity + '探店上新' : '店铺推荐' }}</text>
-      <view v-if="recommended.length" class="recommend-grid">
-        <button v-for="shop in recommended" :key="shop.id" class="recommend-card" @click="openShop(shop)">
-          <up-image :src="shop.photo || ''" mode="aspectFill" width="100%" height="200rpx" lazy-load />
-          <view class="recommend-caption"><text class="result-title">{{ shop.name }}</text><text class="micro">{{ shop.city }}{{ shop.category ? ' · ' + shop.category : '' }}</text></view>
-        </button>
-      </view>
-      <view v-else-if="recommendationState === 'loading'" class="recommend-grid" aria-label="正在加载店铺推荐">
-        <view v-for="slot in 2" :key="slot" class="recommend-card recommend-placeholder">
-          <view class="recommend-placeholder-photo skeleton" />
-          <view class="recommend-caption">
-            <view class="recommend-placeholder-title skeleton" />
-            <view class="recommend-placeholder-meta skeleton" />
+        <view v-if="creatorLoading && !homeCreators.length" class="creators-grid" aria-label="正在加载探店博主">
+          <view v-for="slot in HOME_BLOGGER_COUNT" :key="slot" class="creator">
+            <view class="avatar-border"><view class="creator-skeleton-avatar skeleton" /></view>
+            <view class="creator-skeleton-name skeleton" />
           </view>
         </view>
+        <view v-else-if="homeCreators.length" class="creators-grid">
+          <view v-for="blogger in homeCreators" :key="blogger.id" class="creator-entry" :class="{ active: bloggerIds.includes(blogger.id) }">
+            <button class="creator" :aria-label="bloggerIds.includes(blogger.id) ? '查看' + blogger.name + '的主页' : '筛选' + blogger.name + '探过的门店'"
+              @click="tapCreator(blogger)">
+              <view class="avatar-border"><CreatorAvatar :blogger="blogger" /></view><text>{{ blogger.name }}</text>
+            </button>
+            <button v-if="bloggerIds.includes(blogger.id)" class="creator-remove" :aria-label="'取消选中' + blogger.name" @click.stop="removeBlogger(blogger.id)">
+              <text class="creator-remove-icon" aria-hidden="true">×</text>
+            </button>
+          </view>
+        </view>
+        <view v-else class="creator-empty">
+          <button v-if="creatorError" class="quiet-link" @click="loadCreators">加载失败，点此重试</button><text v-else>暂无已收录博主</text>
+        </view>
       </view>
-      <view v-else class="empty-recommendations">
-        <button v-if="recommendationState === 'error'" class="quiet-link" @click="loadRecommendations()">加载失败，点此重试</button>
-        <text v-else class="micro">暂无已发布门店</text>
+
+      <view class="recommend-panel">
+        <text class="panel-title">{{ recommendationCity ? recommendationCity + '探店上新' : '店铺推荐' }}</text>
+        <view v-if="recommended.length" class="recommend-grid">
+          <button v-for="shop in recommended" :key="shop.id" class="recommend-card" @click="openShop(shop)">
+            <up-image :src="shop.photo || ''" mode="aspectFill" width="100%" height="200rpx" lazy-load />
+            <view class="recommend-caption"><text class="result-title">{{ shop.name }}</text><text class="micro">{{ shop.city }}{{ shop.category ? ' · ' + shop.category : '' }}</text></view>
+          </button>
+        </view>
+        <view v-else-if="recommendationState === 'loading'" class="recommend-grid" aria-label="正在加载店铺推荐">
+          <view v-for="slot in 2" :key="slot" class="recommend-card recommend-placeholder">
+            <view class="recommend-placeholder-photo skeleton" />
+            <view class="recommend-caption">
+              <view class="recommend-placeholder-title skeleton" />
+              <view class="recommend-placeholder-meta skeleton" />
+            </view>
+          </view>
+        </view>
+        <view v-else class="empty-recommendations">
+          <button v-if="recommendationState === 'error'" class="quiet-link" @click="loadRecommendations()">加载失败，点此重试</button>
+          <text v-else class="micro">暂无已发布门店</text>
+        </view>
       </view>
     </view>
   </view>
 </template>
 
 <style scoped>
-.explore-screen { background: var(--paper); min-height: 100vh; padding-bottom: 34rpx; box-sizing: border-box; }
-.explore-header { padding: 10rpx 26rpx 17rpx; }
-.headline { display: flex; align-items: center; min-height: 71rpx; margin: 0 1rpx 11rpx; }
+.explore-screen {
+  --explore-toolbar-height: 91rpx;
+  --explore-header-height: calc(var(--explore-status-bar) + var(--explore-toolbar-height) + 100rpx);
+  --explore-tail-height: 5vw;
+  --explore-map-top: calc(var(--explore-header-height) - var(--explore-tail-height));
+  --explore-panel-top: calc(var(--explore-map-top) + var(--explore-map-height) - 48rpx);
+  background: var(--paper);
+  min-height: 100vh;
+  padding-top: var(--explore-panel-top);
+  box-sizing: border-box;
+}
+.explore-header { position: fixed; z-index: 10; top: 0; right: 0; left: 0; height: var(--explore-header-height); overflow: hidden; pointer-events: none; }
+.explore-header::before { position: absolute; inset: 0 0 var(--explore-tail-height); background: #fff4ea; content: ''; }
+.explore-header-art {
+  position: absolute;
+  right: 0;
+  bottom: -28.05vw;
+  left: 0;
+  height: 91.39vw;
+  /* Trace the lower edge of home-header.png so its opaque white margin reveals the map below. */
+  clip-path: polygon(
+    0 0, 100% 0, 100% 68.27%, 99.09% 68.6%, 95.27% 69.18%, 91.46% 69.35%,
+    87.65% 69.18%, 83.84% 68.85%, 80.03% 68.18%, 76.22% 65.68%, 72.41% 64.76%,
+    68.6% 64.68%, 64.79% 65.1%, 60.98% 65.85%, 57.16% 66.68%, 53.35% 67.51%,
+    49.54% 68.27%, 45.73% 68.85%, 41.92% 69.18%, 38.11% 69.27%, 34.3% 68.93%,
+    30.49% 68.18%, 26.68% 67.01%, 22.87% 65.6%, 19.05% 64.43%, 15.24% 64.01%,
+    11.05% 64.6%, 7.62% 65.85%, 5.34% 66.93%, 3.43% 67.6%, 1.83% 67.68%,
+    0.91% 67.26%, 0 65.76%
+  );
+}
+.explore-header-image { display: block; width: 100%; height: 100%; }
+.explore-header-art::after { position: absolute; inset: 0; content: ''; }
+.headline { position: absolute; z-index: 1; top: var(--explore-status-bar); right: 26rpx; left: 26rpx; height: var(--explore-toolbar-height); display: flex; align-items: center; justify-content: space-between; gap: 14rpx; box-sizing: border-box; pointer-events: auto; }
 .wordmark { padding: 0; background: transparent; display: flex; align-items: center; gap: 14rpx; color: var(--ink); font-size: 36rpx; font-weight: 820; line-height: initial; white-space: nowrap; }
 .brand-pin { width: 60rpx; height: 60rpx; border-radius: 50%; object-fit: cover; }
-.map-frame { position: relative; background: #dfe7d7; }
-.map-error { position: absolute; top: 12rpx; left: 20rpx; right: 20rpx; padding: 14rpx; border-radius: 12rpx; background-color: #fff1e8; color: #742d19; font-size: 24rpx; }
+.search-entry { display: flex; align-items: center; justify-content: center; flex: none; width: 62rpx; height: 62rpx; padding: 0; border-radius: 50%; background: rgba(0,0,0, 0.33); }
+.map-frame { --map-top-inset: var(--explore-tail-height); position: fixed; z-index: 1; top: var(--explore-map-top); right: 0; left: 0; background: #dfe7d7; }
+.map-error { position: absolute; top: calc(12rpx + var(--map-top-inset)); left: 20rpx; right: 20rpx; padding: 14rpx; border-radius: 12rpx; background-color: #fff1e8; color: #742d19; font-size: 24rpx; }
 .empty-map { padding: 14rpx 26rpx; color: var(--muted); font-size: 24rpx; }
-.creators-panel, .recommend-panel { margin: 20rpx 24rpx 0; }
+.creators-recommend { position: relative; z-index: 2; min-height: calc(100vh - var(--explore-panel-top)); padding: 24rpx 24rpx 16rpx; box-sizing: border-box; border-radius: 60rpx 60rpx 0 0; background: var(--paper); box-shadow: 0 -8rpx 24rpx rgba(64, 30, 27, .16), 0 -2rpx 6rpx rgba(64, 30, 27, .08); }
+.recommend-panel { margin-top: 20rpx; }
 .panel-title { display: block; font-size: 34rpx; font-weight: 780; margin: 0 0 14rpx 2rpx; line-height: 1.25; }
 .creators-heading { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8rpx; }
 .creators-heading .panel-title { margin-bottom: 0; }

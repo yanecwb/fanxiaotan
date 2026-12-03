@@ -8,15 +8,14 @@ import { cardGap, cardHeight, cardWidth, downloadMapCover, pinHeight, pinWidth, 
 export interface Pin { id: number; title: string; lat: number; lng: number; city?: boolean; selected?: boolean; card?: ShopMapCard }
 type ShopPin = Pin & { card: ShopMapCard }
 
-const props = defineProps<{ pins: Pin[]; camera: Camera; minZoom: number; showNational: boolean; showLocation: boolean;
-  outline?: { latitude: number; longitude: number }[][]; loading?: boolean; userPosition?: GeoPoint | null }>()
+const props = defineProps<{ pins: Pin[]; camera: Camera; size: { width: number; height: number }; minZoom: number; showNational: boolean; showLocation: boolean;
+  outline?: { latitude: number; longitude: number }[][]; userPosition?: GeoPoint | null; loading?: boolean }>()
 const emit = defineEmits<{ pick: [id: number, opensDetails: boolean]; regionStart: []; region: [zoom: number, bounds: Bounds]; national: []; locate: [] }>()
 const instance = getCurrentInstance()?.proxy as { $scope?: WechatMiniprogram.Component.TrivialInstance } | undefined
 const shopCardZoom = 11
 const pinSize = { width: pinWidth, height: pinHeight, gap: cardGap }
 const cardPlacements = shallowRef<Record<number, CoverPlacement>>({})
-const mapSize = shallowRef(mapWindowSize())
-const coverSize = computed(() => ({ width: Math.min(cardWidth, mapSize.value.width - 16), height: cardHeight }))
+const coverSize = computed(() => ({ width: Math.min(cardWidth, props.size.width - 16), height: cardHeight }))
 const shopCardStyle = computed(() => `width:${coverSize.value.width}px;height:${cardHeight}px`)
 const displayedCamera = shallowRef(props.camera)
 const renderedPins = shallowRef<Pin[]>([])
@@ -41,11 +40,6 @@ let viewTimer: ReturnType<typeof setTimeout> | undefined
 function pinIcon(pin: Pin) { return pin.selected ? '/static/pin-selected.png' : '/static/pin.png' }
 
 function hasShopCard(pin: Pin): pin is ShopPin { return pin.card !== undefined }
-
-function mapWindowSize() {
-  const { windowWidth, windowHeight } = wx.getWindowInfo()
-  return { width: windowWidth, height: Math.max(windowHeight * 0.53, windowWidth * 520 / 750) }
-}
 
 function coverKey({ photo, photoFileId }: ShopMapCard) { return photoFileId || photo || '' }
 
@@ -134,7 +128,7 @@ function layoutCards() {
     return
   }
   renderedPins.value = nextPins
-  const { width, height } = mapSize.value
+  const { width, height } = props.size
   const candidates = new Map<number, ShopPin>()
   const points: Anchor[] = []
   const exclusions = [
@@ -272,7 +266,7 @@ function applyCamera(target: Camera, following?: Camera, allowNative = true) {
 }
 
 function animateCamera(camera: Camera) {
-  const target = camera.fit ? fitMapBounds(camera.fit, mapSize.value, props.minZoom, camera.zoom, viewport) : camera
+  const target = camera.fit ? fitMapBounds(camera.fit, props.size, props.minZoom, camera.zoom, viewport) : camera
   if (!map) { displayedCamera.value = target; return }
   moving = true
   freezePins()
@@ -305,11 +299,6 @@ function region(event: { type: string; causedBy?: string; detail?: {
   else if (!cameraMove) scheduleRegion()
 }
 
-function resizeMap() {
-  mapSize.value = mapWindowSize()
-  schedulePins()
-}
-
 function pick(event: { detail: { markerId: number } }) {
   const { markerId: id } = event.detail
   const pin = renderedPins.value.find((item) => item.id === id)
@@ -317,7 +306,6 @@ function pick(event: { detail: { markerId: number } }) {
 }
 onMounted(() => {
   map = wx.createMapContext('native-explore-map', instance?.$scope)
-  wx.onWindowResize(resizeMap)
   scheduleRegion()
   schedulePins()
 })
@@ -326,14 +314,13 @@ onBeforeUnmount(() => {
   cameraMove = undefined
   freezePins()
   stopRegionRead()
-  wx.offWindowResize(resizeMap)
 })
 watch(() => props.camera, animateCamera, { flush: 'post' })
-watch(() => props.pins, () => schedulePins(), { flush: 'post' })
+watch([() => props.pins, () => props.size], () => schedulePins(), { flush: 'post' })
 </script>
 
 <template>
-  <view class="map-viewport" :style="{ height: mapSize.height + 'px' }">
+  <view class="map-viewport" :style="{ height: size.height + 'px' }">
     <map id="native-explore-map" class="map-surface" :latitude="displayedCamera.lat" :longitude="displayedCamera.lng" :scale="displayedCamera.zoom"
       :min-scale="minZoom" :show-location="showLocation"
       :markers="markers" :polygons="cityPolygons" :enable-poi="true" :enable-rotate="false" :enable-overlooking="false"
@@ -356,24 +343,26 @@ watch(() => props.pins, () => schedulePins(), { flush: 'post' })
           </cover-view>
         </cover-view>
       </cover-view>
-      <cover-view class="map-actions">
-        <cover-view v-if="showNational" class="map-action" aria-label="查看全国" @click="emit('national')">
-          <cover-image class="action-icon" src="/static/map2-fill.png" />
-        </cover-view>
-        <cover-view class="map-action" aria-label="回到当前定位" @click="emit('locate')">
-          <cover-image class="action-icon" src="/static/my_local.png" />
-        </cover-view>
-      </cover-view>
-      <cover-view v-if="loading" class="map-loading">
-        正在加载地图数据
-        <image class="spin-around" src="/static/map_loading.png" mode="aspectFit" style="width: 30rpx; height: 30rpx;margin-left: 8rpx;" />
-      </cover-view>
     </map>
+    <view :style="{ display: loading ? 'block' : 'none' }" class="map-loading">
+      <view class="map-loading-content">
+        <text class="map-loading-text">正在加载地图数据</text>
+        <image class="map-loading-icon spin-around" src="/static/map_loading.png" mode="aspectFit" />
+      </view>
+    </view>
+    <view class="map-actions">
+      <button v-if="showNational" class="map-action" aria-label="查看全国" @click="emit('national')">
+        <image class="action-icon" src="/static/map2-fill.png" mode="aspectFit" />
+      </button>
+      <button class="map-action" aria-label="回到当前定位" @click="emit('locate')">
+        <image class="action-icon" src="/static/my_local.png" mode="aspectFit" />
+      </button>
+    </view>
   </view>
 </template>
 
 <style scoped>
-.map-viewport { width: 100%; }
+.map-viewport { position: relative; width: 100%; }
 .map-surface { display: block; position: relative; width: 100%; height: 100%; background: #cee3df; }
 .shop-callout { display: flex; align-items: center; box-sizing: border-box; background: #fffefa; border: 1px solid #E0C8CB; border-radius: 8px; padding: 5px 7px; overflow: hidden; }
 .shop-callout-thumb { flex: none; width: 40px; height: 40px; margin-right: 7px; border-radius: 6px; overflow: hidden; background: #F5E8E9; }
@@ -385,8 +374,11 @@ watch(() => props.pins, () => schedulePins(), { flush: 'post' })
 .shop-callout-footer { display: flex; align-items: center; margin-top: 1px; }
 .shop-callout-distance { color: #72565A; font-size: 10px; line-height: 17px; white-space: nowrap; }
 .shop-callout-action { flex: none; margin-left: auto; padding: 0 5px; border-radius: 5px; background: #F5E8E9; color: #73151D; font-size: 11px; line-height: 17px; font-weight: bold; }
-.map-actions { position: absolute; right: 14rpx; bottom: 51rpx; }
-.map-action { width: 64rpx; height: 64rpx; margin-top: 4rpx; }
-.action-icon { width: 50rpx; height: 50rpx; margin: 7rpx; }
-.map-loading { position: absolute; top: 16rpx; left: 20rpx; padding: 9rpx 17rpx; border: 1px solid #e0c8cb; border-radius: 24rpx; background: #fffefa; color: #73151d; font-size: 22rpx; line-height: 1.35; pointer-events: none; display: flex; }
+.map-loading { position: absolute; z-index: 1; top: 50%; left: 50%; transform: translate(-50%, -50%); padding: 0 8rpx; border: 1px solid #e0c8cb; border-radius: 24rpx; background: var(--surface); color: var(--brand); pointer-events: none; }
+.map-loading-content { display: flex; align-items: center; gap: 8rpx; min-height: 40rpx; }
+.map-loading-text { display: block; font-size: 22rpx; line-height: 30rpx; white-space: nowrap; }
+.map-loading-icon { display: block; flex: none; width: 30rpx; height: 30rpx; will-change: transform; }
+.map-actions { position: absolute; z-index: 1; right: 14rpx; bottom: 58rpx; display: flex; flex-direction: column; gap: 4rpx; pointer-events: none; }
+.map-action { display: flex; align-items: center; justify-content: center; width: 64rpx; height: 64rpx; padding: 0; border-radius: 50%; background: transparent; pointer-events: auto; }
+.action-icon { display: block; width: 50rpx; height: 50rpx; }
 </style>
