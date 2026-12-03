@@ -4,6 +4,7 @@ export interface Rectangle { left: number; top: number; right: number; bottom: n
 export interface Anchor { id: number; x: number; y: number; selected?: boolean }
 export interface CoverPlacement { id: number; offsetX: number; below: boolean }
 export interface Camera { lat: number; lng: number; zoom: number; fit?: Bounds }
+export const shopDetailZoom = 11
 
 function mercatorLatitude(latitude: number) {
   const limit = 85.05112878

@@ -3,12 +3,14 @@ import { computed, ref, shallowRef, watch } from 'vue'
 import { onLoad, onShow, onUnload } from '@dcloudio/uni-app'
 import type { Blogger, Bounds, CityOutline, CityPoint, MapData, Shop, ShopPoint } from '../../../shared/domain'
 import type { Camera } from '../../../shared/map-layout'
+import { shopDetailZoom } from '../../../shared/map-layout'
+import AppTabBar from '../../components/AppTabBar.vue'
 import CreatorAvatar from '../../components/CreatorAvatar.vue'
 import MapSurface, { type Pin } from '../../components/MapSurface.vue'
 import { api, errorMessage } from '../../lib/api'
 import { applyLocalBloggerOrder, getBloggerDirectory, HOME_BLOGGER_COUNT, loadBloggerDirectory } from '../../lib/blogger-directory'
 import { sectionRevision } from '../../lib/content-revisions'
-import { headerPadding } from '../../lib/layout'
+import { appTabBarHeight, headerPadding } from '../../lib/layout'
 import { loadCityOverview } from '../../lib/map-overview'
 import { userPosition } from '../../lib/user-location'
 
@@ -76,8 +78,10 @@ let viewportTimer: ReturnType<typeof setTimeout> | undefined
 const pinIds = new Map<string, number>()
 
 function mapWindowSize() {
-  const { windowWidth, windowHeight } = wx.getWindowInfo()
-  return { width: windowWidth, height: Math.max(windowHeight * 0.62, windowWidth * 520 / 750) }
+  const window = wx.getWindowInfo()
+  const { windowWidth, windowHeight } = window
+  const tabBarHeight = appTabBarHeight(window)
+  return { width: windowWidth, height: Math.max((windowHeight - tabBarHeight) * 0.62, windowWidth * 520 / 750), tabBarHeight }
 }
 
 function resizeMap() { mapSize.value = mapWindowSize() }
@@ -112,7 +116,7 @@ const locationGroups = computed(() => {
   return cells
 })
 
-const cityLayer = computed(() => scale.value < 9 && !cityFocus.value)
+const cityLayer = computed(() => scale.value < shopDetailZoom && !cityFocus.value)
 const pins = computed<Pin[]>(() => cityLayer.value
   ? [...cityMarkers.value].map(([id, city]) => ({ ...city, id, title: city.name + ' ' + city.count, city: true }))
   : [...locationGroups.value].map(([id, group]) => {
@@ -223,9 +227,15 @@ function refreshMap() {
 
 function regionChanged(zoom: number, bounds: Bounds) {
   const previous = mapQuery()?.key
+  const zoomingOut = zoom < scale.value
   viewportMoving = false
   scale.value = zoom
   viewport = bounds
+  if (zoomingOut && zoom < shopDetailZoom) {
+    cancelCityRequest()
+    cityFocus.value = undefined
+    selectedPinId.value = undefined
+  }
   if (selectedPinId.value !== undefined) {
     const shop = locationGroups.value.get(selectedPinId.value)?.[0]
     if (cityLayer.value || !shop || shop.lat < bounds.south || shop.lat > bounds.north || shop.lng < bounds.west || shop.lng > bounds.east) {
@@ -506,11 +516,10 @@ onUnload(() => {
 </script>
 
 <template>
-  <view class="explore-screen" :style="{ '--explore-status-bar': statusBarPadding, '--explore-map-height': mapSize.height + 'px' }">
+  <view class="explore-screen" :style="{ '--explore-status-bar': statusBarPadding, '--explore-map-height': mapSize.height + 'px', '--explore-tabbar-height': mapSize.tabBarHeight + 'px' }">
     <view class="explore-header">
-      <view class="explore-header-art" aria-hidden="true">
-        <image class="explore-header-image" src="/static/home-header-food-street.png" mode="scaleToFill" />
-      </view>
+      <image class="explore-header-image" src="https://pub-fa234d73b115449b81ada5c631af54af.r2.dev/Shops_Img/regrgergt.png"
+        mode="aspectFill" aria-hidden="true" />
       <view class="headline" :style="{ paddingRight: headerRight + 'px' }">
         <button class="wordmark" @click="openOperations"><image class="brand-pin" src="https://pub-fa234d73b115449b81ada5c631af54af.r2.dev/Shops_Img/logo.png" />饭小探</button>
         <button class="search-entry" aria-label="搜索店名或博主" @click="openSearch">
@@ -525,6 +534,7 @@ onUnload(() => {
       <cover-view v-if="error" class="map-error" @click="refreshMap()">{{ error }} · 重试</cover-view>
     </view>
     <view class="creators-recommend">
+      <view class="gesture-bar"></view>
       <view class="creators-panel">
         <view class="creators-heading">
           <text class="panel-title">探店博主</text>
@@ -577,50 +587,31 @@ onUnload(() => {
         </view>
       </view>
     </view>
+    <AppTabBar active="explore" :height="mapSize.tabBarHeight" />
   </view>
 </template>
 
 <style scoped>
 .explore-screen {
   --explore-toolbar-height: 91rpx;
-  --explore-header-height: calc(var(--explore-status-bar) + var(--explore-toolbar-height) + 100rpx);
-  --explore-tail-height: 5vw;
-  --explore-map-top: calc(var(--explore-header-height) - var(--explore-tail-height));
-  --explore-panel-top: calc(var(--explore-map-top) + var(--explore-map-height) - 48rpx);
+  --explore-header-height: calc(var(--explore-status-bar) + var(--explore-toolbar-height) + 24rpx);
+  --explore-panel-top: calc(var(--explore-header-height) + var(--explore-map-height) - 48rpx);
   background: var(--paper);
   min-height: 100vh;
   padding-top: var(--explore-panel-top);
   box-sizing: border-box;
 }
-.explore-header { position: fixed; z-index: 10; top: 0; right: 0; left: 0; height: var(--explore-header-height); overflow: hidden; pointer-events: none; }
-.explore-header::before { position: absolute; inset: 0 0 var(--explore-tail-height); background: #fff4ea; content: ''; }
-.explore-header-art {
-  position: absolute;
-  right: 0;
-  bottom: -28.05vw;
-  left: 0;
-  height: 91.39vw;
-  /* Trace the lower edge of home-header.png so its opaque white margin reveals the map below. */
-  clip-path: polygon(
-    0 0, 100% 0, 100% 68.27%, 99.09% 68.6%, 95.27% 69.18%, 91.46% 69.35%,
-    87.65% 69.18%, 83.84% 68.85%, 80.03% 68.18%, 76.22% 65.68%, 72.41% 64.76%,
-    68.6% 64.68%, 64.79% 65.1%, 60.98% 65.85%, 57.16% 66.68%, 53.35% 67.51%,
-    49.54% 68.27%, 45.73% 68.85%, 41.92% 69.18%, 38.11% 69.27%, 34.3% 68.93%,
-    30.49% 68.18%, 26.68% 67.01%, 22.87% 65.6%, 19.05% 64.43%, 15.24% 64.01%,
-    11.05% 64.6%, 7.62% 65.85%, 5.34% 66.93%, 3.43% 67.6%, 1.83% 67.68%,
-    0.91% 67.26%, 0 65.76%
-  );
-}
-.explore-header-image { display: block; width: 100%; height: 100%; }
-.explore-header-art::after { position: absolute; inset: 0; content: ''; }
+.explore-header { position: fixed; z-index: 10; top: 0; right: 0; left: 0; height: var(--explore-header-height); overflow: hidden; background: #fff4ea; pointer-events: none; }
+.explore-header-image { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
 .headline { position: absolute; z-index: 1; top: var(--explore-status-bar); right: 26rpx; left: 26rpx; height: var(--explore-toolbar-height); display: flex; align-items: center; justify-content: space-between; gap: 14rpx; box-sizing: border-box; pointer-events: auto; }
 .wordmark { padding: 0; background: transparent; display: flex; align-items: center; gap: 14rpx; color: var(--ink); font-size: 36rpx; font-weight: 820; line-height: initial; white-space: nowrap; }
 .brand-pin { width: 60rpx; height: 60rpx; border-radius: 50%; object-fit: cover; }
 .search-entry { display: flex; align-items: center; justify-content: center; flex: none; width: 62rpx; height: 62rpx; padding: 0; border-radius: 50%; background: rgba(0,0,0, 0.33); }
-.map-frame { --map-top-inset: var(--explore-tail-height); position: fixed; z-index: 1; top: var(--explore-map-top); right: 0; left: 0; background: #dfe7d7; }
-.map-error { position: absolute; top: calc(12rpx + var(--map-top-inset)); left: 20rpx; right: 20rpx; padding: 14rpx; border-radius: 12rpx; background-color: #fff1e8; color: #742d19; font-size: 24rpx; }
+.map-frame { position: fixed; z-index: 1; top: var(--explore-header-height); right: 0; left: 0; background: #dfe7d7; }
+.map-error { position: absolute; top: 12rpx; left: 20rpx; right: 20rpx; padding: 14rpx; border-radius: 12rpx; background-color: #fff1e8; color: #742d19; font-size: 24rpx; }
 .empty-map { padding: 14rpx 26rpx; color: var(--muted); font-size: 24rpx; }
-.creators-recommend { position: relative; z-index: 2; min-height: calc(100vh - var(--explore-panel-top)); padding: 24rpx 24rpx 16rpx; box-sizing: border-box; border-radius: 60rpx 60rpx 0 0; background: var(--paper); box-shadow: 0 -8rpx 24rpx rgba(64, 30, 27, .16), 0 -2rpx 6rpx rgba(64, 30, 27, .08); }
+.creators-recommend { position: relative; z-index: 2; min-height: calc(100vh - var(--explore-panel-top) - var(--explore-tabbar-height)); padding: 24rpx 24rpx 16rpx; box-sizing: border-box; border-radius: 60rpx 60rpx 0 0; background: var(--paper); box-shadow: 0 -8rpx 24rpx rgba(64, 30, 27, .16), 0 -2rpx 6rpx rgba(64, 30, 27, .08); }
+.gesture-bar { position: absolute; z-index: 1; top: 8rpx; left: 50%; transform: translateX(-50%); width: 90rpx; height: 8rpx; border-radius: 4rpx; background: var(--line); }
 .recommend-panel { margin-top: 20rpx; }
 .panel-title { display: block; font-size: 34rpx; font-weight: 780; margin: 0 0 14rpx 2rpx; line-height: 1.25; }
 .creators-heading { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8rpx; }

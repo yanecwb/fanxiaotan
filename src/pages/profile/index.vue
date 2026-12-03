@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
+import AppTabBar from '../../components/AppTabBar.vue'
 import UserAvatar from '../../components/UserAvatar.vue'
 import { errorMessage } from '../../lib/api'
 import { readProfileAvatar } from '../../lib/media'
@@ -102,7 +103,7 @@ onShow(() => { if (!error.value) void load() })
 <template>
   <view class="profile-screen">
     <view class="profile-banner" aria-hidden="true">
-      <image class="banner-art" src="/static/profile-table.jpg" mode="aspectFill" />
+      <image class="banner-art" src="https://pub-fa234d73b115449b81ada5c631af54af.r2.dev/Shops_Img/profile-table.png" mode="aspectFill" />
     </view>
     <view class="profile-body">
       <view class="profile-identity">
@@ -179,6 +180,7 @@ onShow(() => { if (!error.value) void load() })
         </view>
       </view>
     </view>
+    <AppTabBar active="profile" />
   </view>
 </template>
 

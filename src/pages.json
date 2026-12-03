@@ -18,6 +18,7 @@
     { "path": "pages/submit/index", "style": { "navigationBarTitleText": "信息反馈" } }
   ],
   "tabBar": {
+    "custom": true,
     "color": "#756B67",
     "selectedColor": "#73151D",
     "backgroundColor": "#FFFEFA",
@@ -38,6 +39,9 @@
     }
   ],
   "globalStyle": {
+    "usingComponents": {
+      "custom-tab-bar": "/custom-tab-bar/index"
+    },
     "navigationBarTextStyle": "black",
     "navigationBarBackgroundColor": "#faf8f2",
     "backgroundColor": "#faf8f2"

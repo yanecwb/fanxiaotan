@@ -2,7 +2,7 @@
 import { computed, getCurrentInstance, nextTick, onBeforeUnmount, onMounted, reactive, shallowRef, watch } from 'vue'
 import type { Bounds } from '../../shared/domain'
 import { distanceInMeters, formatDistance, type GeoPoint } from '../../shared/geo-distance'
-import { cameraFrame, cameraStops, fitMapBounds, placeCovers, projectMapPoint, viewportCamera, type Anchor, type Camera, type CoverPlacement } from '../../shared/map-layout'
+import { cameraFrame, cameraStops, fitMapBounds, placeCovers, projectMapPoint, shopDetailZoom, viewportCamera, type Anchor, type Camera, type CoverPlacement } from '../../shared/map-layout'
 import { cardGap, cardHeight, cardWidth, downloadMapCover, pinHeight, pinWidth, shopCardAction, type ShopMapCard } from '../lib/map-cover'
 
 export interface Pin { id: number; title: string; lat: number; lng: number; city?: boolean; selected?: boolean; card?: ShopMapCard }
@@ -12,7 +12,8 @@ const props = defineProps<{ pins: Pin[]; camera: Camera; size: { width: number; 
   outline?: { latitude: number; longitude: number }[][]; userPosition?: GeoPoint | null; loading?: boolean }>()
 const emit = defineEmits<{ pick: [id: number, opensDetails: boolean]; regionStart: []; region: [zoom: number, bounds: Bounds]; national: []; locate: [] }>()
 const instance = getCurrentInstance()?.proxy as { $scope?: WechatMiniprogram.Component.TrivialInstance } | undefined
-const shopCardZoom = 11
+const cardZoom = shallowRef(props.camera.zoom)
+const showShopCards = computed(() => cardZoom.value >= shopDetailZoom)
 const pinSize = { width: pinWidth, height: pinHeight, gap: cardGap }
 const cardPlacements = shallowRef<Record<number, CoverPlacement>>({})
 const coverSize = computed(() => ({ width: Math.min(cardWidth, props.size.width - 16), height: cardHeight }))
@@ -76,7 +77,7 @@ function shortLine(value: string) {
 
 function pinLabel(pin: Pin) {
   if (pin.city) return { content: pin.title, color: '#ffffff', fontSize: 12, padding: 5, borderRadius: 7, bgColor: '#73151D', anchorX: -27, anchorY: -31 }
-  if (!pin.card || !pin.selected) return
+  if (!showShopCards.value || !pin.card || !pin.selected) return
   const { name, address, shopCount } = pin.card
   return {
     content: [shortLine(name), shortLine(address), shopCardAction(shopCount)].filter(Boolean).join('\n'),
@@ -86,7 +87,7 @@ function pinLabel(pin: Pin) {
 }
 
 const markers = computed(() => renderedPins.value.map((pin) => {
-  const placement = cardPlacements.value[pin.id]
+  const placement = showShopCards.value ? cardPlacements.value[pin.id] : undefined
   return {
     id: pin.id, latitude: pin.lat, longitude: pin.lng,
     iconPath: pinIcon(pin), width: pin.city ? 16 : pinWidth, height: pin.city ? 16 : pinHeight,
@@ -101,7 +102,7 @@ const markers = computed(() => renderedPins.value.map((pin) => {
 }))
 
 const shopCards = computed(() => renderedPins.value.filter(hasShopCard).flatMap(({ id, lat, lng, card }) => {
-  if (!cardPlacements.value[id]) return []
+  if (!showShopCards.value || !cardPlacements.value[id]) return []
   const { userPosition } = props
   const distance = userPosition === undefined ? '' : formatDistance(userPosition ? distanceInMeters(userPosition, { lat, lng }) : 0)
   return [{ id, card, photo: coverSource(card), distance }]
@@ -114,6 +115,11 @@ function freezePins() {
   if (pinTimer) clearTimeout(pinTimer)
 }
 
+function updateCardZoom(zoom: number) {
+  cardZoom.value = zoom
+  if (!showShopCards.value && Object.keys(cardPlacements.value).length) cardPlacements.value = {}
+}
+
 function schedulePins() {
   freezePins()
   if (!moving) pinTimer = setTimeout(layoutCards, 100)
@@ -122,7 +128,7 @@ function schedulePins() {
 function layoutCards() {
   const nextPins = props.pins
   const view = viewport
-  if (!view || view.zoom < shopCardZoom || !nextPins.some(hasShopCard)) {
+  if (!view || !showShopCards.value || !nextPins.some(hasShopCard)) {
     renderedPins.value = nextPins
     if (Object.keys(cardPlacements.value).length) cardPlacements.value = {}
     return
@@ -177,6 +183,7 @@ function stopRegionRead() {
 }
 
 function finishViewport(next: Viewport, force = false) {
+  updateCardZoom(next.zoom)
   const move = cameraMove
   if (move && !force) {
     const target = move.target
@@ -267,6 +274,7 @@ function applyCamera(target: Camera, following?: Camera, allowNative = true) {
 
 function animateCamera(camera: Camera) {
   const target = camera.fit ? fitMapBounds(camera.fit, props.size, props.minZoom, camera.zoom, viewport) : camera
+  if (target.zoom < shopDetailZoom) updateCardZoom(target.zoom)
   if (!map) { displayedCamera.value = target; return }
   moving = true
   freezePins()
@@ -293,6 +301,7 @@ function region(event: { type: string; causedBy?: string; detail?: {
   if (type === 'begin' && (gesture || !cause && !cameraMove)) startGesture()
   // A gesture can end with an update event. Use its viewport or read the current one.
   if (type !== 'end') return
+  if (typeof detail?.scale === 'number' && Number.isFinite(detail.scale)) updateCardZoom(detail.scale)
   if (gesture && (!moving || cameraMove)) startGesture()
   const next = normalizedViewport(detail?.scale, detail?.region, detail?.centerLocation)
   if (next) finishViewport(next)
