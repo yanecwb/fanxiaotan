@@ -6,13 +6,16 @@ import type { Camera } from '../../../shared/map-layout'
 import { shopDetailZoom } from '../../../shared/map-layout'
 import AppTabBar from '../../components/AppTabBar.vue'
 import CreatorAvatar from '../../components/CreatorAvatar.vue'
+import RefreshStatus from '../../components/RefreshStatus.vue'
 import MapSurface, { type Pin } from '../../components/MapSurface.vue'
+import ProfilePanel from '../../components/ProfilePanel.vue'
 import { api, errorMessage } from '../../lib/api'
 import { applyLocalBloggerOrder, getBloggerDirectory, HOME_BLOGGER_COUNT, loadBloggerDirectory } from '../../lib/blogger-directory'
 import { sectionRevision } from '../../lib/content-revisions'
 import { appTabBarHeight, headerPadding } from '../../lib/layout'
 import { loadCityOverview } from '../../lib/map-overview'
 import { userPosition } from '../../lib/user-location'
+import { retainSignedImageUrl } from '../../lib/image-source'
 
 const national = { lat: 34, lng: 110, zoom: 4 }
 const imageRefreshInterval = 10 * 60 * 1000
@@ -45,6 +48,7 @@ const creatorError = ref(false)
 const recommended = shallowRef<Shop[]>([])
 const recommendationCity = ref('')
 const recommendationState = ref<'loading' | 'ready' | 'error'>('loading')
+const recommendationsRefreshing = ref(false)
 const location = ref({ city: '', cityCode: '' })
 const error = ref('')
 const selectedPinId = ref<number>()
@@ -52,6 +56,8 @@ const statusBarPadding = headerPadding()
 const capsule = wx.getMenuButtonBoundingClientRect()
 const headerRight = capsule.left > 0 ? Math.max(96, wx.getWindowInfo().windowWidth - capsule.left + 8) : 104
 const mapSize = shallowRef(mapWindowSize())
+const activeTab = ref<0 | 1>(0)
+const profileOpened = ref(false)
 let viewport: Bounds | undefined
 let viewportMoving = false
 let mapRequest = 0
@@ -85,6 +91,16 @@ function mapWindowSize() {
 }
 
 function resizeMap() { mapSize.value = mapWindowSize() }
+
+function selectTab(index: 0 | 1) {
+  if (index === activeTab.value) return
+  if (index === 1) profileOpened.value = true
+  activeTab.value = index
+  wx.setNavigationBarColor({
+    frontColor: index === 1 ? '#ffffff' : '#000000',
+    backgroundColor: index === 1 ? '#73151D' : '#faf8f2',
+  })
+}
 
 watch(() => Boolean(pendingMap.value || cityOutlineLoading.value), (loading, _previous, onCleanup) => {
   if (!loading) {
@@ -380,20 +396,27 @@ async function loadRecommendations(force = false) {
   const key = city.cityCode || city.city
   if (!force && (pendingRecommendations === key || (loadedRecommendations === key && !needsImageRefresh(recommendationsLoadedAt)))) return
   const request = ++recommendationRequest
+  recommendationsRefreshing.value = true
   pendingRecommendations = key
   if (loadedRecommendations !== key) recommendationState.value = 'loading'
   try {
     const result = await api<{ city: string; shops: Shop[] }>('recommendations', city)
     if (request !== recommendationRequest) return
     recommendationCity.value = result.city
-    recommended.value = result.shops
+    const previous = new Map(recommended.value.map((shop) => [shop.id, shop]))
+    recommended.value = result.shops.map((shop) => ({ ...shop, photo: retainSignedImageUrl(shop.photo, previous.get(shop.id)?.photo) }))
     loadedRecommendations = key
     recommendationsLoadedAt = Date.now()
     recommendationState.value = 'ready'
   } catch {
     if (request === recommendationRequest) recommendationState.value = recommendationsLoadedAt ? 'ready' : 'error'
   }
-  finally { if (request === recommendationRequest) pendingRecommendations = undefined }
+  finally {
+    if (request === recommendationRequest) {
+      pendingRecommendations = undefined
+      recommendationsRefreshing.value = false
+    }
+  }
 }
 
 function useNationalRecommendations() {
@@ -517,9 +540,8 @@ onUnload(() => {
 
 <template>
   <view class="explore-screen" :style="{ '--explore-status-bar': statusBarPadding, '--explore-map-height': mapSize.height + 'px', '--explore-tabbar-height': mapSize.tabBarHeight + 'px' }">
-    <view class="explore-header">
-      <image class="explore-header-image" src="https://pub-fa234d73b115449b81ada5c631af54af.r2.dev/Shops_Img/regrgergt.png"
-        mode="aspectFill" aria-hidden="true" />
+    <RefreshStatus v-if="activeTab === 0" :active="(creatorLoading && !!homeCreators.length) || (recommendationsRefreshing && !!recommended.length)" />
+    <view v-show="activeTab === 0" class="explore-header">
       <view class="headline" :style="{ paddingRight: headerRight + 'px' }">
         <button class="wordmark" @click="openOperations"><image class="brand-pin" src="https://pub-fa234d73b115449b81ada5c631af54af.r2.dev/Shops_Img/logo.png" />饭小探</button>
         <button class="search-entry" aria-label="搜索店名或博主" @click="openSearch">
@@ -527,7 +549,7 @@ onUnload(() => {
         </button>
       </view>
     </view>
-    <view class="map-frame">
+    <view v-show="activeTab === 0" class="map-frame">
       <MapSurface :camera="camera" :pins="pins" :size="mapSize" :min-zoom="national.zoom" :show-national="!cityLayer" :show-location="!!userPosition"
         :outline="cityFocus?.outline?.rings" :user-position="userPosition" :loading="showMapLoading && !error"
         @pick="pick" @region-start="regionStarted" @region="regionChanged" @national="returnToNational" @locate="locateFromMap" />
@@ -587,7 +609,14 @@ onUnload(() => {
         </view>
       </view>
     </view>
-    <AppTabBar active="explore" :height="mapSize.tabBarHeight" />
+    <view class="tabbar-space" />
+    <view v-if="profileOpened" v-show="activeTab === 1" class="profile-tab">
+      <scroll-view scroll-y class="profile-tab-scroll">
+        <ProfilePanel :active="activeTab === 1" />
+        <view class="tabbar-space" />
+      </scroll-view>
+    </view>
+    <AppTabBar :active="activeTab" :height="mapSize.tabBarHeight" @update:active="selectTab" />
   </view>
 </template>
 
@@ -601,16 +630,28 @@ onUnload(() => {
   padding-top: var(--explore-panel-top);
   box-sizing: border-box;
 }
-.explore-header { position: fixed; z-index: 10; top: 0; right: 0; left: 0; height: var(--explore-header-height); overflow: hidden; background: #fff4ea; pointer-events: none; }
-.explore-header-image { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+.explore-header {
+  position: fixed;
+  z-index: 10;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: var(--explore-header-height);
+  overflow: hidden;
+  background: #fff4ea url('https://pub-fa234d73b115449b81ada5c631af54af.r2.dev/Shops_Img/regrgergt.png') bottom / cover no-repeat;
+  pointer-events: none;
+}
 .headline { position: absolute; z-index: 1; top: var(--explore-status-bar); right: 26rpx; left: 26rpx; height: var(--explore-toolbar-height); display: flex; align-items: center; justify-content: space-between; gap: 14rpx; box-sizing: border-box; pointer-events: auto; }
 .wordmark { padding: 0; background: transparent; display: flex; align-items: center; gap: 14rpx; color: var(--ink); font-size: 36rpx; font-weight: 820; line-height: initial; white-space: nowrap; }
 .brand-pin { width: 60rpx; height: 60rpx; border-radius: 50%; object-fit: cover; }
 .search-entry { display: flex; align-items: center; justify-content: center; flex: none; width: 62rpx; height: 62rpx; padding: 0; border-radius: 50%; background: rgba(0,0,0, 0.33); }
 .map-frame { position: fixed; z-index: 1; top: var(--explore-header-height); right: 0; left: 0; background: #dfe7d7; }
+.profile-tab { position: fixed; z-index: 15; inset: 0; background: var(--paper); }
+.profile-tab-scroll { height: 100%; }
+.tabbar-space { height: var(--explore-tabbar-height); }
 .map-error { position: absolute; top: 12rpx; left: 20rpx; right: 20rpx; padding: 14rpx; border-radius: 12rpx; background-color: #fff1e8; color: #742d19; font-size: 24rpx; }
 .empty-map { padding: 14rpx 26rpx; color: var(--muted); font-size: 24rpx; }
-.creators-recommend { position: relative; z-index: 2; min-height: calc(100vh - var(--explore-panel-top) - var(--explore-tabbar-height)); padding: 24rpx 24rpx 16rpx; box-sizing: border-box; border-radius: 60rpx 60rpx 0 0; background: var(--paper); box-shadow: 0 -8rpx 24rpx rgba(64, 30, 27, .16), 0 -2rpx 6rpx rgba(64, 30, 27, .08); }
+.creators-recommend { position: relative; top: 60rpx; z-index: 2; min-height: calc(100vh - var(--explore-panel-top) - var(--explore-tabbar-height)); padding: 24rpx 24rpx 16rpx; box-sizing: border-box; border-radius: 60rpx 60rpx 0 0; background: var(--paper); box-shadow: 0 -8rpx 24rpx rgba(64, 30, 27, .16), 0 -2rpx 6rpx rgba(64, 30, 27, .08); }
 .gesture-bar { position: absolute; z-index: 1; top: 8rpx; left: 50%; transform: translateX(-50%); width: 90rpx; height: 8rpx; border-radius: 4rpx; background: var(--line); }
 .recommend-panel { margin-top: 20rpx; }
 .panel-title { display: block; font-size: 34rpx; font-weight: 780; margin: 0 0 14rpx 2rpx; line-height: 1.25; }

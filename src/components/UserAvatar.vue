@@ -1,14 +1,19 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
+import { retainSignedImageUrl } from '../lib/image-source'
 
 const props = defineProps<{ src?: string }>()
 const failed = ref(false)
-watch(() => props.src, () => { failed.value = false })
+const source = ref(props.src || '')
+watch(() => props.src, (url) => {
+  source.value = failed.value ? url || '' : retainSignedImageUrl(url, source.value)
+  failed.value = false
+})
 </script>
 
 <template>
   <view class="user-avatar">
-    <image v-if="src && !failed" :key="src" :src="src" mode="aspectFill" @error="failed = true" />
+    <image v-if="source && !failed" :key="source" :src="source" mode="aspectFill" @error="failed = true" />
     <up-icon v-else name="account-fill" size="68rpx" color="#73151D" />
   </view>
 </template>

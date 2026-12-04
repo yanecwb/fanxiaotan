@@ -7,9 +7,11 @@ import { distanceInMeters, formatDistance } from '../../../shared/geo-distance'
 import AppButton from '../../components/AppButton.vue'
 import VideoCard from '../../components/VideoCard.vue'
 import VideoCover from '../../components/VideoCover.vue'
+import RefreshStatus from '../../components/RefreshStatus.vue'
 import { api, errorMessage } from '../../lib/api'
 import { markSectionsChanged, sectionRevision } from '../../lib/content-revisions'
 import { userPosition } from '../../lib/user-location'
+import { retainSignedImageUrl } from '../../lib/image-source'
 
 const shop = ref<ShopDetail>()
 const cover = computed(() => shop.value?.photo || shop.value?.images[0] || '')
@@ -36,7 +38,7 @@ let shopId = ''
 let nonce = ''
 let nonceBody = ''
 const imageRefreshInterval = 10 * 60 * 1000
-let detailLoading = false
+const detailLoading = ref(false)
 let detailLoadedAt = 0
 let loadedDetailRevision = 0
 let requestedCommentsRevision = sectionRevision('comments')
@@ -65,20 +67,25 @@ function toggleFavorite() {
 }
 
 function goBack() {
-  const goHome = () => wx.switchTab({ url: '/pages/map/index' })
+  const goHome = () => wx.reLaunch({ url: '/pages/map/index' })
   if (getCurrentPages().length > 1) wx.navigateBack({ fail: goHome })
   else goHome()
 }
 
 async function load() {
-  if (!shopId || detailLoading) return
+  if (!shopId || detailLoading.value) return
   const firstLoad = !shop.value
   const revision = detailRevision()
-  detailLoading = true
+  detailLoading.value = true
   pageError.value = ''
   try {
     const commentsRevision = sectionRevision('comments')
     const detail = await api<ShopDetail>('getShopDetail', { id: shopId, includeComments: firstLoad })
+    if (shop.value) {
+      detail.photo = retainSignedImageUrl(detail.photo, shop.value.photo)
+      const images = new Map(shop.value.images.map((url) => [url.split('?')[0], url]))
+      detail.images = detail.images.map((url) => retainSignedImageUrl(url, images.get(url.split('?')[0])))
+    }
     shop.value = detail
     detailLoadedAt = Date.now()
     loadedDetailRevision = revision
@@ -90,8 +97,8 @@ async function load() {
       } else void loadComments(true)
     }
   }
-  catch (failure) { shop.value = undefined; pageError.value = errorMessage(failure) }
-  finally { detailLoading = false }
+  catch (failure) { pageError.value = errorMessage(failure) }
+  finally { detailLoading.value = false }
 }
 async function loadComments(reset = false) {
   if (commentsLoading.value || (!reset && cursor.value === null)) return
@@ -159,6 +166,7 @@ onShow(() => {
 
 <template>
   <view class="shop-page">
+    <RefreshStatus :active="!!shop && (detailLoading || commentsLoading)" />
     <view class="shop-hero" :class="{ 'hero-loading': showSkeleton }">
       <image v-if="cover" class="hero-cover" :src="cover" mode="aspectFill" aria-hidden="true" />
       <view class="shop-toolbar" :style="toolbarStyle">
@@ -232,6 +240,10 @@ onShow(() => {
       <AppButton v-if="shopId" class="detail-action" variant="secondary" @click="load">重试</AppButton>
     </view>
     <view v-else class="content-shell shop-content">
+      <view v-if="pageError" class="detail-card">
+        <up-alert type="error" :description="pageError" show-icon />
+        <AppButton variant="secondary" size="small" @click="load">重新加载</AppButton>
+      </view>
       <view class="store-summary">
         <text class="shop-title">{{ shop.name }}</text>
         <view class="headline-details">

@@ -8,6 +8,7 @@ import type { FeedbackType, PageResult, VerifyStatus } from '../../../shared/dom
 import { feedbackLabels, verificationLabels } from '../../../shared/domain'
 import { api, errorMessage } from '../../lib/api'
 import { sectionRevision } from '../../lib/content-revisions'
+import { retainSignedImageUrl } from '../../lib/image-source'
 import { commentStates, sections, taskStates, type Section } from '../../lib/operations'
 
 interface Row {
@@ -37,6 +38,7 @@ const meituan = ref(false)
 const changing = ref(false)
 let settingsLoaded = false
 let settingsRequest: Promise<void> | undefined
+let refreshRequest: Promise<void> | undefined
 const current = computed(() => sections.find(({ key }) => key === section.value)!)
 const filters = computed(() => section.value === 'tasks' ? taskStates : section.value === 'comments' ? commentStates : [])
 const sectionIndex = computed(() => sections.findIndex(({ key }) => key === section.value))
@@ -63,7 +65,15 @@ async function load(append = false, force = false) {
   try {
     const result = await api<PageResult<Row>>('adminList', { section: source, status, query: submitted, cursor: append ? state.cursor : 0 })
     if (state.pendingRevision !== revision) return
-    state.rows = append ? [...new Map([...state.rows, ...result.rows].map((row) => [row.id, row])).values()] : result.rows
+    const previousRows = new Map(state.rows.map((row) => [row.id, row]))
+    const rows = result.rows.map((row) => {
+      const previous = previousRows.get(row.id)
+      if (previous?.thumbnail && row.thumbnailFileId && previous.thumbnailFileId === row.thumbnailFileId) {
+        return { ...row, thumbnail: retainSignedImageUrl(row.thumbnail, previous.thumbnail) }
+      }
+      return row
+    })
+    state.rows = append ? [...new Map([...state.rows, ...rows].map((row) => [row.id, row])).values()] : rows
     state.cursor = result.next
     state.revision = revision
   } catch (failure) { if (state.pendingRevision === revision) state.error = errorMessage(failure) }
@@ -114,11 +124,24 @@ async function toggleMeituan(enabled: boolean) {
   catch (failure) { wx.showToast({ title: errorMessage(failure), icon: 'none' }) }
   finally { changing.value = false }
 }
-onShow(() => { void load(); void loadSettings() })
-onPullDownRefresh(async () => {
-  try { await Promise.all([load(false, true), loadSettings(true)]) }
-  finally { wx.stopPullDownRefresh() }
+function refresh() {
+  if (refreshRequest) return refreshRequest
+  refreshRequest = Promise.all([load(false, true), loadSettings(true)]).then(() => {}).finally(() => {
+    refreshRequest = undefined
+    wx.stopPullDownRefresh()
+  })
+  return refreshRequest
+}
+
+onShow(() => {
+  if (list.value.revision >= 0 && list.value.revision !== sectionRevision(section.value)) {
+    wx.startPullDownRefresh({ fail: () => { void refresh() } })
+    return
+  }
+  void load()
+  void loadSettings()
 })
+onPullDownRefresh(refresh)
 </script>
 
 <template>

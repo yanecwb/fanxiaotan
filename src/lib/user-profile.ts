@@ -3,6 +3,7 @@ import type { UserProfile } from '../../shared/domain'
 import { api } from './api'
 
 export const myProfile = shallowRef<UserProfile>()
+export const profileRefreshing = shallowRef(false)
 let loadedAt = 0
 let pending: Promise<void> | undefined
 
@@ -16,9 +17,10 @@ export async function loadMyProfile(maxAge = 0) {
   if (pending) return pending
 
   const previous = myProfile.value
+  profileRefreshing.value = true
   pending = api<UserProfile>('getMyProfile').then((profile) => {
     if (myProfile.value === previous) setProfile(profile)
-  }).finally(() => { pending = undefined })
+  }).finally(() => { pending = undefined; profileRefreshing.value = false })
   return pending
 }
 

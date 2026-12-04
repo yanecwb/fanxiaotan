@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { ref } from 'vue'
-import { onShow } from '@dcloudio/uni-app'
-import AppTabBar from '../../components/AppTabBar.vue'
-import UserAvatar from '../../components/UserAvatar.vue'
-import { errorMessage } from '../../lib/api'
-import { readProfileAvatar } from '../../lib/media'
-import { loadMyProfile, myProfile, saveMyProfile } from '../../lib/user-profile'
+import { ref, watch } from 'vue'
+import RefreshStatus from './RefreshStatus.vue'
+import UserAvatar from './UserAvatar.vue'
+import { errorMessage } from '../lib/api'
+import { readProfileAvatar } from '../lib/media'
+import { loadMyProfile, myProfile, profileRefreshing, saveMyProfile } from '../lib/user-profile'
 
+const props = defineProps<{ active: boolean }>()
 const loading = ref(!myProfile.value)
 const error = ref('')
 const saving = ref<'avatar' | 'nickname'>()
@@ -97,11 +97,12 @@ function openPrivacy() {
   }
 }
 
-onShow(() => { if (!error.value) void load() })
+watch(() => props.active, (active) => { if (active && !error.value) void load() }, { immediate: true })
 </script>
 
 <template>
   <view class="profile-screen">
+    <RefreshStatus :active="!!myProfile && profileRefreshing" />
     <view class="profile-banner" aria-hidden="true">
       <image class="banner-art" src="https://pub-fa234d73b115449b81ada5c631af54af.r2.dev/Shops_Img/profile-table.png" mode="aspectFill" />
     </view>
@@ -180,7 +181,6 @@ onShow(() => { if (!error.value) void load() })
         </view>
       </view>
     </view>
-    <AppTabBar active="profile" />
   </view>
 </template>
 

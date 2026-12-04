@@ -25,7 +25,8 @@ async function showLocalCover() {
   } finally { if (current === revision) downloading = false }
 }
 
-watch([() => props.url, () => props.fileId], ([url]) => {
+watch([() => props.url, () => props.fileId], ([url, fileId], previous) => {
+  if (fileId && fileId === previous?.[1] && source.value && !unavailable.value) return
   ++revision
   triedCloudFile = false
   downloading = false

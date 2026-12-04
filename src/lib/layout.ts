@@ -5,8 +5,11 @@ export function headerPadding() {
   return '0px'
 }
 
+export const appTabBarCapsuleHeight = 50
+export const appTabBarFloatingGap = 12
+
 export function appTabBarHeight({ screenHeight, safeArea } = wx.getWindowInfo()) {
   const bottomInset = safeArea ? Math.max(0, screenHeight - safeArea.bottom) : 0
-  // uView's 50px item row, 6px padding on each side, and a 1px top border.
-  return 63 + bottomInset
+  // Reserve the capsule, breathing room above and below, and the device safe area.
+  return appTabBarCapsuleHeight + appTabBarFloatingGap * 2 + bottomInset
 }

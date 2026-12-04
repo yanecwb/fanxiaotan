@@ -4,6 +4,7 @@ import { onLoad, onUnload } from '@dcloudio/uni-app'
 import type { Blogger } from '../../../shared/domain'
 import AppSearch from '../../components/AppSearch.vue'
 import CreatorAvatar from '../../components/CreatorAvatar.vue'
+import RefreshStatus from '../../components/RefreshStatus.vue'
 import { applyLocalBloggerOrder, getBloggerDirectory, HOME_BLOGGER_COUNT, loadBloggerDirectory, saveLocalBloggerOrder } from '../../lib/blogger-directory'
 
 type TouchPoint = { identifier: number; clientX: number; clientY: number }
@@ -171,6 +172,7 @@ onUnload(cancelDrag)
 
 <template>
   <view class="directory-screen" @touchmove="moveDrag" @touchend="finishDrag" @touchcancel="cancelDrag">
+    <RefreshStatus :active="loading && !!bloggers.length" />
     <view class="directory-header">
       <AppSearch v-model="query" placeholder="搜索博主名字" />
       <view v-if="bloggers.length" class="directory-guide">

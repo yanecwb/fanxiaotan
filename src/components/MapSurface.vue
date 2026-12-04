@@ -329,7 +329,7 @@ watch([() => props.pins, () => props.size], () => schedulePins(), { flush: 'post
 </script>
 
 <template>
-  <view class="map-viewport" :style="{ height: size.height + 'px' }">
+  <view class="map-viewport" :style="{ height: size.height*2 + 20 + 'rpx' }">
     <map id="native-explore-map" class="map-surface" :latitude="displayedCamera.lat" :longitude="displayedCamera.lng" :scale="displayedCamera.zoom"
       :min-scale="minZoom" :show-location="showLocation"
       :markers="markers" :polygons="cityPolygons" :enable-poi="true" :enable-rotate="false" :enable-overlooking="false"
@@ -387,7 +387,7 @@ watch([() => props.pins, () => props.size], () => schedulePins(), { flush: 'post
 .map-loading-content { display: flex; align-items: center; gap: 8rpx; min-height: 40rpx; }
 .map-loading-text { display: block; font-size: 22rpx; line-height: 30rpx; white-space: nowrap; }
 .map-loading-icon { display: block; flex: none; width: 30rpx; height: 30rpx; will-change: transform; }
-.map-actions { position: absolute; z-index: 1; right: 14rpx; bottom: 58rpx; display: flex; flex-direction: column; gap: 4rpx; pointer-events: none; }
+.map-actions { position: absolute; z-index: 1; right: 14rpx; bottom: 100rpx; display: flex; flex-direction: column; gap: 4rpx; pointer-events: none; }
 .map-action { display: flex; align-items: center; justify-content: center; width: 64rpx; height: 64rpx; padding: 0; border-radius: 50%; background: transparent; pointer-events: auto; }
 .action-icon { display: block; width: 50rpx; height: 50rpx; }
 </style>
