@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { onLaunch } from '@dcloudio/uni-app'
+import { loadAdminAccess } from './lib/admin-access'
 import { readCitySnapshot } from './lib/map-overview-prefetch'
 import './styles.css'
 
 onLaunch((options) => {
+  void loadAdminAccess().catch(() => {})
   const path = options?.path
   if (!path || path === 'pages/map/index') void readCitySnapshot()
 })

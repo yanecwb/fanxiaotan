@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 import { onLoad, onUnload } from '@dcloudio/uni-app'
 import type { Blogger } from '../../../shared/domain'
-import AppSearch from '../../components/AppSearch.vue'
 import CreatorAvatar from '../../components/CreatorAvatar.vue'
 import RefreshStatus from '../../components/RefreshStatus.vue'
 import { applyLocalBloggerOrder, getBloggerDirectory, HOME_BLOGGER_COUNT, loadBloggerDirectory, saveLocalBloggerOrder } from '../../lib/blogger-directory'
@@ -22,15 +21,10 @@ type GridBounds = {
 
 const columns = 5
 const bloggers = ref(applyLocalBloggerOrder(getBloggerDirectory().bloggers))
-const query = ref('')
 const loading = ref(true)
 const failed = ref(false)
 const drag = ref<Drag>()
 const scrollTarget = ref(0)
-const keyword = computed(() => query.value.trim().normalize('NFKC').toLowerCase())
-const visibleBloggers = computed(() => keyword.value
-  ? bloggers.value.filter(({ name }) => name.normalize('NFKC').toLowerCase().includes(keyword.value))
-  : bloggers.value)
 const homeIds = computed(() => new Set(bloggers.value.slice(0, HOME_BLOGGER_COUNT).map(({ id }) => id)))
 
 let bounds: GridBounds | undefined
@@ -65,7 +59,7 @@ function updateTarget() {
   const column = Math.floor((active.x - bounds.left) / (bounds.width / columns))
   const row = Math.floor((active.y - bounds.top - bounds.topInset + scrollTop) / bounds.rowHeight)
   const index = Math.max(0, row) * columns + Math.min(columns - 1, Math.max(0, column))
-  active.targetIndex = Math.min(visibleBloggers.value.length - 1, index)
+  active.targetIndex = Math.min(bloggers.value.length - 1, index)
 }
 
 function scrollAtEdge() {
@@ -100,7 +94,7 @@ function startDrag(blogger: Blogger, index: number, event: TouchEvent) {
     scrollTop = viewport.scrollTop
     bounds = {
       top: viewport.top, bottom: viewport.bottom, left: grid.left, width: grid.width,
-      rowHeight: grid.height / Math.ceil(visibleBloggers.value.length / columns),
+      rowHeight: grid.height / Math.ceil(bloggers.value.length / columns),
       topInset: grid.top - viewport.top + scrollTop,
       maxScroll: Math.max(0, grid.bottom - viewport.bottom + scrollTop),
     }
@@ -142,16 +136,11 @@ function finishDrag(event: TouchEvent) {
   moveDrag({ touches: [touch], changedTouches: [] })
   cancelDrag()
 
-  const visible = [...visibleBloggers.value]
-  const fromIndex = visible.findIndex(({ id }) => id === active.blogger.id)
+  const ordered = [...bloggers.value]
+  const fromIndex = ordered.findIndex(({ id }) => id === active.blogger.id)
   if (fromIndex < 0 || fromIndex === active.targetIndex) return
-  const [moved] = visible.splice(fromIndex, 1)
-  visible.splice(active.targetIndex, 0, moved)
-
-  // 搜索时只调整当前可见博主占用的位置，保留其他博主的顺序。
-  const visibleIds = new Set(visible.map(({ id }) => id))
-  let nextVisible = 0
-  const ordered = bloggers.value.map((blogger) => visibleIds.has(blogger.id) ? visible[nextVisible++] : blogger)
+  const [moved] = ordered.splice(fromIndex, 1)
+  ordered.splice(active.targetIndex, 0, moved)
   try {
     saveLocalBloggerOrder(ordered)
     bloggers.value = ordered
@@ -160,12 +149,6 @@ function finishDrag(event: TouchEvent) {
   }
 }
 
-watch(keyword, async () => {
-  cancelDrag()
-  scrollTarget.value = scrollTop
-  await nextTick()
-  scrollTarget.value = 0
-})
 onLoad(loadBloggers)
 onUnload(cancelDrag)
 </script>
@@ -173,12 +156,9 @@ onUnload(cancelDrag)
 <template>
   <view class="directory-screen" @touchmove="moveDrag" @touchend="finishDrag" @touchcancel="cancelDrag">
     <RefreshStatus :active="loading && !!bloggers.length" />
-    <view class="directory-header">
-      <AppSearch v-model="query" placeholder="搜索博主名字" />
-      <view v-if="bloggers.length" class="directory-guide">
-        <text>{{ drag ? '拖到新位置后松手' : '长按头像拖动排序' }}</text>
-        <text class="home-note">前 {{ HOME_BLOGGER_COUNT }} 位显示在首页</text>
-      </view>
+    <view v-if="bloggers.length" class="directory-guide">
+      <text>{{ drag ? '拖到新位置后松手' : '长按头像拖动排序' }}</text>
+      <text class="home-note">前 {{ HOME_BLOGGER_COUNT }} 位显示在首页</text>
     </view>
 
     <scroll-view id="blogger-scroll" class="directory-scroll" scroll-y enhanced :scroll-top="scrollTarget"
@@ -188,8 +168,8 @@ onUnload(cancelDrag)
           <view class="directory-avatar-skeleton skeleton" /><view class="directory-name-skeleton skeleton" />
         </view>
       </view>
-      <view v-else-if="visibleBloggers.length" id="blogger-grid" class="directory-grid">
-        <button v-for="(blogger, index) in visibleBloggers" :key="blogger.id" class="directory-cell"
+      <view v-else-if="bloggers.length" id="blogger-grid" class="directory-grid">
+        <button v-for="(blogger, index) in bloggers" :key="blogger.id" class="directory-cell"
           :class="{ 'home-cell': homeIds.has(blogger.id), 'source-cell': drag?.blogger.id === blogger.id, 'drop-cell': drag?.targetIndex === index }"
           :aria-label="blogger.name" @click="selectBlogger(blogger)" @longpress="startDrag(blogger, index, $event)">
           <CreatorAvatar :blogger="blogger" />
@@ -198,7 +178,7 @@ onUnload(cancelDrag)
       </view>
       <view v-else class="state">
         <button v-if="failed" class="directory-retry" @click="loadBloggers">加载失败，点此重试</button>
-        <text v-else>{{ keyword ? '没有找到相关博主' : '暂无已收录博主' }}</text>
+        <text v-else>暂无已收录博主</text>
       </view>
     </scroll-view>
 
@@ -211,8 +191,7 @@ onUnload(cancelDrag)
 
 <style scoped>
 .directory-screen { display: flex; flex-direction: column; height: 100vh; box-sizing: border-box; background: var(--paper); padding-bottom: env(safe-area-inset-bottom); }
-.directory-header { flex: none; padding: 20rpx 24rpx 10rpx; }
-.directory-guide { display: flex; justify-content: space-between; align-items: center; gap: 12rpx; min-height: 64rpx; color: var(--muted); font-size: 23rpx; }
+.directory-guide { display: flex; flex: none; justify-content: space-between; align-items: center; gap: 12rpx; min-height: 64rpx; padding: 20rpx 24rpx 10rpx; color: var(--muted); font-size: 23rpx; }
 .home-note { flex-shrink: 0; padding: 5rpx 13rpx; border-radius: 99rpx; background: var(--brand-soft); color: var(--brand); font-size: 22rpx; }
 .directory-scroll { flex: 1; height: 0; min-height: 0; }
 .directory-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); margin: 0 24rpx; }

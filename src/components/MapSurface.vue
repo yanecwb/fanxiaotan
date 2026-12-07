@@ -76,7 +76,10 @@ function shortLine(value: string) {
 }
 
 function pinLabel(pin: Pin) {
-  if (pin.city) return { content: pin.title, color: '#ffffff', fontSize: 12, padding: 5, borderRadius: 7, bgColor: '#73151D', anchorX: -27, anchorY: -31 }
+  if (pin.city) return {
+    content: pin.title, color: '#ffffff', fontSize: 10, padding: 4, borderRadius: 6,
+    bgColor: '#73151D', anchorX: -20, anchorY: -27,
+  }
   if (!showShopCards.value || !pin.card || !pin.selected) return
   const { name, address, shopCount } = pin.card
   return {

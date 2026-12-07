@@ -42,7 +42,7 @@ function select({ index }: { index: number }) {
   position: fixed;
   z-index: 20;
   left: 50%;
-  width: calc(100% - 80rpx);
+  width: calc(100% - 140rpx);
   max-width: 360px;
   transform: translateX(-50%);
   box-sizing: border-box;

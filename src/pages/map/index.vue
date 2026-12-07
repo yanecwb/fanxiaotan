@@ -9,6 +9,7 @@ import CreatorAvatar from '../../components/CreatorAvatar.vue'
 import RefreshStatus from '../../components/RefreshStatus.vue'
 import MapSurface, { type Pin } from '../../components/MapSurface.vue'
 import ProfilePanel from '../../components/ProfilePanel.vue'
+import { hasAdminAccess, loadAdminAccess } from '../../lib/admin-access'
 import { api, errorMessage } from '../../lib/api'
 import { applyLocalBloggerOrder, getBloggerDirectory, HOME_BLOGGER_COUNT, loadBloggerDirectory } from '../../lib/blogger-directory'
 import { sectionRevision } from '../../lib/content-revisions'
@@ -75,8 +76,7 @@ let recommendationsLoadedAt = 0
 let locationRequest = 0
 let locationPending = false
 let locationSettingsPending = false
-let checkingAccess = false
-let canOperate = false
+let openingOperations = false
 let pageActive = true
 let lastPublicRevision = publicRevision()
 let lastBloggerRevision = sectionRevision('bloggers')
@@ -134,7 +134,9 @@ const locationGroups = computed(() => {
 
 const cityLayer = computed(() => scale.value < shopDetailZoom && !cityFocus.value)
 const pins = computed<Pin[]>(() => cityLayer.value
-  ? [...cityMarkers.value].map(([id, city]) => ({ ...city, id, title: city.name + ' ' + city.count, city: true }))
+  ? [...cityMarkers.value].map(([id, city]) => ({
+    ...city, id, title: `${city.name.replace(/市$/, '')} ${city.count}`, city: true,
+  }))
   : [...locationGroups.value].map(([id, group]) => {
     const shop = group[0]
     const cardShop = group.find(({ photo, photoFileId }) => photo || photoFileId) ?? shop
@@ -342,13 +344,12 @@ function openShopsAtPin(shops: ShopPoint[], start = 0) {
 function openSearch() { wx.navigateTo({ url: '/pages/search/index' }) }
 function openBloggers() { wx.navigateTo({ url: '/pages/bloggers/index' }) }
 async function openOperations() {
-  if (checkingAccess) return
-  checkingAccess = true
+  if (openingOperations) return
+  openingOperations = true
   try {
-    canOperate = (await api<{ allowed: boolean }>('adminAccess')).allowed
-    if (canOperate && pageActive) wx.navigateTo({ url: '/pages/ops/index' })
+    if (await loadAdminAccess() && pageActive) await wx.navigateTo({ url: '/pages/ops/index' })
   } catch (failure) { wx.showToast({ title: errorMessage(failure), icon: 'none' }) }
-  finally { checkingAccess = false }
+  finally { openingOperations = false }
 }
 function applyBloggerSelection(next: Blogger[]) {
   cancelCityRequest()
@@ -453,7 +454,7 @@ function locate(recenter: boolean) {
     if (errno === 112 || errMsg.includes('api scope is not declared in the privacy agreement')) {
       wx.showModal({
         title: '定位暂不可用',
-        content: canOperate
+        content: hasAdminAccess()
           ? '请在微信公众平台的「用户隐私保护指引」中添加「位置信息」，生效后再试。'
           : '小程序的定位声明暂未生效，你仍可在地图上查看门店。',
         showCancel: false,
@@ -643,7 +644,7 @@ onUnload(() => {
 }
 .headline { position: absolute; z-index: 1; top: var(--explore-status-bar); right: 26rpx; left: 26rpx; height: var(--explore-toolbar-height); display: flex; align-items: center; justify-content: space-between; gap: 14rpx; box-sizing: border-box; pointer-events: auto; }
 .wordmark { padding: 0; background: transparent; display: flex; align-items: center; gap: 14rpx; color: var(--ink); font-size: 36rpx; font-weight: 820; line-height: initial; white-space: nowrap; }
-.brand-pin { width: 60rpx; height: 60rpx; border-radius: 50%; object-fit: cover; }
+.brand-pin { width: 74rpx; height: 74rpx; border-radius: 50%; object-fit: cover; }
 .search-entry { display: flex; align-items: center; justify-content: center; flex: none; width: 62rpx; height: 62rpx; padding: 0; border-radius: 50%; background: rgba(0,0,0, 0.33); }
 .map-frame { position: fixed; z-index: 1; top: var(--explore-header-height); right: 0; left: 0; background: #dfe7d7; }
 .profile-tab { position: fixed; z-index: 15; inset: 0; background: var(--paper); }
