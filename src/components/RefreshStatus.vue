@@ -26,5 +26,5 @@ onBeforeUnmount(() => { if (timer) clearTimeout(timer) })
 </template>
 
 <style scoped>
-.refresh-status { position: fixed; z-index: 40; left: 50%; transform: translateX(-50%); padding: 9px 14px; border: 1px solid #ead3d6; border-radius: 30px; background: #fffefa; box-shadow: 0 3px 12px rgba(76, 28, 31, .12); pointer-events: none; }
+.refresh-status { position: fixed; z-index: 40; left: 50%; transform: translate(-50%, 300%); padding: 9px 14px; border: 1px solid #ead3d6; border-radius: 30px; background: #fffefa; box-shadow: 0 3px 12px rgba(76, 28, 31, .12); pointer-events: none; }
 </style>

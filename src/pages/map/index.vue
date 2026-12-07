@@ -6,6 +6,7 @@ import type { Camera } from '../../../shared/map-layout'
 import { shopDetailZoom } from '../../../shared/map-layout'
 import AppTabBar from '../../components/AppTabBar.vue'
 import CreatorAvatar from '../../components/CreatorAvatar.vue'
+import HomeShopSearchResults from '../../components/HomeShopSearchResults.vue'
 import RefreshStatus from '../../components/RefreshStatus.vue'
 import MapSurface, { type Pin } from '../../components/MapSurface.vue'
 import ProfilePanel from '../../components/ProfilePanel.vue'
@@ -13,7 +14,7 @@ import { hasAdminAccess, loadAdminAccess } from '../../lib/admin-access'
 import { api, errorMessage } from '../../lib/api'
 import { applyLocalBloggerOrder, getBloggerDirectory, HOME_BLOGGER_COUNT, loadBloggerDirectory } from '../../lib/blogger-directory'
 import { sectionRevision } from '../../lib/content-revisions'
-import { appTabBarHeight, headerPadding } from '../../lib/layout'
+import { appTabBarHeight } from '../../lib/layout'
 import { loadCityOverview } from '../../lib/map-overview'
 import { userPosition } from '../../lib/user-location'
 import { retainSignedImageUrl } from '../../lib/image-source'
@@ -21,6 +22,7 @@ import { retainSignedImageUrl } from '../../lib/image-source'
 const national = { lat: 34, lng: 110, zoom: 4 }
 const imageRefreshInterval = 10 * 60 * 1000
 const maxSelectedBloggers = 3
+const headerLayout = { brandHeight: 110, searchGap: 8, searchHeight: 86 }
 const camera = ref<Camera>({ ...national })
 const scale = ref(national.zoom)
 const cityFocus = shallowRef<{ city: CityPoint; outline: CityOutline | null }>()
@@ -44,8 +46,7 @@ const homeCreators = computed(() => {
   const replaced = creators.value.filter(({ id }) => !bloggerIds.value.includes(id)).reverse().slice(0, overflow)
   return [...creators.value.filter((blogger) => !replaced.includes(blogger)), ...extra]
 })
-const creatorLoading = ref(false)
-const creatorError = ref(false)
+const creatorState = ref<'idle' | 'loading' | 'ready' | 'error'>('idle')
 const recommended = shallowRef<Shop[]>([])
 const recommendationCity = ref('')
 const recommendationState = ref<'loading' | 'ready' | 'error'>('loading')
@@ -53,9 +54,8 @@ const recommendationsRefreshing = ref(false)
 const location = ref({ city: '', cityCode: '' })
 const error = ref('')
 const selectedPinId = ref<number>()
-const statusBarPadding = headerPadding()
-const capsule = wx.getMenuButtonBoundingClientRect()
-const headerRight = capsule.left > 0 ? Math.max(96, wx.getWindowInfo().windowWidth - capsule.left + 8) : 104
+const searchKeyword = ref('')
+const submittedSearch = ref('')
 const mapSize = shallowRef(mapWindowSize())
 const activeTab = ref<0 | 1>(0)
 const profileOpened = ref(false)
@@ -85,9 +85,18 @@ const pinIds = new Map<string, number>()
 
 function mapWindowSize() {
   const window = wx.getWindowInfo()
-  const { windowWidth, windowHeight } = window
+  const { windowWidth, windowHeight, statusBarHeight = 20 } = window
   const tabBarHeight = appTabBarHeight(window)
-  return { width: windowWidth, height: Math.max((windowHeight - tabBarHeight) * 0.62, windowWidth * 520 / 750), tabBarHeight }
+  const headerContentHeight = headerLayout.brandHeight + headerLayout.searchGap + headerLayout.searchHeight / 2
+  const headerHeight = statusBarHeight + headerContentHeight * windowWidth / 750
+  const availableHeight = windowHeight - headerHeight - tabBarHeight
+  return {
+    width: windowWidth,
+    height: Math.max(availableHeight * 0.75, windowWidth * 520 / 750),
+    headerHeight,
+    statusBarHeight,
+    tabBarHeight,
+  }
 }
 
 function resizeMap() { mapSize.value = mapWindowSize() }
@@ -341,7 +350,13 @@ function openShopsAtPin(shops: ShopPoint[], start = 0) {
     },
   })
 }
-function openSearch() { wx.navigateTo({ url: '/pages/search/index' }) }
+function openSearch() {
+  submittedSearch.value = searchKeyword.value.trim()
+  if (submittedSearch.value) wx.hideKeyboard()
+}
+watch(searchKeyword, (value) => {
+  if (value.trim() !== submittedSearch.value) submittedSearch.value = ''
+})
 function openBloggers() { wx.navigateTo({ url: '/pages/bloggers/index' }) }
 async function openOperations() {
   if (openingOperations) return
@@ -381,15 +396,15 @@ function showHomeCreators() {
 }
 
 async function loadCreators() {
-  if (creatorLoading.value) return
+  if (creatorState.value === 'loading') return
   const request = ++creatorRequest
-  creatorLoading.value = true
-  creatorError.value = false
+  creatorState.value = 'loading'
   try {
     await loadBloggerDirectory()
-    if (request === creatorRequest) showHomeCreators()
-  } catch { if (request === creatorRequest) creatorError.value = true }
-  finally { if (request === creatorRequest) creatorLoading.value = false }
+    if (request !== creatorRequest) return
+    showHomeCreators()
+    creatorState.value = 'ready'
+  } catch { if (request === creatorRequest) creatorState.value = 'error' }
 }
 
 async function loadRecommendations(force = false) {
@@ -540,14 +555,37 @@ onUnload(() => {
 </script>
 
 <template>
-  <view class="explore-screen" :style="{ '--explore-status-bar': statusBarPadding, '--explore-map-height': mapSize.height + 'px', '--explore-tabbar-height': mapSize.tabBarHeight + 'px' }">
-    <RefreshStatus v-if="activeTab === 0" :active="(creatorLoading && !!homeCreators.length) || (recommendationsRefreshing && !!recommended.length)" />
+  <view class="explore-screen" :style="{
+    '--explore-status-bar': mapSize.statusBarHeight + 'px',
+    '--explore-header-height': mapSize.headerHeight + 'px',
+    '--explore-brand-height': headerLayout.brandHeight + 'rpx',
+    '--explore-search-gap': headerLayout.searchGap + 'rpx',
+    '--explore-search-height': headerLayout.searchHeight + 'rpx',
+    '--explore-map-height': mapSize.height + 'px',
+    '--explore-tabbar-height': mapSize.tabBarHeight + 'px',
+  }">
+    <RefreshStatus v-if="activeTab === 0" :active="(creatorState === 'loading' && !!homeCreators.length) || (recommendationsRefreshing && !!recommended.length)" />
     <view v-show="activeTab === 0" class="explore-header">
-      <view class="headline" :style="{ paddingRight: headerRight + 'px' }">
-        <button class="wordmark" @click="openOperations"><image class="brand-pin" src="https://pub-fa234d73b115449b81ada5c631af54af.r2.dev/Shops_Img/logo.png" />饭小探</button>
-        <button class="search-entry" aria-label="搜索店名或博主" @click="openSearch">
-          <up-icon name="search" color="#ffffff" size="22" />
-        </button>
+      <button class="wordmark" aria-label="饭小探" hover-class="none" @click="openOperations">
+        <image class="brand-pin" src="https://pub-fa234d73b115449b81ada5c631af54af.r2.dev/Shops_Img/e86e50d1-cbb7-44d6-820d-f3f78d275843.png"
+          mode="aspectFit" aria-hidden="true" />
+        <view class="wordmark-copy">
+          <text class="wordmark-title">饭小探</text>
+          <text class="wordmark-tagline">用脚步，发现美味！</text>
+        </view>
+      </button>
+      <view class="header-search-area">
+        <form @submit="openSearch">
+          <view class="header-search">
+            <image class="header-search-icon" src="/static/search.png" mode="aspectFit" aria-hidden="true" />
+            <input v-model="searchKeyword" class="header-search-input" type="text" maxlength="60" confirm-type="search"
+              :adjust-position="false" placeholder="搜索店名" placeholder-class="header-search-placeholder" aria-label="搜索店名" @confirm="openSearch" />
+            <button class="header-search-submit" form-type="submit" hover-class="header-search-pressed">搜索</button>
+          </view>
+        </form>
+        <view v-if="submittedSearch" class="header-search-results">
+          <HomeShopSearchResults :keyword="submittedSearch" @close="submittedSearch = ''" />
+        </view>
       </view>
     </view>
     <view v-show="activeTab === 0" class="map-frame">
@@ -565,7 +603,7 @@ onUnload(() => {
             查看全部<up-icon name="arrow-right" size="10" color="#73151D" />
           </button>
         </view>
-        <view v-if="creatorLoading && !homeCreators.length" class="creators-grid" aria-label="正在加载探店博主">
+        <view v-if="!homeCreators.length && (creatorState === 'idle' || creatorState === 'loading')" class="creators-grid" aria-label="正在加载探店博主">
           <view v-for="slot in HOME_BLOGGER_COUNT" :key="slot" class="creator">
             <view class="avatar-border"><view class="creator-skeleton-avatar skeleton" /></view>
             <view class="creator-skeleton-name skeleton" />
@@ -583,7 +621,7 @@ onUnload(() => {
           </view>
         </view>
         <view v-else class="creator-empty">
-          <button v-if="creatorError" class="quiet-link" @click="loadCreators">加载失败，点此重试</button><text v-else>暂无已收录博主</text>
+          <button v-if="creatorState === 'error'" class="quiet-link" @click="loadCreators">加载失败，点此重试</button><text v-else>暂无已收录博主</text>
         </view>
       </view>
 
@@ -591,7 +629,9 @@ onUnload(() => {
         <text class="panel-title">{{ recommendationCity ? recommendationCity + '探店上新' : '店铺推荐' }}</text>
         <view v-if="recommended.length" class="recommend-grid">
           <button v-for="shop in recommended" :key="shop.id" class="recommend-card" @click="openShop(shop)">
-            <up-image :src="shop.photo || ''" mode="aspectFill" width="100%" height="200rpx" lazy-load />
+            <up-image :src="shop.photo || ''" mode="aspectFill" width="100%" height="200rpx" lazy-load :fade="false">
+              <template #loading><view class="recommend-placeholder-photo skeleton" /></template>
+            </up-image>
             <view class="recommend-caption"><text class="result-title">{{ shop.name }}</text><text class="micro">{{ shop.city }}{{ shop.category ? ' · ' + shop.category : '' }}</text></view>
           </button>
         </view>
@@ -623,9 +663,7 @@ onUnload(() => {
 
 <style scoped>
 .explore-screen {
-  --explore-toolbar-height: 91rpx;
-  --explore-header-height: calc(var(--explore-status-bar) + var(--explore-toolbar-height) + 24rpx);
-  --explore-panel-top: calc(var(--explore-header-height) + var(--explore-map-height) - 48rpx);
+  --explore-panel-top: calc(var(--explore-header-height) + var(--explore-map-height) - 12rpx);
   background: var(--paper);
   min-height: 100vh;
   padding-top: var(--explore-panel-top);
@@ -638,21 +676,35 @@ onUnload(() => {
   right: 0;
   left: 0;
   height: var(--explore-header-height);
-  overflow: hidden;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--explore-search-gap);
+  padding-top: var(--explore-status-bar);
+  overflow: visible;
   background: #fff4ea url('https://pub-fa234d73b115449b81ada5c631af54af.r2.dev/Shops_Img/regrgergt.png') bottom / cover no-repeat;
-  pointer-events: none;
 }
-.headline { position: absolute; z-index: 1; top: var(--explore-status-bar); right: 26rpx; left: 26rpx; height: var(--explore-toolbar-height); display: flex; align-items: center; justify-content: space-between; gap: 14rpx; box-sizing: border-box; pointer-events: auto; }
-.wordmark { padding: 0; background: transparent; display: flex; align-items: center; gap: 14rpx; color: var(--ink); font-size: 36rpx; font-weight: 820; line-height: initial; white-space: nowrap; }
-.brand-pin { width: 74rpx; height: 74rpx; border-radius: 50%; object-fit: cover; }
-.search-entry { display: flex; align-items: center; justify-content: center; flex: none; width: 62rpx; height: 62rpx; padding: 0; border-radius: 50%; background: rgba(0,0,0, 0.33); }
+.wordmark { display: flex; align-items: center; justify-content: center; flex: none; height: var(--explore-brand-height); gap: 12rpx; padding: 0; overflow: visible; background: transparent; color: #24202d; text-align: left; line-height: 1.1; }
+.brand-pin { flex: none; width: 146rpx; height: 100%; transform: scale(1.3); transform-origin: right 80%; }
+.wordmark-copy { white-space: nowrap; }
+.wordmark-title { display: block; font-size: 50rpx; font-weight: 900; letter-spacing: 1rpx; }
+.wordmark-tagline { display: block; margin-top: 3rpx; font-size: 34rpx; font-weight: 650; font-family: cursive; }
+.header-search-area { position: relative; flex: none; width: calc(100% - 142rpx); }
+.header-search-results { position: absolute; top: calc(100% + 8rpx); right: 0; left: 0; }
+.header-search { display: flex; align-items: center; gap: 12rpx; height: var(--explore-search-height); padding: 0 20rpx; border-radius: 999px; background: #fffefa; box-sizing: border-box; box-shadow: 0 4rpx 14rpx #60418524; }
+.header-search-icon { flex: none; width: 38rpx; height: 38rpx; }
+.header-search-input { flex: 1; min-width: 0; height: 100%; font-size: 26rpx; color: #24202d; }
+.header-search-placeholder { color: #746788; }
+.header-search-submit { flex: none; display: flex; align-items: center; justify-content: center; height: 62rpx; padding: 0 34rpx; border-radius: 999px; background: var(--brand); color: #fff; font-size: 22rpx; font-weight: 600; line-height: 1; }
+.header-search-pressed { background: #581017; }
 .map-frame { position: fixed; z-index: 1; top: var(--explore-header-height); right: 0; left: 0; background: #dfe7d7; }
 .profile-tab { position: fixed; z-index: 15; inset: 0; background: var(--paper); }
 .profile-tab-scroll { height: 100%; }
 .tabbar-space { height: var(--explore-tabbar-height); }
-.map-error { position: absolute; top: 12rpx; left: 20rpx; right: 20rpx; padding: 14rpx; border-radius: 12rpx; background-color: #fff1e8; color: #742d19; font-size: 24rpx; }
+.map-error { position: absolute; top: calc(var(--explore-search-height) / 2 + 12rpx); left: 20rpx; right: 20rpx; padding: 14rpx; border-radius: 12rpx; background-color: #fff1e8; color: #742d19; font-size: 24rpx; }
 .empty-map { padding: 14rpx 26rpx; color: var(--muted); font-size: 24rpx; }
-.creators-recommend { position: relative; top: 60rpx; z-index: 2; min-height: calc(100vh - var(--explore-panel-top) - var(--explore-tabbar-height)); padding: 24rpx 24rpx 16rpx; box-sizing: border-box; border-radius: 60rpx 60rpx 0 0; background: var(--paper); box-shadow: 0 -8rpx 24rpx rgba(64, 30, 27, .16), 0 -2rpx 6rpx rgba(64, 30, 27, .08); }
+.creators-recommend { position: relative; top:10rpx; z-index: 2; min-height: calc(100vh - var(--explore-panel-top) - var(--explore-tabbar-height)); padding: 24rpx 24rpx 16rpx; box-sizing: border-box; border-radius: 40rpx 40rpx 0 0; background: var(--paper); box-shadow: 0 -8rpx 24rpx rgba(64, 30, 27, .16), 0 -2rpx 6rpx rgba(64, 30, 27, .08); }
 .gesture-bar { position: absolute; z-index: 1; top: 8rpx; left: 50%; transform: translateX(-50%); width: 90rpx; height: 8rpx; border-radius: 4rpx; background: var(--line); }
 .recommend-panel { margin-top: 20rpx; }
 .panel-title { display: block; font-size: 34rpx; font-weight: 780; margin: 0 0 14rpx 2rpx; line-height: 1.25; }

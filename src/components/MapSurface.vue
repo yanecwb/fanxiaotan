@@ -13,6 +13,7 @@ const props = defineProps<{ pins: Pin[]; camera: Camera; size: { width: number; 
 const emit = defineEmits<{ pick: [id: number, opensDetails: boolean]; regionStart: []; region: [zoom: number, bounds: Bounds]; national: []; locate: [] }>()
 const instance = getCurrentInstance()?.proxy as { $scope?: WechatMiniprogram.Component.TrivialInstance } | undefined
 const cardZoom = shallowRef(props.camera.zoom)
+const maxZoom = 20
 const showShopCards = computed(() => cardZoom.value >= shopDetailZoom)
 const pinSize = { width: pinWidth, height: pinHeight, gap: cardGap }
 const cardPlacements = shallowRef<Record<number, CoverPlacement>>({})
@@ -140,8 +141,10 @@ function layoutCards() {
   const { width, height } = props.size
   const candidates = new Map<number, ShopPin>()
   const points: Anchor[] = []
+  const actionRows = props.showNational ? 4 : 3
+  const actionsHeight = (100 + actionRows * 68) * width / 750
   const exclusions = [
-    { left: width - 68, top: height - 142, right: width, bottom: height },
+    { left: width - 68, top: height - actionsHeight - 8, right: width, bottom: height },
     { left: 0, top: height - 23, right: 100, bottom: height },
   ]
   for (const pin of nextPins) {
@@ -286,6 +289,15 @@ function animateCamera(camera: Camera) {
   applyCamera(first, following)
 }
 
+function zoomBy(step: -1 | 1) {
+  if (!map) return
+  const current = cameraMove?.following ?? cameraMove?.target ?? (viewport ? observedCamera(viewport) : displayedCamera.value)
+  const zoom = Math.max(props.minZoom, Math.min(maxZoom, current.zoom + step))
+  if (zoom === current.zoom) return
+  if (!moving) emit('regionStart')
+  animateCamera({ lat: current.lat, lng: current.lng, zoom })
+}
+
 function startGesture() {
   stopRegionRead()
   cameraMove = undefined
@@ -332,7 +344,7 @@ watch([() => props.pins, () => props.size], () => schedulePins(), { flush: 'post
 </script>
 
 <template>
-  <view class="map-viewport" :style="{ height: size.height*2 + 20 + 'rpx' }">
+  <view class="map-viewport" :style="{ height: size.height*2 + 20 +'rpx' }">
     <map id="native-explore-map" class="map-surface" :latitude="displayedCamera.lat" :longitude="displayedCamera.lng" :scale="displayedCamera.zoom"
       :min-scale="minZoom" :show-location="showLocation"
       :markers="markers" :polygons="cityPolygons" :enable-poi="true" :enable-rotate="false" :enable-overlooking="false"
@@ -363,6 +375,12 @@ watch([() => props.pins, () => props.size], () => schedulePins(), { flush: 'post
       </view>
     </view>
     <view class="map-actions">
+      <button class="map-action map-zoom-action" aria-label="放大地图" @click="zoomBy(1)">
+        <image class="action-icon" src="/static/enlarge.png" mode="aspectFit" />
+      </button>
+      <button class="map-action map-zoom-action" aria-label="缩小地图" @click="zoomBy(-1)">
+        <image class="action-icon" src="/static/shrink.png" mode="aspectFit" />
+      </button>
       <button v-if="showNational" class="map-action" aria-label="查看全国" @click="emit('national')">
         <image class="action-icon" src="/static/map2-fill.png" mode="aspectFit" />
       </button>
@@ -390,7 +408,10 @@ watch([() => props.pins, () => props.size], () => schedulePins(), { flush: 'post
 .map-loading-content { display: flex; align-items: center; gap: 8rpx; min-height: 40rpx; }
 .map-loading-text { display: block; font-size: 22rpx; line-height: 30rpx; white-space: nowrap; }
 .map-loading-icon { display: block; flex: none; width: 30rpx; height: 30rpx; will-change: transform; }
-.map-actions { position: absolute; z-index: 1; right: 14rpx; bottom: 100rpx; display: flex; flex-direction: column; gap: 4rpx; pointer-events: none; }
+.map-actions { position: absolute; z-index: 1; right: 14rpx; bottom: 110rpx; display: flex; flex-direction: column; gap: 4rpx; pointer-events: none; }
 .map-action { display: flex; align-items: center; justify-content: center; width: 64rpx; height: 64rpx; padding: 0; border-radius: 50%; background: transparent; pointer-events: auto; }
+/* .map-zoom-action, .map-zoom-action[disabled] { box-shadow: 0 2rpx 7rpx rgba(67, 27, 32, .16); } */
+.map-zoom-action[disabled] { opacity: .48; }
+.map-zoom-action .action-icon { width: 40rpx; height: 40rpx; }
 .action-icon { display: block; width: 50rpx; height: 50rpx; }
 </style>
