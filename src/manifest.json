@@ -1,7 +1,7 @@
 {
   "name": "饭小探来啦",
   "appid": "",
-  "description": "查看博主探过的门店",
+  "description": "聚合博主推荐的真实好店。为你整理地址、电话、营业时间与团购信息，一键导航，找店不迷路。",
   "versionName": "0.1.0",
   "versionCode": "100",
   "transformPx": false,
@@ -10,8 +10,9 @@
     "optimization": { "subPackages": true },
     "setting": { "urlCheck": true },
     "usingComponents": true,
-    "permission": { "scope.userLocation": { "desc": "显示当前位置、计算距离、推荐门店和选择门店点位" } },
+    "permission": { "scope.userLocation": { "desc": "用于定位所在城市、推荐附近门店并计算距离" } },
     "requiredPrivateInfos": ["getLocation", "chooseLocation"],
-    "__usePrivacyCheck__": true
+    "__usePrivacyCheck__": true,
+    "lazyCodeLoading": "requiredComponents"
   }
 }

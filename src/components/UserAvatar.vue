@@ -14,7 +14,7 @@ watch(() => props.src, (url) => {
 <template>
   <view class="user-avatar">
     <image v-if="source && !failed" :key="source" :src="source" mode="aspectFill" @error="failed = true" />
-    <up-icon v-else name="account-fill" size="68rpx" color="#73151D" />
+    <image v-else src="https://pub-fa234d73b115449b81ada5c631af54af.r2.dev/Shops_Img/e86e50d1-cbb7-44d6-820d-f3f78d275843.png" mode="aspectFill" @error="failed = true" />
   </view>
 </template>
 

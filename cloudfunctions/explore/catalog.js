@@ -247,6 +247,34 @@ async function listComments(input, { repo }) {
   return approvedComments(repo, shop.id, page(input))
 }
 
+async function listMyActivity(input, context) {
+  const { repo, actor } = context
+  if (!actor) fail('无法识别微信账号，请重新打开小程序', 'UNAUTHORIZED')
+  const isFeedback = oneOf(input.kind, ['comments', 'feedback'], '记录类型') === 'feedback'
+  const { offset, limit } = page(input)
+  const match = { actor: idFor(actor), ...(isFeedback ? { kind: 'feedback' } : {}) }
+  const records = await repo.list(isFeedback ? 'tasks' : 'comments', { match }, { offset, limit: limit + 1, sort: recent })
+  const items = records.slice(0, limit)
+  const branches = await related(repo, 'shops', '_id', items.map(({ shopId }) => shopId), { match: available })
+  const { shops } = await shopGraph(repo, branches)
+  const { photo } = await coverUrls(context, shops)
+  const shopsById = byId(shops.map((shop) => ({ id: shop.id, name: shop.name, photo: photo(shop) })))
+
+  return {
+    rows: items.map((item) => ({
+      id: item.id,
+      status: item.status,
+      createdAt: item.createdAt,
+      shop: shopsById.get(item.shopId) || { name: item.name || '门店暂不可查看', photo: '' },
+      ...(isFeedback ? {
+        kind: 'feedback', type: item.type, note: item.note || '',
+        resolution: item.status === 'done' ? item.resolution || '' : '',
+      } : { kind: 'comments', body: item.body }),
+    })),
+    next: records.length > limit && offset + limit <= 10000 ? offset + limit : null,
+  }
+}
+
 async function submit(action, input, { repo, actor, now }) {
   if (!actor) fail('无法识别微信账号，请重新打开小程序', 'UNAUTHORIZED')
   const requestId = required(input.requestId, 100, '请求编号')
@@ -277,7 +305,7 @@ async function submit(action, input, { repo, actor, now }) {
 }
 
 const catalog = {
-  getMap, listBloggers, search, recommendations, getShopDetail, getBlogger, getVideo, listComments,
+  getMap, listBloggers, search, recommendations, getShopDetail, getBlogger, getVideo, listComments, listMyActivity,
   locateCity: (input, { poiKey }) => geocode(input, poiKey),
   getCityOutline: (input, { poiKey }) => districtOutline(input, poiKey),
   submitComment: (input, context) => submit('submitComment', input, context),

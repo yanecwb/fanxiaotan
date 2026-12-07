@@ -116,7 +116,7 @@ function addPhotoLink(link: string) {
 .shop-photo-info { display: flex; align-items: center; justify-content: space-between; gap: 10rpx; }
 .shop-form-photo, .shop-photo-actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10rpx;  }
 .shop-form-photo { margin: 0 0 13rpx; }
-.shop-photo-action { display: flex; flex: none; align-items: center; justify-content: center; width: 64rpx; height: 64rpx; padding: 0; border-radius: 18rpx; background: var(--brand-soft); }
+.shop-photo-action { display: flex; flex: none; align-items: center; justify-content: center; width: 60rpx; height: 60rpx; padding: 0; border-radius: 18rpx; background: var(--brand-soft); }
 .shop-photo-action image { display: block; width: 30rpx; height: 30rpx; }
 .shop-photo-action[disabled] { opacity: 0.5; }
 .shop-checks-header { display: flex; align-items: center; justify-content: space-between; gap: 12rpx; }

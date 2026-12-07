@@ -323,8 +323,9 @@ onLoad((query) => {
           </up-form>
         </view>
         <view class="editor-card">
-          <text class="field-label">处理说明</text>
-          <up-textarea v-model="resolution" :disabled="task.status === 'done'" :maxlength="500" height="100" placeholder="填写核对结果和处理记录" />
+          <text class="field-label">{{ task.kind === 'feedback' ? '处理结果（完成后反馈人可见）' : '处理说明' }}</text>
+          <up-textarea v-model="resolution" :disabled="task.status === 'done'" :maxlength="500" height="100"
+            :placeholder="task.kind === 'feedback' ? '填写要回复给反馈人的结果' : '填写核对结果和处理记录'" />
         </view>
       </template>
 

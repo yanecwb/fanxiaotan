@@ -14,6 +14,7 @@ const emit = defineEmits<{ pick: [id: number, opensDetails: boolean]; regionStar
 const instance = getCurrentInstance()?.proxy as { $scope?: WechatMiniprogram.Component.TrivialInstance } | undefined
 const cardZoom = shallowRef(props.camera.zoom)
 const maxZoom = 20
+const mapActionCooldownMs = 600
 const showShopCards = computed(() => cardZoom.value >= shopDetailZoom)
 const pinSize = { width: pinWidth, height: pinHeight, gap: cardGap }
 const cardPlacements = shallowRef<Record<number, CoverPlacement>>({})
@@ -35,6 +36,7 @@ let disposed = false
 let moving = false
 let viewport: Viewport | undefined
 let cameraMove: CameraMove | undefined
+let nextMapActionAt = 0
 let pinTimer: ReturnType<typeof setTimeout> | undefined
 let viewRevision = 0
 let viewTimer: ReturnType<typeof setTimeout> | undefined
@@ -290,12 +292,26 @@ function animateCamera(camera: Camera) {
 }
 
 function zoomBy(step: -1 | 1) {
-  if (!map) return
+  if (!map) return false
   const current = cameraMove?.following ?? cameraMove?.target ?? (viewport ? observedCamera(viewport) : displayedCamera.value)
   const zoom = Math.max(props.minZoom, Math.min(maxZoom, current.zoom + step))
-  if (zoom === current.zoom) return
+  if (zoom === current.zoom) return false
   if (!moving) emit('regionStart')
   animateCamera({ lat: current.lat, lng: current.lng, zoom })
+  return true
+}
+
+function handleMapAction(action: 'national' | 'locate' | 'zoomIn' | 'zoomOut') {
+  const now = Date.now()
+  if (now < nextMapActionAt) return
+  if (action === 'zoomIn' || action === 'zoomOut') {
+    if (!zoomBy(action === 'zoomIn' ? 1 : -1)) return
+  } else if (action === 'national') {
+    emit('national')
+  } else {
+    emit('locate')
+  }
+  nextMapActionAt = now + mapActionCooldownMs
 }
 
 function startGesture() {
@@ -375,16 +391,16 @@ watch([() => props.pins, () => props.size], () => schedulePins(), { flush: 'post
       </view>
     </view>
     <view class="map-actions">
-      <button class="map-action map-zoom-action" aria-label="放大地图" @click="zoomBy(1)">
-        <image class="action-icon" src="/static/enlarge.png" mode="aspectFit" />
-      </button>
-      <button class="map-action map-zoom-action" aria-label="缩小地图" @click="zoomBy(-1)">
-        <image class="action-icon" src="/static/shrink.png" mode="aspectFit" />
-      </button>
-      <button v-if="showNational" class="map-action" aria-label="查看全国" @click="emit('national')">
+      <button v-if="showNational" class="map-action" aria-label="查看全国" @click="handleMapAction('national')">
         <image class="action-icon" src="/static/map2-fill.png" mode="aspectFit" />
       </button>
-      <button class="map-action" aria-label="回到当前定位" @click="emit('locate')">
+      <button class="map-action map-zoom-action" aria-label="放大地图" @click="handleMapAction('zoomIn')">
+        <image class="action-icon" src="/static/enlarge.png" mode="aspectFit" />
+      </button>
+      <button class="map-action map-zoom-action" aria-label="缩小地图" @click="handleMapAction('zoomOut')">
+        <image class="action-icon" src="/static/shrink.png" mode="aspectFit" />
+      </button>
+      <button class="map-action" aria-label="回到当前定位" @click="handleMapAction('locate')">
         <image class="action-icon" src="/static/my_local.png" mode="aspectFit" />
       </button>
     </view>
@@ -408,10 +424,8 @@ watch([() => props.pins, () => props.size], () => schedulePins(), { flush: 'post
 .map-loading-content { display: flex; align-items: center; gap: 8rpx; min-height: 40rpx; }
 .map-loading-text { display: block; font-size: 22rpx; line-height: 30rpx; white-space: nowrap; }
 .map-loading-icon { display: block; flex: none; width: 30rpx; height: 30rpx; will-change: transform; }
-.map-actions { position: absolute; z-index: 1; right: 14rpx; bottom: 110rpx; display: flex; flex-direction: column; gap: 4rpx; pointer-events: none; }
-.map-action { display: flex; align-items: center; justify-content: center; width: 64rpx; height: 64rpx; padding: 0; border-radius: 50%; background: transparent; pointer-events: auto; }
+.map-actions { position: absolute; z-index: 1; right: 36rpx; bottom: 150rpx; display: flex; flex-direction: column; gap: 30rpx; pointer-events: none; }
+.map-action { display: flex; align-items: center; justify-content: center; padding: 0; background: transparent; pointer-events: auto; }
 /* .map-zoom-action, .map-zoom-action[disabled] { box-shadow: 0 2rpx 7rpx rgba(67, 27, 32, .16); } */
-.map-zoom-action[disabled] { opacity: .48; }
-.map-zoom-action .action-icon { width: 40rpx; height: 40rpx; }
-.action-icon { display: block; width: 50rpx; height: 50rpx; }
+.action-icon { display: block; width: 42rpx; height: 42rpx; }
 </style>

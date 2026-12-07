@@ -526,6 +526,56 @@ test('待办处理与门店复核原子更新，团购展示遵守平台开关',
   assert.equal((await catalog.getShopDetail({ id: shop.id }, context)).offers.length, 1)
 })
 
+test('个人记录只返回本人的评论和反馈，处理完成后显示结果', async () => {
+  const context = fixture()
+  const { first } = await published(context)
+  const other = { ...context, actor: 'another-visitor' }
+  const input = { shopId: first.id, requestId: 'activity' }
+  const comment = await catalog.submitComment({ ...input, body: '汤底很鲜' }, context)
+  const feedback = await catalog.submitFeedback({ ...input, type: 'address', note: '门牌号改了' }, context)
+  await catalog.submitComment({ ...input, body: '他人的评论' }, other)
+  await catalog.submitFeedback({ ...input, type: 'phone', note: '他人的反馈' }, other)
+  await catalog.submitShopRequest({ ...input, name: '另一家面馆', city: '成都', source: '食记' }, context)
+  await operations.adminReviewComment({ id: comment.id, status: 'rejected', updatedAt: context.now }, context)
+  await operations.adminReviewTask({ id: feedback.id, status: 'working', resolution: '回访中' }, context)
+
+  const read = (kind) => catalog.listMyActivity({ kind, actor: other.actor }, context)
+  const shop = { id: first.id, name: shopFields.name, photo: 'https://images.example/thumb-cover' }
+  assert.deepEqual(await read('comments'), { rows: [{
+    id: comment.id, kind: 'comments', body: '汤底很鲜', status: 'rejected', createdAt: context.now, shop,
+  }], next: null })
+  assert.deepEqual(await read('feedback'), { rows: [{
+    id: feedback.id, kind: 'feedback', type: 'address', note: '门牌号改了', status: 'working', resolution: '', createdAt: context.now, shop,
+  }], next: null })
+  await assert.rejects(catalog.listMyActivity({ kind: 'feedback' }, { ...context, actor: '' }), { code: 'UNAUTHORIZED' })
+
+  await operations.adminReviewTask({ id: feedback.id, status: 'done', resolution: '已核对并更新门牌号' }, context)
+  assert.equal((await read('feedback')).rows[0].resolution, '已核对并更新门牌号')
+
+  await context.repo.remove('shops', first.id)
+  const [previous] = (await read('feedback')).rows
+  assert.equal(previous.status, 'done')
+  assert.deepEqual(previous.shop, { name: shopFields.name, photo: '' })
+})
+
+test('个人评论按提交时间倒序分页，每条记录只出现一次', async () => {
+  const context = fixture()
+  const { first } = await published(context)
+  const { id } = await catalog.submitComment({ shopId: first.id, requestId: 'pagination', body: '第一条' }, context)
+  const original = await context.repo.get('comments', id)
+  for (let i = 1; i <= 20; i++) {
+    const createdAt = new Date(Date.parse(context.now) + i * 60_000).toISOString()
+    await context.repo.put('comments', { ...original, id: `comment-${i}`, createdAt })
+  }
+  const firstPage = await catalog.listMyActivity({ kind: 'comments' }, context)
+  assert.equal(firstPage.rows.length, 20)
+  assert.equal(firstPage.rows[0].id, 'comment-20')
+  assert.equal(firstPage.next, 20)
+  const lastPage = await catalog.listMyActivity({ kind: 'comments', cursor: firstPage.next }, context)
+  assert.deepEqual(lastPage.rows.map((row) => row.id), [id])
+  assert.equal(lastPage.next, null)
+})
+
 test('套餐图片可选，支持上传、外链和移除，并随门店详情返回', async () => {
   const context = fixture()
   const { first } = await published(context)

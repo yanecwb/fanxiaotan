@@ -13,9 +13,17 @@ const indexes = {
   images: [{ name: 'shop_order', keys: { shopId: 1, position: 1 } }],
   videos: [{ name: 'blogger_status', keys: { bloggerId: 1, status: 1, updatedAt: -1 } }],
   links: [{ name: 'shop_id', keys: { shopId: 1 } }, { name: 'video_shop_unique', keys: { videoId: 1, shopId: 1 }, unique: true }],
-  comments: [{ name: 'shop_status_created', keys: { shopId: 1, status: 1, createdAt: -1 } }, { name: 'status_created', keys: { status: 1, createdAt: -1 } }],
+  comments: [
+    { name: 'shop_status_created', keys: { shopId: 1, status: 1, createdAt: -1 } },
+    { name: 'status_created', keys: { status: 1, createdAt: -1 } },
+    { name: 'actor_created', keys: { actor: 1, createdAt: -1 } },
+  ],
   offers: [{ name: 'shop_status', keys: { shopId: 1, status: 1 } }],
-  tasks: [{ name: 'status_created', keys: { status: 1, createdAt: -1 } }, { name: 'actor_created', keys: { actor: 1, createdAt: -1 } }],
+  tasks: [
+    { name: 'status_created', keys: { status: 1, createdAt: -1 } },
+    { name: 'actor_created', keys: { actor: 1, createdAt: -1 } },
+    { name: 'actor_kind_created', keys: { actor: 1, kind: 1, createdAt: -1 } },
+  ],
 }
 
 function missingDocument(error) {

@@ -101,6 +101,17 @@ export interface MapData { total: number; cities: CityPoint[]; shops: ShopPoint[
 export type SearchResult = (Shop | Blogger) & { count?: number }
 
 export interface Comment { id: string; body: string; createdAt: string }
+
+interface ActivityRecord {
+  id: string
+  createdAt: string
+  shop: { id?: string; name: string; photo: string }
+}
+
+export type MyActivity = ActivityRecord & (
+  | { kind: 'comments'; status: 'pending' | 'approved' | 'rejected' | 'hidden'; body: string }
+  | { kind: 'feedback'; status: TaskStatus; type: FeedbackType; note: string; resolution: string }
+)
 export type PhotoInput = { url: string } & (
   { uploadId: string; thumbUploadId: string; externalUrl?: never } |
   { externalUrl: string; uploadId?: never; thumbUploadId?: never }

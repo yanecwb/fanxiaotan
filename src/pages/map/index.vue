@@ -693,7 +693,7 @@ onUnload(() => {
 .header-search-area { position: relative; flex: none; width: calc(100% - 142rpx); }
 .header-search-results { position: absolute; top: calc(100% + 8rpx); right: 0; left: 0; }
 .header-search { display: flex; align-items: center; gap: 12rpx; height: var(--explore-search-height); padding: 0 20rpx; border-radius: 999px; background: #fffefa; box-sizing: border-box; box-shadow: 0 4rpx 14rpx #60418524; }
-.header-search-icon { flex: none; width: 38rpx; height: 38rpx; }
+.header-search-icon { flex: none; width: 44rpx; height: 44rpx; }
 .header-search-input { flex: 1; min-width: 0; height: 100%; font-size: 26rpx; color: #24202d; }
 .header-search-placeholder { color: #746788; }
 .header-search-submit { flex: none; display: flex; align-items: center; justify-content: center; height: 62rpx; padding: 0 34rpx; border-radius: 999px; background: var(--brand); color: #fff; font-size: 22rpx; font-weight: 600; line-height: 1; }
