@@ -158,6 +158,7 @@ export interface VisitShopChoice extends AdminChoice {
   status: ContentStatus
   hasCover: boolean
   poiId?: string
+  avgPrice?: number
 }
 export interface VisitBloggerChoice extends AdminChoice { profile?: string; status: ManagedBlogger['status'] }
 export interface BiliVideoInfo {

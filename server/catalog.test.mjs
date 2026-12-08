@@ -102,7 +102,7 @@ function fixture() {
 }
 
 const photo = (name) => ({ uploadId: 'shop-' + name, thumbUploadId: 'thumb-' + name })
-const shopFields = { city: '成都', cityCode: '510100', name: '巷口面馆', address: '中心路 1 号', lat: 30.65, lng: 104.06, status: 'published', photos: [photo('cover'), photo('inside')] }
+const shopFields = { city: '成都', cityCode: '510100', name: '巷口面馆', address: '中心路 1 号', lat: 30.65, lng: 104.06, avgPrice: 28, status: 'published', photos: [photo('cover'), photo('inside')] }
 const bloggerFields = { name: '食记', platform: '抖音', status: 'active' }
 
 async function published(context) {
@@ -123,6 +123,27 @@ test('发布店铺需要封面，视频草稿也需要原片链接', async () =>
   assert.equal((await context.repo.get('shops', shop.id)).coverImageId, '')
   await assert.rejects(operations.adminSaveVideo({ title: '缺原片', status: 'draft' }, context), /原视频链接/)
   assert.equal(await context.repo.total('videos'), 0)
+})
+
+test('录入店铺必须填写人均消费，已有无价格店铺仍能推荐，补录后可发布探店', async () => {
+  const context = fixture()
+  const { repo } = context
+  await assert.rejects(operations.adminSaveShop({ ...shopFields, avgPrice: undefined }, context), /请填写人均消费/)
+  await assert.rejects(operations.adminSaveShop({ ...shopFields, status: 'draft', avgPrice: -1 }, context), /人均消费超出范围/)
+  const { first, author } = await published(context)
+  const legacy = await repo.get('shops', first.id)
+  await repo.transaction((tx) => tx.put('shops', { ...legacy, avgPrice: undefined }))
+
+  const recommendations = () => catalog.recommendations({ cityCode: '510100' }, context).then(({ shops }) => shops.find(({ id }) => id === first.id))
+  assert.equal((await recommendations()).avgPrice, undefined)
+  const visit = {
+    requestId: 'price-required', blogger: { id: author.id },
+    video: { title: '面馆探店', platform: '抖音', sourceUrl: 'https://example.com/visit-price', coverUploadId: 'video-cover', status: 'published' },
+    shops: [{ id: first.id }],
+  }
+  await assert.rejects(operations.adminSaveVisit(visit, context), /请填写「巷口面馆」的人均消费/)
+  await operations.adminSaveVisit({ ...visit, shops: [{ id: first.id, updatedAt: legacy.updatedAt, details: { avgPrice: '0' } }] }, context)
+  assert.equal((await recommendations()).avgPrice, 0)
 })
 
 test('统一录入可先建草稿，再一次发布视频、博主、店铺及关联', async () => {

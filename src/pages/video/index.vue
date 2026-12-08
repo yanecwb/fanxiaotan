@@ -91,7 +91,6 @@ onLoad((query) => { id = query?.id || ''; void load() })
       <view class="video-card">
         <button class="play-cover" aria-label="播放原视频" hover-class="play-cover-pressed" @tap="play">
           <VideoCover :url="video.cover" :file-id="video.coverFileId" />
-          <text v-if="video.platform" class="platform">{{ video.platform }}</text>
           <view class="play-mark" aria-hidden="true"><up-icon name="play-right-fill" color="#fff" size="25" /></view>
           <view class="cover-footer">
             <text class="play-label">播放原视频</text>
@@ -164,8 +163,8 @@ onLoad((query) => { id = query?.id || ''; void load() })
 .play-cover { display: block; position: relative; width: 100%; height: 395rpx; padding: 0; margin: 0; overflow: hidden; border-radius: 0; background: linear-gradient(130deg, #54171d, #83353a); color: #fff; line-height: 1.25; }
 .play-cover.skeleton { background: var(--brand-soft); }
 .platform { position: absolute; top: 17rpx; left: 18rpx; padding: 7rpx 15rpx; border: 1px solid rgba(255, 255, 255, .23); border-radius: 999px; background: rgba(58, 24, 23, .83); font-size: 22rpx; font-weight: 650; }
-.play-mark { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); display: flex; justify-content: center; align-items: center; width: 98rpx; height: 98rpx; border: 3rpx solid rgba(255, 246, 240, .86); border-radius: 50%; background: rgba(79, 21, 26, .84); box-shadow: 0 5rpx 20rpx rgba(37, 17, 18, .3); }
-.play-cover-pressed .play-mark { background: var(--brand); }
+.play-mark { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); display: flex; justify-content: center; align-items: center; width: 98rpx; height: 98rpx; border: 3rpx solid rgba(255, 246, 240, .86); border-radius: 50%; background: rgba(79, 21, 26, .3); box-shadow: 0 5rpx 20rpx rgba(37, 17, 18, .3); }
+/* .play-cover-pressed .play-mark { background: var(--brand); } */
 .cover-footer { position: absolute; bottom: 0; right: 0; left: 0; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 9rpx 15rpx; padding: 53rpx 22rpx 17rpx; color: #fff; background: linear-gradient(180deg, transparent, rgba(25, 12, 15, .63) 57%, rgba(20, 9, 13, .9)); }
 .play-label { font-size: 25rpx; font-weight: 720; }
 .cover-metrics, .metric { display: flex; align-items: center; }

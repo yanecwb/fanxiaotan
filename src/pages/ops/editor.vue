@@ -14,7 +14,7 @@ import VisitShopPicker from '../../components/VisitShopPicker.vue'
 import { api, errorMessage } from '../../lib/api'
 import { markSectionsChanged, sectionRevision } from '../../lib/content-revisions'
 import { sections, type Section } from '../../lib/operations'
-import { catalogFields, displayPlatform, offerDefaults, offerTemplate, parseOfferBatch, shopDealChanges, shopDealsDraft, shopPhotoInputs, shopPhotoSaveError } from '../../lib/operations-editor'
+import { catalogFields, displayPlatform, offerDefaults, offerTemplate, parseOfferBatch, shopAveragePriceError, shopDealChanges, shopDealsDraft, shopPhotoInputs, shopPhotoSaveError } from '../../lib/operations-editor'
 import { uploadCover } from '../../lib/media'
 
 const section = ref<Section>('shops')
@@ -262,6 +262,10 @@ async function save(statusOverride?: string, outcome?: ShopRequestOutcome) {
   if (updatingShop && (!hasMapPoint.value || !form.value.city)) {
     error.value = '请先选择店铺和所在城市'
     return
+  }
+  if (updatingShop) {
+    error.value = shopAveragePriceError(form.value.avgPrice)
+    if (error.value) return
   }
   if (section.value === 'offers' && !batch.value && !form.value.shopId) {
     error.value = '请搜索并选择实际店铺'

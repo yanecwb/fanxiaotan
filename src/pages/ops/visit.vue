@@ -13,7 +13,7 @@ import { chinaDate } from '../../../shared/domain'
 import { api, errorMessage } from '../../lib/api'
 import { markSectionsChanged } from '../../lib/content-revisions'
 import { uploadCover } from '../../lib/media'
-import { catalogFields, displayPlatform, platformField, shopDealChanges, shopDealsDraft, shopPhotoInputs, shopPhotoSaveError, type Field, type ShopDealsDraft } from '../../lib/operations-editor'
+import { catalogFields, displayPlatform, platformField, shopAveragePriceError, shopDealChanges, shopDealsDraft, shopPhotoInputs, shopPhotoSaveError, type Field, type ShopDealsDraft } from '../../lib/operations-editor'
 
 interface VideoForm {
   id?: string
@@ -238,8 +238,8 @@ function shopSnapshot(shop: ShopSelection) {
 }
 
 function fillShop(shop: ShopSelection, record: ShopRecord) {
-  const { id, name, address, city, status, poiId } = record
-  Object.assign(shop, { name, address, city, existing: { id, name, address, city, status, poiId, hasCover: Boolean(record.coverImageId) } })
+  const { id, name, address, city, status, poiId, avgPrice } = record
+  Object.assign(shop, { name, address, city, existing: { id, name, address, city, status, poiId, avgPrice, hasCover: Boolean(record.coverImageId) } })
   shop.details = shopDetails(record)
   shop.deals = shopDealsDraft(record)
   shop.photos = record.photos || []
@@ -378,6 +378,18 @@ async function save(status: ContentStatus) {
   if (saving.value || uploading.value || selectingShop.value || checking.value || loadingShops.value) return
   error.value = ''
   if (!video.value.sourceUrl.trim() || !video.value.platform) { error.value = '请填写原视频链接或BV号，并选择平台'; return }
+  const shopInputs = shops.value.map(shopInput)
+  for (const [index, shop] of shops.value.entries()) {
+    const input = shopInputs[index]
+    if (status !== 'published' && input.id && !input.details && input.platformShop === undefined && !input.offerChanges?.length) continue
+    const priceError = shopAveragePriceError(shop.details ? shop.details.avgPrice : shop.existing?.avgPrice, shop.name)
+    if (priceError) {
+      error.value = priceError
+      editingShopKey.value = shop.key
+      void loadShopDetails(shop)
+      return
+    }
+  }
   if (status !== 'archived' && isBili.value && !duplicate.value && (!metadata.value || !hasCover.value)) {
     const source = video.value.sourceUrl
     await checkSource()
@@ -398,7 +410,6 @@ async function save(status: ContentStatus) {
     error.value = '请填写新博主的昵称和主要平台，或先收起新增博主'
     return
   }
-  const shopInputs = shops.value.map(shopInput)
   saving.value = true
   try {
     const addedBlogger = addBlogger.value && !blogger.value

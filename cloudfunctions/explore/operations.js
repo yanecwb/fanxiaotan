@@ -61,7 +61,7 @@ function shopFields(input, previous, repo, now) {
   return {
     ...previous, id: previous?.id || randomUUID(), name, nameKey: nameKey(name), city, cityCode,
     category: text(input.category, 40, '品类'), address, lat, lng, location: repo.point(lng, lat), phone, hours,
-    avgPrice: price(input.avgPrice, '人均消费'), poiId: text(input.poiId, 128, 'POI 编号'),
+    avgPrice: number(input.avgPrice, 0, 100000, '人均消费'), poiId: text(input.poiId, 128, 'POI 编号'),
     rating: Object.hasOwn(input, 'rating') ? shopRating(input.rating) : previous?.rating,
     platformShop: input.platformShop === undefined ? previous?.platformShop : platformShopTarget(input.platformShop),
     status, checks, verifyStatus, verifyTime: changed ? now : previous?.verifyTime,
@@ -255,6 +255,7 @@ async function checkVideo(tx, staged, blogger, shops) {
     if (!readyBlogger(blogger)) fail('发布前请选择可公开的博主')
     const missingShop = shops.find((shop) => !readyShop(shop))
     if (missingShop) fail('请先为「' + missingShop.name + '」添加店铺封面并发布')
+    for (const shop of shops) number(shop.avgPrice, 0, 100000, '「' + shop.name + '」的人均消费')
   }
   const oldClaim = oldClaimId && await tx.get('settings', oldClaimId)
   return oldClaim?.videoId === video.id
@@ -287,8 +288,8 @@ async function saveVideo(input, context) {
 }
 
 function shopOption(shop) {
-  const { id, name, city, address, status, coverImageId, poiId } = shop
-  return { id, name, city, address, status, hasCover: Boolean(coverImageId), poiId }
+  const { id, name, city, address, status, coverImageId, poiId, avgPrice } = shop
+  return { id, name, city, address, status, hasCover: Boolean(coverImageId), poiId, avgPrice }
 }
 
 async function matchShop(input, { repo }) {

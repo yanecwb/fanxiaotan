@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import { onLoad, onReachBottom } from '@dcloudio/uni-app'
 import type { Blogger, Video } from '../../../shared/domain'
 import AppButton from '../../components/AppButton.vue'
+import CardWaterfall from '../../components/CardWaterfall.vue'
 import CreatorAvatar from '../../components/CreatorAvatar.vue'
 import EmptyState from '../../components/EmptyState.vue'
 import VideoCard from '../../components/VideoCard.vue'
@@ -82,7 +83,11 @@ onReachBottom(() => { void load() })
       </view>
     </view>
     <template v-if="profile">
-      <view class="video-list"><text class="section-title">探店视频</text><view class="video-grid"><VideoCard v-for="video in videos" :key="video.id" :video="video"/></view>
+      <view class="video-list">
+        <view class="section-title">探店视频</view>
+        <CardWaterfall v-if="videos.length" :items="videos">
+          <template #default="{ item }"><VideoCard :video="item" /></template>
+        </CardWaterfall>
         <EmptyState v-if="!videos.length" compact title="暂无已发布视频" />
         <up-loadmore v-else-if="cursor !== null" :status="busy ? 'loading' : 'loadmore'" :loadmore-text="error || '查看更多'" @loadmore="load" />
       </view>
@@ -118,5 +123,4 @@ onReachBottom(() => { void load() })
 .map-placeholder { height: 44px; margin-top: 23rpx; border-radius: 17rpx; }
 .profile-retry { display: block; margin-top: 22rpx; }
 .video-list { margin-top: 27rpx; }
-.video-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13rpx; }
 </style>

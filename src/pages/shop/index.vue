@@ -5,6 +5,7 @@ import type { Comment, MiniProgramTarget, Offer, PageResult, ShopDetail } from '
 import { chinaDate, chinaDateTime, verificationLabels } from '../../../shared/domain'
 import { distanceInMeters, formatDistance } from '../../../shared/geo-distance'
 import AppButton from '../../components/AppButton.vue'
+import CardWaterfall from '../../components/CardWaterfall.vue'
 import EmptyState from '../../components/EmptyState.vue'
 import VideoCard from '../../components/VideoCard.vue'
 import VideoCover from '../../components/VideoCover.vue'
@@ -317,7 +318,9 @@ onShow(() => {
       </view>
       <view class="detail-card">
         <view class="section-title">他们来过这里</view>
-        <view class="video-grid"><VideoCard v-for="video in shop.videos" :key="video.id" :video="video" /></view>
+        <CardWaterfall :items="shop.videos">
+          <template #default="{ item }"><VideoCard :video="item" /></template>
+        </CardWaterfall>
       </view>
       <view class="detail-card">
         <view class="section-title">评论</view>
@@ -399,7 +402,6 @@ onShow(() => {
 .offer-prices { display: flex; align-items: baseline; flex-wrap: wrap; gap: 7rpx 12rpx; margin-top: 6rpx; }
 .price { color: var(--orange); font-weight: 750; }
 .offer-original-price { color: var(--muted); font-size: 22rpx; text-decoration: line-through; }
-.video-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 13rpx; }
 .detail-action { display: block; margin-top: 13rpx; }
 .comment-actions { margin: 14rpx 0 12rpx; }
 .comment-submit { display: block; width: 100%; }

@@ -5,6 +5,7 @@ import type { Blogger, Bounds, CityOutline, CityPoint, MapData, Shop, ShopPoint 
 import type { Camera } from '../../../shared/map-layout'
 import { shopDetailZoom } from '../../../shared/map-layout'
 import AppTabBar from '../../components/AppTabBar.vue'
+import CardWaterfall from '../../components/CardWaterfall.vue'
 import CreatorAvatar from '../../components/CreatorAvatar.vue'
 import EmptyState from '../../components/EmptyState.vue'
 import HomeShopSearchResults from '../../components/HomeShopSearchResults.vue'
@@ -682,15 +683,23 @@ onUnload(() => {
 
       <view class="recommend-panel">
         <text class="panel-title">{{ recommendationCity ? recommendationCity + '探店上新' : '店铺推荐' }}</text>
-        <view v-if="recommended.length" class="recommend-grid">
-          <button v-for="shop in recommended" :key="shop.id" class="recommend-card" @click="openShop(shop)">
-            <up-image :src="shop.photo || ''" mode="aspectFill" width="100%" height="200rpx" lazy-load :fade="false">
-              <template #loading><view class="recommend-placeholder-photo skeleton" /></template>
-            </up-image>
-            <view class="recommend-caption"><text class="result-title">{{ shop.name }}</text><text class="micro">{{ shop.city }}{{ shop.category ? ' · ' + shop.category : '' }}</text></view>
-          </button>
-        </view>
-        <view v-else-if="recommendationState === 'loading'" class="recommend-grid" aria-label="正在加载店铺推荐">
+        <CardWaterfall v-if="recommended.length" :items="recommended">
+          <template #default="{ item: shop }">
+            <button class="recommend-card" @click="openShop(shop)">
+              <up-image :src="shop.photo || ''" mode="aspectFill" width="100%" height="200rpx" lazy-load :fade="false">
+                <template #loading><view class="recommend-placeholder-photo skeleton" /></template>
+              </up-image>
+              <view class="recommend-caption">
+                <text class="recommend-name">{{ shop.name }}</text>
+                <view class="recommend-meta">
+                  <text class="recommend-location">{{ shop.city }}{{ shop.category ? ' · ' + shop.category : '' }}</text>
+                  <text v-if="shop.avgPrice != null" class="recommend-price">¥{{ shop.avgPrice }}<text class="recommend-price-unit">/人</text></text>
+                </view>
+              </view>
+            </button>
+          </template>
+        </CardWaterfall>
+        <view v-else-if="recommendationState === 'loading'" class="recommend-skeletons" aria-label="正在加载店铺推荐">
           <view v-for="slot in 2" :key="slot" class="recommend-card recommend-placeholder">
             <view class="recommend-placeholder-photo skeleton" />
             <view class="recommend-caption">
@@ -778,15 +787,18 @@ onUnload(() => {
 .creator-skeleton-name { width: 64%; height: 14rpx; margin: 13rpx 0 7rpx; border-radius: 7rpx; }
 .creator-empty { display: flex; align-items: center; justify-content: center; height: 245rpx; font-size: 24rpx; }
 .quiet-link { color: var(--brand); background: transparent; font-size: 25rpx; }
-.recommend-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 17rpx; }
-.recommend-card { display: flex; width: 100%; flex-direction: column; padding: 0; background: var(--surface); overflow: hidden; border: 2rpx solid var(--line); border-radius: 18rpx; text-align: left; line-height: 1.4; }
+.recommend-skeletons { display: flex; gap: 16rpx; }
+.recommend-card { display: block; width: 100%; padding: 0; background: var(--surface); overflow: hidden; border: 2rpx solid var(--line); border-radius: 18rpx; text-align: left; line-height: 1.4; }
 .recommend-caption { padding: 14rpx; }
-.recommend-card text { display: block; }
-.recommend-placeholder { box-sizing: border-box; }
+.recommend-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 27rpx; font-weight: 750; color: var(--ink); overflow-wrap: anywhere; }
+.recommend-meta { display: flex; align-items: baseline; gap: 8rpx; margin-top: 4rpx; }
+.recommend-location { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 23rpx; color: var(--muted); }
+.recommend-price { flex: none; font-size: 24rpx; font-weight: 700; color: var(--brand); white-space: nowrap; }
+.recommend-price-unit { font-size: 20rpx; font-weight: 500; }
+.recommend-placeholder { flex: 1 1 0; min-width: 0; box-sizing: border-box; }
 .recommend-placeholder-photo { width: 100%; height: 200rpx; }
 .recommend-placeholder-title, .recommend-placeholder-meta { border-radius: 10rpx; }
 .recommend-placeholder-title { width: 72%; height: 24rpx; margin: 7rpx 0 13rpx; }
 .recommend-placeholder-meta { width: 48%; height: 18rpx; margin-bottom: 8rpx; }
-.result-title { font-size: 27rpx; font-weight: 750; color: var(--ink); }
 .empty-recommendations { display: block; padding: 8rpx 0 35rpx; text-align: center; }
 </style>

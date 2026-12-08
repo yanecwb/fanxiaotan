@@ -23,7 +23,7 @@ export function catalogFields(section: Section): Field[] {
   switch (section) {
     case 'shops': return [
       { name: 'category', label: '品类' }, phone, { name: 'hours', label: '营业时间', kind: 'time-range' },
-      { name: 'avgPrice', label: '人均消费', kind: 'digit' },
+      { name: 'avgPrice', label: '人均消费（必填）', kind: 'digit', hint: '请输入每人消费金额（元）' },
       { name: 'rating', label: '店铺评分（选填）', kind: 'digit', hint: '0–5 分，可填一位小数，如 4.5' }, status,
     ]
     case 'bloggers': return [
@@ -44,6 +44,13 @@ export function catalogFields(section: Section): Field[] {
     ]
     default: return []
   }
+}
+
+export function shopAveragePriceError(value: unknown, shopName?: string) {
+  const label = shopName ? `「${shopName}」的人均消费` : '人均消费'
+  if (value == null || (typeof value === 'string' && !value.trim())) return '请填写' + label
+  const price = typeof value === 'number' || typeof value === 'string' ? Number(value) : NaN
+  return !Number.isFinite(price) || price < 0 || price > 100000 ? label + '须在 0–100000 元之间' : ''
 }
 
 export function shopPhotoInputs(photos: PhotoInput[]) {
