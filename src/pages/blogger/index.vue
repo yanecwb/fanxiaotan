@@ -4,6 +4,7 @@ import { onLoad, onReachBottom } from '@dcloudio/uni-app'
 import type { Blogger, Video } from '../../../shared/domain'
 import AppButton from '../../components/AppButton.vue'
 import CreatorAvatar from '../../components/CreatorAvatar.vue'
+import EmptyState from '../../components/EmptyState.vue'
 import VideoCard from '../../components/VideoCard.vue'
 import { api, errorMessage } from '../../lib/api'
 
@@ -82,7 +83,7 @@ onReachBottom(() => { void load() })
     </view>
     <template v-if="profile">
       <view class="video-list"><text class="section-title">探店视频</text><view class="video-grid"><VideoCard v-for="video in videos" :key="video.id" :video="video"/></view>
-        <up-empty v-if="!videos.length" mode="list" text="暂无已发布视频" icon-size="45" />
+        <EmptyState v-if="!videos.length" compact title="暂无已发布视频" />
         <up-loadmore v-else-if="cursor !== null" :status="busy ? 'loading' : 'loadmore'" :loadmore-text="error || '查看更多'" @loadmore="load" />
       </view>
     </template>

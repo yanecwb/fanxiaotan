@@ -5,6 +5,7 @@ import type { AdminChoice, ManagedShop, PageResult, PhotoInput, Poi, PoiSearchRe
 import { chinaDate, feedbackLabels, shopRequestOutcomes } from '../../../shared/domain'
 import AppButton from '../../components/AppButton.vue'
 import AppSearch from '../../components/AppSearch.vue'
+import EmptyState from '../../components/EmptyState.vue'
 import OpsField from '../../components/OpsField.vue'
 import OpsOfferForm from '../../components/OpsOfferForm.vue'
 import OpsShopForm from '../../components/OpsShopForm.vue'
@@ -45,6 +46,7 @@ const poiResults = ref<Poi[]>([])
 const poiCities = ref<PoiSearchResult['cities']>([])
 const poiNext = ref<number | null>(null)
 const poiMessage = ref('')
+const poiEmpty = ref(false)
 const looking = ref(false)
 let poiRequest = 0
 const applyReview = ref(false)
@@ -193,6 +195,7 @@ function resetPoiResults() {
   poiCities.value = []
   poiNext.value = null
   poiMessage.value = ''
+  poiEmpty.value = false
 }
 
 function setPoiKeyword(value: string) { if (poiKeyword.value !== value) { poiKeyword.value = value; resetPoiResults() } }
@@ -216,7 +219,7 @@ async function lookupPoi(pageIndex = 1) {
     poiResults.value = [...new Map([...poiResults.value, ...result.rows].map((point) => [point.id, point])).values()]
     poiCities.value = result.cities
     poiNext.value = result.next
-    if (!poiResults.value.length && !poiCities.value.length) poiMessage.value = '没有找到门店，可试试分店名或换个城市'
+    poiEmpty.value = !poiResults.value.length && !poiCities.value.length
   } catch (failure) { if (request === poiRequest) poiMessage.value = errorMessage(failure) }
   finally { if (request === poiRequest) looking.value = false }
 }
@@ -381,6 +384,7 @@ onShow(() => {
             @update:model-value="setPoiKeyword" @submit="lookupPoi()" />
           <up-loading-icon v-if="looking && !poiResults.length" text="正在搜索" />
           <text v-if="poiMessage" class="helper">{{ poiMessage }}</text>
+          <EmptyState v-else-if="!looking && poiEmpty" compact title="没有找到门店" description="试试分店名或换个城市。" />
           <view v-if="poiCities.length" class="poi-cities">
             <text class="field-label">选择分店所在城市</text>
             <up-tag v-for="city in poiCities" :key="city.name" :text="city.name + ' ' + city.count" type="primary" size="mini" plain plain-fill @click="searchInCity(city.name)" />

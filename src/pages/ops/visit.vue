@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
 import AppButton from '../../components/AppButton.vue'
 import AppSearch from '../../components/AppSearch.vue'
+import EmptyState from '../../components/EmptyState.vue'
 import OpsField from '../../components/OpsField.vue'
 import OpsShopForm from '../../components/OpsShopForm.vue'
 import PhotoPicker from '../../components/PhotoPicker.vue'
@@ -505,7 +506,7 @@ async function loadRequestedShop(id: string) {
               <up-loading-icon v-if="bloggerLoading && !bloggers.length" text="正在搜索" class="visit-notice" />
               <up-cell v-for="person in bloggers" :key="person.id" :title="person.name" :label="person.platform"
                 :value="metadata?.authorProfile && person.profile === metadata.authorProfile ? '同一B站账号' : ''" is-link @click="chooseBlogger(person)" />
-              <up-empty v-if="bloggerSearched && !bloggers.length" mode="search" text="没有匹配的博主" icon-size="28" />
+              <EmptyState v-if="bloggerSearched && !bloggers.length" compact title="没有匹配的博主" description="换个关键词，或点击「新增博主」。" />
               <view class="visit-actions">
                 <AppButton v-if="bloggerNext !== null" size="small" variant="quiet" :loading="bloggerLoading" @click="searchBloggers(true)">加载更多</AppButton>
                 <AppButton variant="secondary" icon="plus" size="small" @click="startBlogger">新增博主</AppButton>

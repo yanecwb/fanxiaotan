@@ -4,6 +4,7 @@ import type { Shop } from '../../shared/domain'
 import { verificationLabels } from '../../shared/domain'
 import { api, errorMessage } from '../lib/api'
 import { loadCityOverview } from '../lib/map-overview'
+import EmptyState from './EmptyState.vue'
 
 type ShopMatch = Shop & { count: number }
 const props = defineProps<{ keyword: string }>()
@@ -84,15 +85,15 @@ onBeforeUnmount(() => { ++serial })
         {{ loading ? '加载中…' : error ? '加载失败，重试' : '查看更多' }}
       </button>
     </scroll-view>
-    <view v-else class="results-state">
+    <view v-else-if="loading || error" class="results-state">
       <up-loading-icon v-if="loading" text="搜索中…" />
-      <template v-else-if="error">
+      <template v-else>
         <text>{{ error }}</text><button class="state-action" @tap="search()">重试</button>
       </template>
-      <template v-else>
-        <text>未找到相关门店</text><button class="state-action" @tap="openRequest">申请收录</button>
-      </template>
     </view>
+    <EmptyState v-else compact title="未找到相关门店" description="可以调整店名或城市后再试。">
+      <button class="state-action" @tap="openRequest">申请收录</button>
+    </EmptyState>
   </view>
 </template>
 

@@ -14,6 +14,7 @@ import { createMedia } from '../cloudfunctions/explore/media.js'
 import { districtOutline, poi } from '../cloudfunctions/explore/tencent-location.js'
 import { normalizedSource, videoInfo } from '../cloudfunctions/explore/bilibili.js'
 import { cityOverviewMaxAge, parseCitySnapshot } from '../src/lib/map-overview-prefetch.ts'
+import { appTabBarHeight } from '../src/lib/layout.ts'
 
 test('门店距离在 1000 米切换单位，保留两位公里小数', () => {
   assert.equal(formatDistance(0), '0米')
@@ -22,6 +23,17 @@ test('门店距离在 1000 米切换单位，保留两位公里小数', () => {
   assert.equal(formatDistance(2920), '2.92公里')
   assert.equal(formatDistance(distanceInMeters({ lat: 30, lng: 120 }, { lat: 30, lng: 120 })), '0米')
   assert.equal(formatDistance(distanceInMeters({ lat: 30, lng: 120 }, { lat: 30.02625, lng: 120 })), '2.92公里')
+})
+
+test('底部导航根据窗口的实际下边缘计算安全区，小窗恢复时忽略过期的安全区', () => {
+  const full = { screenHeight: 844, screenTop: 0, windowHeight: 844, safeArea: { bottom: 810 } }
+  assert.equal(appTabBarHeight(full), 96)
+  assert.equal(appTabBarHeight({ ...full, screenTop: 164, windowHeight: 384 }), 62)
+  assert.equal(appTabBarHeight({ ...full, safeArea: { bottom: 548 } }), 62)
+  assert.equal(appTabBarHeight(full), 96)
+  assert.equal(appTabBarHeight({ ...full, screenTop: 190, windowHeight: 635 }), 77)
+  assert.equal(appTabBarHeight({ ...full, screenTop: 36, windowHeight: 774 }), 62)
+  assert.equal(appTabBarHeight({ ...full, safeArea: undefined }), 62)
 })
 
 function memory() {

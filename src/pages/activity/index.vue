@@ -3,6 +3,7 @@ import { ref, shallowRef } from 'vue'
 import { onLoad, onPullDownRefresh, onShow } from '@dcloudio/uni-app'
 import { chinaDateTime, feedbackLabels, shopRequestOutcomes, type MyActivity, type PageResult } from '../../../shared/domain'
 import AppButton from '../../components/AppButton.vue'
+import EmptyState from '../../components/EmptyState.vue'
 import RefreshStatus from '../../components/RefreshStatus.vue'
 import { api, errorMessage } from '../../lib/api'
 import { sectionRevision } from '../../lib/content-revisions'
@@ -20,7 +21,11 @@ const moreError = ref(false)
 const commentStatus = { pending: '待审核', approved: '已公开', rejected: '未通过', hidden: '已下架' }
 const feedbackStatus = { pending: '待处理', working: '处理中', done: '已处理' }
 const activityTitles = { comments: '门店评论', feedback: '我的反馈', request: '收录申请' }
-const emptyLabels = { comments: '暂无门店评论', feedback: '暂无反馈记录', request: '暂无收录申请' }
+const emptyStates = {
+  comments: { title: '暂无门店评论', description: '在门店详情提交评论后，可以在这里查看审核进度。' },
+  feedback: { title: '暂无反馈记录', description: '在门店详情提交纠错后，可以在这里查看处理结果。' },
+  request: { title: '暂无收录申请', description: '没搜到想去的店？点击「申请收录」推荐给我们。' },
+}
 const skeletons = [1, 2, 3]
 let loadedTaskRevision = -1
 
@@ -152,9 +157,7 @@ onPullDownRefresh(async () => {
       </view>
       <AppButton v-if="next !== null" variant="quiet" :loading="loading" @click="load(true)">{{ moreError ? '加载失败，重试' : '查看更多' }}</AppButton>
     </view>
-    <view v-else-if="loaded && !initialError" class="activity-empty">
-      <up-empty mode="list" :text="emptyLabels[kind]" icon-size="48" />
-    </view>
+    <EmptyState v-else-if="loaded && !initialError" v-bind="emptyStates[kind]" />
   </view>
 </template>
 
@@ -190,7 +193,6 @@ onPullDownRefresh(async () => {
 .shop-name { min-width: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; word-break: break-word; font-size: 22rpx; line-height: 1.4; }
 .feedback-result { display: flex; flex-direction: column; gap: 6rpx; margin-top: 16rpx; padding: 14rpx 16rpx; border-radius: 13rpx; background: #f7f1ec; color: var(--ink); font-size: 25rpx; line-height: 1.5; }
 .feedback-result .result-label { color: var(--brand); font-size: 22rpx; font-weight: 700; }
-.activity-empty { padding-top: 72rpx; }
 .activity-error { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 14rpx; margin-bottom: 18rpx; padding: 19rpx; border-radius: 15rpx; background: var(--brand-soft); color: var(--brand); }
 .placeholder-line { width: 83%; height: 25rpx; margin-top: 6rpx; border-radius: 8rpx; }
 .placeholder-time { width: 55%; height: 17rpx; margin-top: 17rpx; border-radius: 7rpx; }

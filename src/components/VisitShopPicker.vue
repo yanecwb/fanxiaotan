@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import AppButton from './AppButton.vue'
 import AppSearch from './AppSearch.vue'
+import EmptyState from './EmptyState.vue'
 import type { PageResult, Poi, PoiSearchResult, VisitShopChoice } from '../../shared/domain'
 import { api, errorMessage } from '../lib/api'
 
@@ -77,7 +78,7 @@ function pickCity(event: { detail: { value: string[] } }) { changeCity(event.det
       is-link @click="emit('existing', row)" />
     <up-cell v-for="point in places" :key="point.id" :title="point.name" :label="[point.city, point.address].filter(Boolean).join(' · ')"
       is-link @click="emit('newPoint', point)" />
-    <up-empty v-if="checked && !cities.length && !rows.length && !places.length" mode="search" text="没有匹配结果" icon-size="28" />
+    <EmptyState v-if="checked && !cities.length && !rows.length && !places.length" compact title="没有匹配结果" description="换个关键词再试试。" />
     <AppButton v-if="next !== null" variant="quiet" size="small" :loading="loading" @click="search(true)">加载更多</AppButton>
   </view>
 </template>

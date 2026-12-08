@@ -3,6 +3,7 @@ import { computed, reactive, ref } from 'vue'
 import { onPullDownRefresh, onShow } from '@dcloudio/uni-app'
 import AppButton from '../../components/AppButton.vue'
 import AppSearch from '../../components/AppSearch.vue'
+import EmptyState from '../../components/EmptyState.vue'
 import VideoCover from '../../components/VideoCover.vue'
 import type { FeedbackType, PageResult, ShopRequestOutcome, VerifyStatus } from '../../../shared/domain'
 import { feedbackLabels, shopRequestOutcomes, verificationLabels } from '../../../shared/domain'
@@ -180,7 +181,8 @@ onPullDownRefresh(refresh)
       <view v-if="list.loading && !list.rows.length" class="rows-skeleton">
         <up-skeleton loading :title="false" :rows="3" :rows-width="['94%', '68%', '86%']" />
       </view>
-      <up-empty v-else-if="!list.rows.length" mode="list" text="暂无记录" icon-size="46" :custom-style="{ padding: '32rpx 0 50rpx' }" />
+      <EmptyState v-else-if="!list.rows.length" compact :title="selection.submitted ? '没有匹配的记录' : '暂无记录'"
+        :description="selection.submitted ? '可以更换关键词或筛选条件。' : undefined" />
       <up-cell-group v-else :border="false">
         <up-cell v-for="(row, index) in list.rows" :key="row.id" :title="row.name || row.title || '门店评论'" :label="description(row)"
           :title-style="{ fontWeight: '650' }" :border="index < list.rows.length - 1" is-link @click="open(row.id)">

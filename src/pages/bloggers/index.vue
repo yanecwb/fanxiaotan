@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { onLoad, onUnload } from '@dcloudio/uni-app'
 import type { Blogger } from '../../../shared/domain'
 import CreatorAvatar from '../../components/CreatorAvatar.vue'
+import EmptyState from '../../components/EmptyState.vue'
 import RefreshStatus from '../../components/RefreshStatus.vue'
 import { applyLocalBloggerOrder, getBloggerDirectory, HOME_BLOGGER_COUNT, loadBloggerDirectory, saveLocalBloggerOrder } from '../../lib/blogger-directory'
 
@@ -176,10 +177,10 @@ onUnload(cancelDrag)
           <text class="directory-name">{{ blogger.name }}</text>
         </button>
       </view>
-      <view v-else class="state">
-        <button v-if="failed" class="directory-retry" @click="loadBloggers">加载失败，点此重试</button>
-        <text v-else>暂无已收录博主</text>
+      <view v-else-if="failed" class="state">
+        <button class="directory-retry" @click="loadBloggers">加载失败，点此重试</button>
       </view>
+      <EmptyState v-else title="暂无已收录博主" />
     </scroll-view>
 
     <view v-if="drag" class="directory-cell drag-preview" :style="{ left: drag.x + 'px', top: drag.y + 'px' }">

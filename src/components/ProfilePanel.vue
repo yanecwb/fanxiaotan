@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
+import EmptyState from './EmptyState.vue'
 import RefreshStatus from './RefreshStatus.vue'
 import UserAvatar from './UserAvatar.vue'
 import { errorMessage } from '../lib/api'
@@ -18,6 +19,7 @@ const shortcuts = [
   { label: '筷子', src: 'https://pub-fa234d73b115449b81ada5c631af54af.r2.dev/Shops_Img/20261207170108.png', tone: 'chopsticks', color: '#FFFEFA' },
   { label: '调羹', src: 'https://pub-fa234d73b115449b81ada5c631af54af.r2.dev/Shops_Img/20261207172123.png', tone: 'spoon', color: '#73151D' },
   { label: '叉子', src: 'https://pub-fa234d73b115449b81ada5c631af54af.r2.dev/Shops_Img/20261207172200.png', tone: 'fork', color: '#795020' },
+  { label: '水杯', src: 'https://pub-fa234d73b115449b81ada5c631af54af.r2.dev/Shops_Img/f8c9505c4ff6.png', tone: 'water-cup', color: '#795020' },
 ]
 const visitStats = [
   { label: '我的收藏', icon: '/static/collect_active2.png', url: '/pages/favorites/index' },
@@ -116,9 +118,7 @@ watch(() => props.active, (active) => { if (active && !error.value) void load() 
 <template>
   <view class="profile-screen" :class="{ 'profile-screen--compact': compact }">
     <RefreshStatus :active="!!myProfile && profileRefreshing" />
-    <view class="profile-banner" aria-hidden="true">
-      <image class="banner-art" src="https://pub-fa234d73b115449b81ada5c631af54af.r2.dev/Shops_Img/regrgergt.png" mode="aspectFill" />
-    </view>
+    <view class="profile-banner" aria-hidden="true" />
     <view class="profile-body">
       <view class="profile-identity">
         <view class="identity-row">
@@ -187,10 +187,7 @@ watch(() => props.active, (active) => { if (active && !error.value) void load() 
 
       <view class="footprint-section">
         <text class="profile-section-title">我的足迹</text>
-        <view class="footprint-empty">
-          <view class="footprint-icon"><up-icon name="map" size="28" color="#8C4C52" /></view>
-          <text>暂无探店足迹</text>
-        </view>
+        <EmptyState compact title="暂无探店足迹" />
       </view>
     </view>
     <view class="privacy-row" @click="openPrivacy">
@@ -202,9 +199,8 @@ watch(() => props.active, (active) => { if (active && !error.value) void load() 
 
 <style scoped>
 .profile-screen { display: flex; flex-direction: column; box-sizing: border-box; height: 100vh; padding-bottom: calc(var(--explore-tabbar-height) + 12px); background: var(--paper); }
-.profile-banner { position: relative; flex: none; height: 220rpx; overflow: hidden; background: #591219; }
-.banner-art { display: block; width: 100%; height: 100%; }
-.profile-body { position: relative; margin-top: -32rpx; padding: 0 24rpx 34rpx; border-radius: 38rpx 38rpx 0 0; background: var(--paper); }
+.profile-banner { flex: none; height: 220rpx; background: #591219 url('https://pub-fa234d73b115449b81ada5c631af54af.r2.dev/Shops_Img/regrgergt.png') center / cover no-repeat; }
+.profile-body { position: relative; margin-top: -32rpx; padding: 0 24rpx 34rpx; border-radius: 40rpx 40rpx 0 0; background: var(--paper); }
 .profile-identity { padding: 0 9rpx 0; }
 .identity-row { display: flex; align-items: center; gap: 22rpx; }
 .avatar-frame { flex: none; margin-top: -82rpx; padding: 5rpx; border-radius: 50%; background: var(--surface); box-shadow: 0 6rpx 18rpx rgba(70, 18, 24, .13); }
@@ -247,8 +243,6 @@ watch(() => props.active, (active) => { if (active && !error.value) void load() 
 .privacy-row text { flex: 1; }
 .footprint-section { padding: 29rpx 9rpx 0; display: none; }
 .footprint-section .profile-section-title::after { content: ''; display: block; width: 38rpx; height: 5rpx; margin-top: 8rpx; border-radius: 4rpx; background: #AB6870; }
-.footprint-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 184rpx; gap: 12rpx; color: #7D6D68; font-size: 24rpx; }
-.footprint-icon { display: grid; place-items: center; width: 90rpx; height: 78rpx; border-radius: 28rpx; background: var(--brand-soft); transform: rotate(-7deg); }
 .profile-screen--compact .profile-banner { height: 190rpx; }
 .profile-screen--compact .profile-body { padding-bottom: 14rpx; }
 .profile-screen--compact .visits-card { margin-top: 16rpx; padding-block: 18rpx; }

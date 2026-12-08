@@ -5,6 +5,7 @@ import type { Comment, MiniProgramTarget, Offer, PageResult, ShopDetail } from '
 import { chinaDate, chinaDateTime, verificationLabels } from '../../../shared/domain'
 import { distanceInMeters, formatDistance } from '../../../shared/geo-distance'
 import AppButton from '../../components/AppButton.vue'
+import EmptyState from '../../components/EmptyState.vue'
 import VideoCard from '../../components/VideoCard.vue'
 import VideoCover from '../../components/VideoCover.vue'
 import RefreshStatus from '../../components/RefreshStatus.vue'
@@ -299,7 +300,7 @@ onShow(() => {
           <view class="section-title">{{ !shop.offers.length && shop.platformShop ? '平台店铺' : '推荐团购' }}</view>
           <AppButton v-if="shop.platformShop" size="small" variant="secondary" @click="openPlatformShop">查看平台店铺</AppButton>
         </view>
-        <text v-if="!shop.offers.length && !shop.platformShop" class="line-note">暂无团购信息</text>
+        <EmptyState v-if="!shop.offers.length && !shop.platformShop" compact title="暂无团购信息" />
         <view v-for="offer in shop.offers" :key="offer.id" class="offer">
           <view v-if="offer.photo || offer.photoFileId" class="offer-thumb">
             <VideoCover :url="offer.photo" :file-id="offer.photoFileId" lazy />
@@ -339,7 +340,7 @@ onShow(() => {
           <view class="skeleton skeleton-line skeleton-comment" />
         </view>
         <AppButton v-else-if="commentError" variant="quiet" size="small" @click="loadComments(!comments.length)">{{ commentError }} · 重试</AppButton>
-        <text v-else-if="!comments.length" class="line-note">暂无评论</text>
+        <EmptyState v-else-if="!comments.length" compact title="暂无评论" />
         <up-loadmore v-else-if="cursor !== null" :status="commentsLoading ? 'loading' : 'loadmore'" loadmore-text="查看更多评论" @loadmore="loadComments()" />
       </view>
     </view>
@@ -390,7 +391,6 @@ onShow(() => {
 .utility-icon { display: flex; place-items: center; width: 50rpx; height: 50rpx; border-radius: 50%; background: transparent;box-sizing: border-box;padding: 6rpx; }
 .navigation-icon { display: block; width: 40rpx; height: 40rpx; }
 .detail-card { padding: 23rpx; margin-bottom: 16rpx; background: var(--surface); border: 1px solid #EDE4DB; border-radius: 23rpx; }
-.line-note { display: block; font-size: 25rpx; color: var(--muted);}
 .deals-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12rpx; }
 .offer { display: flex; align-items: center; gap: 14rpx; padding: 14rpx; margin-top: 13rpx; border-radius: 13rpx; background: var(--paper); }
 .offer-thumb { position: relative; flex: none; width: 108rpx; height: 96rpx; overflow: hidden; border-radius: 10rpx; background: var(--brand-soft); }

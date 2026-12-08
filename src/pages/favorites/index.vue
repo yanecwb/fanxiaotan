@@ -3,6 +3,7 @@ import { ref, shallowRef } from 'vue'
 import { onPullDownRefresh, onShow } from '@dcloudio/uni-app'
 import type { PageResult, ShopFavorite } from '../../../shared/domain'
 import AppButton from '../../components/AppButton.vue'
+import EmptyState from '../../components/EmptyState.vue'
 import RefreshStatus from '../../components/RefreshStatus.vue'
 import { api, errorMessage } from '../../lib/api'
 import { markSectionsChanged, sectionRevision } from '../../lib/content-revisions'
@@ -101,11 +102,7 @@ onPullDownRefresh(async () => {
         </button>
       </view>
       <AppButton v-if="next !== null" variant="quiet" :loading="loading" :disabled="!!removing" @click="load(true)">{{ moreError ? '加载失败，重试' : '查看更多' }}</AppButton>
-      <view v-else-if="loaded && !shops.length && !error" class="favorite-empty">
-        <view class="favorite-empty-icon"><up-icon name="star" size="28" color="#73151D" /></view>
-        <text class="favorite-empty-title">暂无收藏店铺</text>
-        <text class="favorite-empty-copy">在门店详情顶部点击收藏，方便下次再找。</text>
-      </view>
+      <EmptyState v-else-if="loaded && !shops.length && !error" title="暂无收藏店铺" description="在门店详情顶部点击收藏，方便下次再找。" />
     </view>
   </view>
 </template>
@@ -126,10 +123,6 @@ onPullDownRefresh(async () => {
 .favorite-remove { flex: none; min-height: 54rpx; margin: 0; padding: 0 13rpx; border-radius: 12rpx; background: var(--brand-soft); color: var(--brand); font-size: 22rpx; line-height: 54rpx; }
 .favorite-remove[disabled] { opacity: .64; background: var(--brand-soft); color: var(--brand); }
 .favorite-error { display: flex; align-items: center; justify-content: space-between; gap: 14rpx; padding: 16rpx; border-radius: 14rpx; color: var(--brand); background: var(--brand-soft); }
-.favorite-empty { display: flex; flex-direction: column; align-items: center; gap: 14rpx; padding-top: 110rpx; text-align: center; }
-.favorite-empty-icon { display: flex; align-items: center; justify-content: center; width: 106rpx; height: 106rpx; margin-bottom: 6rpx; border-radius: 50%; background: var(--brand-soft); }
-.favorite-empty-title { color: var(--ink); font-size: 30rpx; font-weight: 680; }
-.favorite-empty-copy { color: var(--muted); font-size: 24rpx; }
 .favorite-placeholder { height: 22rpx; border-radius: 8rpx; }
 .title-placeholder { width: 65%; }
 .address-placeholder { width: 46%; margin-top: 14rpx; }

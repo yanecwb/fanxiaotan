@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from 'vue'
-import { onLoad, onShow, onUnload } from '@dcloudio/uni-app'
+import { onHide, onLoad, onShow, onUnload } from '@dcloudio/uni-app'
 import type { Blogger, Bounds, CityOutline, CityPoint, MapData, Shop, ShopPoint } from '../../../shared/domain'
 import type { Camera } from '../../../shared/map-layout'
 import { shopDetailZoom } from '../../../shared/map-layout'
 import AppTabBar from '../../components/AppTabBar.vue'
 import CreatorAvatar from '../../components/CreatorAvatar.vue'
+import EmptyState from '../../components/EmptyState.vue'
 import HomeShopSearchResults from '../../components/HomeShopSearchResults.vue'
 import RefreshStatus from '../../components/RefreshStatus.vue'
 import MapSurface, { type Pin } from '../../components/MapSurface.vue'
@@ -81,10 +82,10 @@ let pageActive = true
 let lastPublicRevision = publicCatalogRevision()
 let lastBloggerRevision = sectionRevision('bloggers')
 let viewportTimer: ReturnType<typeof setTimeout> | undefined
+let windowLayoutTimers: ReturnType<typeof setTimeout>[] = []
 const pinIds = new Map<string, number>()
 
-function mapWindowSize() {
-  const window = wx.getWindowInfo()
+function mapWindowSize(window = wx.getWindowInfo()) {
   const { windowWidth, windowHeight, statusBarHeight = 20 } = window
   const tabBarHeight = appTabBarHeight(window)
   const headerContentHeight = headerLayout.brandHeight + headerLayout.searchGap + headerLayout.searchHeight / 2
@@ -100,9 +101,27 @@ function mapWindowSize() {
   }
 }
 
-function resizeMap() {
-  const next = mapWindowSize()
+function resizeMap(expected?: WechatMiniprogram.Size) {
+  const window = wx.getWindowInfo()
+  if (!(window.windowWidth > 0 && window.windowHeight > 0)) return
+  if (expected && (Math.abs(window.windowWidth - expected.windowWidth) > 1 || Math.abs(window.windowHeight - expected.windowHeight) > 1)) return
+  const next = mapWindowSize(window)
   if (Object.entries(next).some(([key, value]) => value !== mapSize.value[key as keyof typeof next])) mapSize.value = next
+}
+
+function cancelWindowLayout() {
+  windowLayoutTimers.forEach((timer) => clearTimeout(timer))
+  windowLayoutTimers = []
+}
+
+function syncWindowLayout(event?: WechatMiniprogram.OnWindowResizeListenerResult) {
+  cancelWindowLayout()
+  resizeMap(event?.size)
+  // Android can report the resized window before its safe area settles.
+  windowLayoutTimers = [
+    setTimeout(() => resizeMap(event?.size), 100),
+    setTimeout(() => resizeMap(), 350),
+  ]
 }
 
 function selectTab(index: 0 | 1) {
@@ -542,7 +561,7 @@ function locateFromMap() {
 }
 
 onLoad((query) => {
-  wx.onWindowResize(resizeMap)
+  wx.onWindowResize(syncWindowLayout)
   uni.$on('select-blogger', addBlogger)
   if (query?.bloggerId && query.bloggerName) selectedBloggers.value = [{ id: query.bloggerId, name: query.bloggerName, platform: '' }]
   void loadMap()
@@ -557,6 +576,7 @@ onLoad((query) => {
   })
 })
 onShow(() => {
+  syncWindowLayout()
   showHomeCreators()
   const revision = publicCatalogRevision()
   const bloggerRevision = sectionRevision('bloggers')
@@ -574,8 +594,10 @@ onShow(() => {
     void loadCreators()
   }
 })
+onHide(cancelWindowLayout)
 onUnload(() => {
-  wx.offWindowResize(resizeMap)
+  wx.offWindowResize(syncWindowLayout)
+  cancelWindowLayout()
   pageActive = false
   cancelCityRequest()
   resetMapRequest()
@@ -653,7 +675,8 @@ onUnload(() => {
           </view>
         </view>
         <view v-else class="creator-empty">
-          <button v-if="creatorState === 'error'" class="quiet-link" @click="loadCreators">加载失败，点此重试</button><text v-else>暂无已收录博主</text>
+          <button v-if="creatorState === 'error'" class="quiet-link" @click="loadCreators">加载失败，点此重试</button>
+          <EmptyState v-else compact title="暂无已收录博主" />
         </view>
       </view>
 
@@ -678,7 +701,7 @@ onUnload(() => {
         </view>
         <view v-else class="empty-recommendations">
           <button v-if="recommendationState === 'error'" class="quiet-link" @click="loadRecommendations()">加载失败，点此重试</button>
-          <text v-else class="micro">暂无已发布门店</text>
+          <EmptyState v-else compact title="暂无已发布门店" />
         </view>
       </view>
     </view>
