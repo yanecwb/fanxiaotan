@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { onLoad } from '@dcloudio/uni-app'
-import type { AdminChoice, ManagedShop, PageResult, PhotoInput, Poi, PoiSearchResult, Task, VisitShopChoice } from '../../../shared/domain'
-import { chinaDate, feedbackLabels, verificationChecks } from '../../../shared/domain'
+import { onLoad, onShow } from '@dcloudio/uni-app'
+import type { AdminChoice, ManagedShop, PageResult, PhotoInput, Poi, PoiSearchResult, ShopRequestOutcome, Task, VisitShopChoice } from '../../../shared/domain'
+import { chinaDate, feedbackLabels, shopRequestOutcomes, verificationChecks } from '../../../shared/domain'
 import AppButton from '../../components/AppButton.vue'
 import AppSearch from '../../components/AppSearch.vue'
 import OpsField from '../../components/OpsField.vue'
@@ -11,7 +11,7 @@ import PhotoPicker from '../../components/PhotoPicker.vue'
 import VideoCover from '../../components/VideoCover.vue'
 import VisitShopPicker from '../../components/VisitShopPicker.vue'
 import { api, errorMessage } from '../../lib/api'
-import { markSectionsChanged } from '../../lib/content-revisions'
+import { markSectionsChanged, sectionRevision } from '../../lib/content-revisions'
 import { sections, type Section } from '../../lib/operations'
 import { catalogFields, displayPlatform, offerTemplate, parseOfferBatch, reviewFields, shopPhotoInputs, shopPhotoSaveError } from '../../lib/operations-editor'
 import { uploadCover, uploadShopPhoto } from '../../lib/media'
@@ -26,6 +26,10 @@ const shops = ref<AdminChoice[]>([])
 const bloggers = ref<AdminChoice[]>([])
 const task = ref<Task>()
 const relatedShop = ref<ManagedShop>()
+const requestShop = ref<Pick<VisitShopChoice, 'id' | 'name' | 'address' | 'city'>>()
+const showRequestShopSearch = ref(false)
+const requestReply = ref('')
+let taskRevision = -1
 const photos = ref<PhotoInput[]>([])
 const shopIds = ref<string[]>([])
 const offerShop = ref<VisitShopChoice>()
@@ -69,7 +73,8 @@ async function options(type: 'shops' | 'bloggers') {
   return rows
 }
 
-async function load() {
+async function load(preserveRequestReply = false) {
+  const revision = sectionRevision('tasks')
   error.value = ''
   try {
     const [existing, request, shopOptions, bloggerOptions] = await Promise.all([
@@ -86,7 +91,15 @@ async function load() {
     shops.value = shopOptions
     bloggers.value = bloggerOptions
     task.value = section.value === 'tasks' ? existing as unknown as Task : undefined
-    if (task.value?.shopId) relatedShop.value = await api<ManagedShop>('adminRecord', { section: 'shops', id: task.value.shopId })
+    relatedShop.value = task.value?.shopId
+      ? await api<ManagedShop>('adminRecord', { section: 'shops', id: task.value.shopId }).catch((failure) => {
+        if (task.value?.kind !== 'request' || errorMessage(failure) !== '记录已下架或不存在') throw failure
+        return undefined
+      }) : undefined
+    if (task.value?.kind === 'request') {
+      requestShop.value = relatedShop.value
+      if (!preserveRequestReply || task.value.status === 'done') requestReply.value = task.value.publicReply || ''
+    }
     form.value = section.value === 'tasks' ? { ...relatedShop.value } : { ...defaults[section.value], ...existing }
     if (section.value === 'offers') {
       offerShop.value = existing?.shop as VisitShopChoice | undefined
@@ -103,10 +116,11 @@ async function load() {
     preview.value = String(existing?.photo || existing?.coverUrl || existing?.avatar || '')
     const savedChecks = form.value.checks
     checks.value = Array.from({ length: 4 }, (_, index) => Array.isArray(savedChecks) && savedChecks[index] === true)
-    applyReview.value = Boolean(relatedShop.value)
+    applyReview.value = task.value?.kind === 'feedback' && Boolean(relatedShop.value)
     resolution.value = task.value?.resolution || ''
     const title = batch.value ? '批量导入套餐' : section.value === 'tasks' ? '处理待办' : id.value ? `编辑${action.value.label}` : action.value.create
     uni.setNavigationBarTitle({ title })
+    taskRevision = revision
     loaded.value = true
   } catch (failure) { loaded.value = false; error.value = errorMessage(failure) }
 }
@@ -242,10 +256,20 @@ function usePoi(point: Poi) {
 function copyText(data: string) { uni.setClipboardData({ data }) }
 
 function openRequestedShop() {
-  uni.redirectTo({ url: `/pages/ops/editor?section=shops&request=${encodeURIComponent(id.value)}` })
+  uni.navigateTo({ url: `/pages/ops/editor?section=shops&request=${encodeURIComponent(id.value)}` })
 }
 
-async function save(statusOverride?: string) {
+function selectRequestShop(shop: VisitShopChoice) {
+  requestShop.value = shop
+  showRequestShopSearch.value = false
+  error.value = ''
+}
+
+function openRequestedVisit() {
+  if (requestShop.value) uni.navigateTo({ url: '/pages/ops/visit?shopId=' + encodeURIComponent(requestShop.value.id) })
+}
+
+async function save(statusOverride?: string, outcome?: ShopRequestOutcome) {
   if (busy.value || uploading.value) return
   if (section.value === 'shops' && (!hasMapPoint.value || !form.value.city)) {
     error.value = '请先选择门店和所在城市'
@@ -255,6 +279,10 @@ async function save(statusOverride?: string) {
     error.value = '请搜索并选择实际店铺'
     return
   }
+  if (task.value?.kind === 'request' && statusOverride === 'done') {
+    if (!requestReply.value.trim()) { error.value = '请填写给申请人的处理结果'; return }
+    if (outcome === 'accepted' && !requestShop.value) { error.value = '请先关联实际门店'; return }
+  }
   busy.value = true
   error.value = ''
   const status = statusOverride ?? form.value.status
@@ -263,16 +291,23 @@ async function save(statusOverride?: string) {
       if (!parsedOffers.value.length || parsedOffers.value.length > 20 || parsedOffers.value.some(({ error }) => error)) throw new Error('请核对 1–20 条导入记录')
       await api('adminImportOffers', { rows: parsedOffers.value.map(({ value }) => value) })
     } else if (section.value === 'tasks') {
-      const shopUpdate = status === 'done' && applyReview.value ? { ...form.value, checks: checks.value, archive: closeShop.value } : undefined
-      await api(action.value.save, { id: id.value, status, resolution: resolution.value, shopUpdate })
-      if (shopUpdate) markSectionsChanged('shops')
+      if (task.value?.kind === 'request') {
+        await api(action.value.save, { id: id.value, updatedAt: task.value.updatedAt, status, outcome,
+          shopId: requestShop.value?.id, publicReply: requestReply.value.trim() })
+      } else {
+        const shopUpdate = status === 'done' && applyReview.value ? { ...form.value, checks: checks.value, archive: closeShop.value } : undefined
+        await api(action.value.save, { id: id.value, status, resolution: resolution.value, shopUpdate })
+        if (shopUpdate) markSectionsChanged('shops')
+      }
     } else {
       await api(action.value.save, {
         ...form.value, status,
         ...(section.value === 'shops' ? { checks: checks.value, photos: shopPhotoInputs(photos.value) } : {}),
+        ...(section.value === 'shops' && requestId.value ? { inclusionRequestId: requestId.value } : {}),
         ...(section.value === 'videos' ? { shopIds: shopIds.value } : {}),
       })
     }
+    if (section.value === 'shops' && requestId.value) markSectionsChanged('tasks')
     markSectionsChanged(section.value)
     uni.navigateBack({ fail: () => uni.redirectTo({ url: '/pages/ops/index' }) })
   } catch (failure) {
@@ -286,6 +321,10 @@ onLoad((query) => {
   requestId.value = query?.request || ''
   batch.value = section.value === 'offers' && query?.batch === '1'
   void load()
+})
+
+onShow(() => {
+  if (loaded.value && task.value?.kind === 'request' && taskRevision !== sectionRevision('tasks')) void load(true)
 })
 </script>
 
@@ -310,22 +349,38 @@ onLoad((query) => {
 
       <template v-else-if="task">
         <view class="editor-card">
-          <text class="section-title">{{ relatedShop?.name || task.name || '门店已移除' }}</text>
+          <text class="section-title">{{ (task.kind === 'request' ? task.name : relatedShop?.name || task.name) || '门店已移除' }}</text>
           <text class="helper">{{ task.kind === 'request' ? `收录申请 · ${task.city}` : feedbackLabels[task.type ?? 'other'] }}</text>
           <text v-if="task.note || task.source" class="task-content">{{ task.note || task.source }}</text>
-          <AppButton v-if="task.kind === 'request' && task.status !== 'done'" variant="secondary" size="small" @click="openRequestedShop">按申请录入门店</AppButton>
         </view>
-        <view v-if="relatedShop && task.status !== 'done'" class="editor-card">
+        <view v-if="task.kind === 'request'" class="editor-card">
+          <text class="field-label">关联门店</text>
+          <text v-if="requestShop" class="helper">{{ [requestShop.name, requestShop.city, requestShop.address].filter(Boolean).join(' · ') }}</text>
+          <view v-if="task.status !== 'done'" class="inline-actions editor-spaced">
+            <AppButton variant="secondary" size="small" @click="showRequestShopSearch = !showRequestShopSearch">{{ showRequestShopSearch ? '收起搜索' : '关联已有门店' }}</AppButton>
+            <AppButton v-if="!task.shopId" variant="secondary" size="small" @click="openRequestedShop">按申请录入门店</AppButton>
+            <AppButton v-if="requestShop" variant="quiet" size="small" @click="openRequestedVisit">录入探店视频</AppButton>
+          </view>
+          <VisitShopPicker v-if="showRequestShopSearch && task.status !== 'done'" existing-only @existing="selectRequestShop" />
+          <text v-if="task.status !== 'done'" class="helper">门店关联已发布的探店视频后，可以确认收录。</text>
+          <text v-else class="helper">{{ task.outcome ? shopRequestOutcomes[task.outcome] : '已处理' }}</text>
+        </view>
+        <view v-if="task.kind === 'feedback' && relatedShop && task.status !== 'done'" class="editor-card">
           <view class="compact-row"><text class="section-title">门店复核</text><up-switch v-model="applyReview" active-color="#73151D" /></view>
           <up-form v-if="applyReview" :model="form" label-position="top" label-width="100%" :label-style="formLabel">
             <OpsField v-for="field in reviewFields" :key="field.name" :field="field" :model-value="form[field.name]" @update:model-value="setField(field.name, $event)" />
             <view v-if="task.type === 'closed'" class="check-item"><text>确认停业并下架门店</text><up-switch v-model="closeShop" active-color="#73151D" /></view>
           </up-form>
         </view>
-        <view class="editor-card">
-          <text class="field-label">{{ task.kind === 'feedback' ? '处理结果（完成后反馈人可见）' : '处理说明' }}</text>
+        <view v-if="task.kind === 'request'" class="editor-card">
+          <text class="field-label">处理结果（完成后申请人可见）</text>
+          <up-textarea v-model="requestReply" :disabled="task.status === 'done'" :maxlength="500" height="100" placeholder="填写给申请人的处理结果" />
+          <text v-if="task.resolution" class="helper">历史内部处理说明 · {{ task.resolution }}</text>
+        </view>
+        <view v-else class="editor-card">
+          <text class="field-label">处理结果（完成后反馈人可见）</text>
           <up-textarea v-model="resolution" :disabled="task.status === 'done'" :maxlength="500" height="100"
-            :placeholder="task.kind === 'feedback' ? '填写要回复给反馈人的结果' : '填写核对结果和处理记录'" />
+            placeholder="填写要回复给反馈人的结果" />
         </view>
       </template>
 
@@ -436,7 +491,11 @@ onLoad((query) => {
       <view v-if="task?.status !== 'done' && (section !== 'shops' || hasMapPoint)" class="save-row">
         <template v-if="task">
           <AppButton class="save-action" variant="secondary" :disabled="busy" @click="save('working')">保存进度</AppButton>
-          <AppButton class="save-action" :disabled="busy" :loading="busy" @click="save('done')">完成处理</AppButton>
+          <template v-if="task.kind === 'request'">
+            <AppButton class="save-action" variant="secondary" :disabled="busy" @click="save('done', 'declined')">不予收录</AppButton>
+            <AppButton class="save-action" :disabled="busy" :loading="busy" @click="save('done', 'accepted')">确认收录</AppButton>
+          </template>
+          <AppButton v-else class="save-action" :disabled="busy" :loading="busy" @click="save('done')">完成处理</AppButton>
         </template>
         <template v-else-if="section === 'comments'">
           <AppButton v-if="form.status === 'pending'" class="save-action" variant="secondary" :disabled="busy" @click="save('rejected')">拒绝</AppButton>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { Video } from "../../shared/domain";
+import { formatVideoCount, type Video } from "../../shared/domain";
 import CreatorAvatar from "./CreatorAvatar.vue";
 import VideoCover from "./VideoCover.vue";
 
@@ -10,11 +10,6 @@ function open() {
   });
 }
 
-function formatCount(count: number) {
-  return count > 10000
-    ? (count / 10000).toFixed(1).replace(/\.0$/, "") + "w"
-    : String(count);
-}
 </script>
 
 <template>
@@ -31,7 +26,7 @@ function formatCount(count: number) {
           :aria-label="'播放 ' + video.stats.view"
         >
           <image class="stat-icon" src="/static/eye.png" mode="aspectFit" />
-          <text>{{ formatCount(video.stats.view) }}</text>
+          <text>{{ formatVideoCount(video.stats.view) }}</text>
         </view>
         <view
           v-if="video.stats.like != null"
@@ -39,7 +34,7 @@ function formatCount(count: number) {
           :aria-label="'点赞 ' + video.stats.like"
         >
           <image class="stat-icon" src="/static/zan.png" mode="aspectFit" />
-          <text>{{ formatCount(video.stats.like) }}</text>
+          <text>{{ formatVideoCount(video.stats.like) }}</text>
         </view>
       </view>
       <view style="position: absolute;  bottom: 6rpx; left: 6rpx;">

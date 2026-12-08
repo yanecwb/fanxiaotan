@@ -1,6 +1,7 @@
 export type ContentStatus = 'draft' | 'published' | 'archived'
 export type VerifyStatus = 'pending' | 'verified' | 'suspect'
 export type TaskStatus = 'pending' | 'working' | 'done'
+export type ShopRequestOutcome = 'accepted' | 'declined'
 export type FeedbackType = 'address' | 'phone' | 'closed' | 'other'
 
 export interface UserProfile {
@@ -68,6 +69,10 @@ export interface VideoDetail extends Video {
   aid?: number
 }
 
+export function formatVideoCount(count: number) {
+  return count > 10000 ? (count / 10000).toFixed(1).replace(/\.0$/, '') + 'w' : String(count)
+}
+
 export interface Offer {
   id: string
   shopId: string
@@ -85,6 +90,7 @@ export interface Offer {
 
 export interface ShopDetail extends Shop {
   comments?: PageResult<Comment>
+  favorite?: boolean
   phone?: string
   hours?: string
   verifyTime?: string
@@ -102,15 +108,27 @@ export type SearchResult = (Shop | Blogger) & { count?: number }
 
 export interface Comment { id: string; body: string; createdAt: string }
 
+export interface ShopFavorite {
+  id: string
+  name: string
+  address: string
+  photo: string
+  createdAt: string
+  available: boolean
+}
+
 interface ActivityRecord {
   id: string
   createdAt: string
-  shop: { id?: string; name: string; photo: string }
 }
 
+interface ActivityShop { id?: string; name: string; photo: string }
+
 export type MyActivity = ActivityRecord & (
-  | { kind: 'comments'; status: 'pending' | 'approved' | 'rejected' | 'hidden'; body: string }
-  | { kind: 'feedback'; status: TaskStatus; type: FeedbackType; note: string; resolution: string }
+  | { kind: 'comments'; status: 'pending' | 'approved' | 'rejected' | 'hidden'; body: string; shop: ActivityShop }
+  | { kind: 'feedback'; status: TaskStatus; type: FeedbackType; note: string; resolution: string; shop: ActivityShop }
+  | { kind: 'request'; status: TaskStatus; name: string; city: string; source: string; shop?: ActivityShop;
+      outcome?: ShopRequestOutcome; reply?: string; reviewedAt?: string }
 )
 export type PhotoInput = { url: string } & (
   { uploadId: string; thumbUploadId: string; externalUrl?: never } |
@@ -159,9 +177,14 @@ export interface Task {
   source?: string
   status: TaskStatus
   createdAt: string
+  updatedAt?: string
   reviewedAt?: string
   resolution?: string
+  outcome?: ShopRequestOutcome
+  publicReply?: string
 }
+
+export const shopRequestOutcomes: Record<ShopRequestOutcome, string> = { accepted: '已收录', declined: '未收录' }
 
 export interface Poi {
   id: string

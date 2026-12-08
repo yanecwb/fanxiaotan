@@ -20,14 +20,14 @@ const shortcuts = [
   { label: '叉子', src: 'https://pub-fa234d73b115449b81ada5c631af54af.r2.dev/Shops_Img/20261207172200.png', tone: 'fork', color: '#795020' },
 ]
 const visitStats = [
-  { label: '收藏店铺' },
-  { label: '门店评论', kind: 'comments' },
-  { label: '我的反馈', kind: 'feedback' },
-  { label: '收录申请' },
+  { label: '收藏店铺', icon: 'star', url: '/pages/favorites/index' },
+  { label: '门店评论', icon: 'chat', url: '/pages/activity/index?kind=comments' },
+  { label: '我的反馈', icon: 'edit-pen', url: '/pages/activity/index?kind=feedback' },
+  { label: '收录申请', icon: 'list', url: '/pages/activity/index?kind=request' },
 ] as const
 
-function openActivity(kind: 'comments' | 'feedback') {
-  wx.navigateTo({ url: '/pages/activity/index?kind=' + kind })
+function openActivity(url: string) {
+  wx.navigateTo({ url })
 }
 
 async function load() {
@@ -169,18 +169,12 @@ watch(() => props.active, (active) => { if (active && !error.value) void load() 
       </view>
 
       <view class="visits-card">
-        <text class="profile-section-title">我的探店</text>
+        <text class="profile-section-title">我的记录</text>
         <view class="visits-stats">
-          <template v-for="item in visitStats" :key="item.label">
-            <button v-if="'kind' in item" class="visit-stat visit-entry" @tap="openActivity(item.kind)">
-              <view class="visit-entry-icon"><up-icon :name="item.kind === 'comments' ? 'chat' : 'edit-pen'" color="#73151D" size="18" /></view>
-              <text class="count-label">{{ item.label }}</text>
-            </button>
-            <view v-else class="visit-stat">
-              <text class="count-number">0</text>
-              <text class="count-label">{{ item.label }}</text>
-            </view>
-          </template>
+          <button v-for="item in visitStats" :key="item.label" class="visit-stat visit-entry" @tap="openActivity(item.url)">
+            <view class="visit-entry-icon"><up-icon :name="item.icon" color="#73151D" size="48rpx" /></view>
+            <text class="count-label">{{ item.label }}</text>
+          </button>
         </view>
       </view>
 
@@ -213,8 +207,7 @@ watch(() => props.active, (active) => { if (active && !error.value) void load() 
 .avatar-saving { position: absolute; right: 0; bottom: 0; left: 0; padding: 5rpx 0 11rpx; background: rgba(65, 14, 19, .7); color: #fffefa; font-size: 20rpx; line-height: 1.3; }
 .visit-stat { display: flex; flex-direction: column; align-items: center; gap: 6rpx; }
 .visit-entry { width: 100%; padding: 0; background: transparent; line-height: normal; }
-.visit-entry-icon { display: flex; align-items: center; justify-content: center; height: 38rpx; }
-.count-number { color: var(--ink); font-size: 37rpx; line-height: 1.1; font-weight: 780; font-variant-numeric: tabular-nums; }
+.visit-entry-icon { display: flex; align-items: center; justify-content: center; height: 54rpx; }
 .count-label { color: #73635F; font-size: 24rpx; line-height: 1.35; white-space: nowrap; }
 .identity-copy { flex: 1; min-width: 0; }
 .nickname-row { display: flex; align-items: center; gap: 12rpx; min-height: 56rpx; box-sizing: border-box; }
@@ -243,7 +236,6 @@ watch(() => props.active, (active) => { if (active && !error.value) void load() 
 .profile-section-title { display: block; color: var(--ink); font-size: 32rpx; line-height: 1.25; font-weight: 760; }
 .check-in-button { min-height: 46rpx; padding: 0 24rpx; border-radius: 50rpx; background: var(--brand); color: #fffefa; font-size: 22rpx; }
 .visits-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4rpx; margin: 27rpx 0 24rpx; }
-.visit-stat .count-number { font-size: 34rpx; }
 .visit-stat .count-label { font-size: 22rpx; }
 .privacy-row { display: flex; align-items: center; justify-content: flex-start; margin-top: 22rpx; width: 100%; min-height: 74rpx; gap: 14rpx; padding: 0 18rpx; border-radius: 15rpx; background: #F7EFEB; color: var(--brand); font-size: 25rpx; text-align: left; }
 .privacy-row text { flex: 1; }

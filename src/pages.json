@@ -14,6 +14,7 @@
     { "path": "pages/blogger/index", "style": { "navigationBarTitleText": "探店博主" } },
     { "path": "pages/video/index", "style": { "navigationBarTitleText": "探店视频" } },
     { "path": "pages/activity/index", "style": { "navigationBarTitleText": "门店评论", "enablePullDownRefresh": true } },
+    { "path": "pages/favorites/index", "style": { "navigationBarTitleText": "收藏店铺", "enablePullDownRefresh": true } },
     { "path": "pages/submit/index", "style": { "navigationBarTitleText": "信息反馈" } }
   ],
   "subPackages": [

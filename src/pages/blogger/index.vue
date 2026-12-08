@@ -25,7 +25,6 @@ async function load() {
     cities.value = [...new Set([...cities.value, ...result.cities])]
     videos.value = [...new Map([...videos.value, ...result.videos].map((video) => [video.id, video])).values()]
     cursor.value = result.next
-    wx.setNavigationBarTitle({ title: result.blogger.name })
   } catch (failure) { error.value = errorMessage(failure) }
   finally { busy.value = false }
 }
@@ -46,17 +45,42 @@ onReachBottom(() => { void load() })
 
 <template>
   <view class="content-shell profile-page">
-    <view v-if="!profile" class="state">
-      <up-loading-icon v-if="!error" text="加载博主…" />
-      <template v-else><up-alert type="error" :description="error" show-icon /><AppButton class="map-link" variant="secondary" @click="load">重试</AppButton></template>
+    <view v-if="!profile && error" class="state">
+      <up-alert type="error" :description="error" show-icon />
+      <AppButton class="profile-retry" variant="secondary" @click="load">重试</AppButton>
     </view>
-    <template v-else>
-      <view class="profile-header">
-        <view class="identity"><CreatorAvatar :blogger="profile" /><view><text class="profile-name">{{ profile.name }}</text><text class="platform">{{ profile.platform }}</text></view></view>
+    <view v-else class="profile-header" :class="{ 'profile-loading': !profile }">
+      <view class="profile-banner" aria-hidden="true" />
+      <view v-if="profile" class="profile-content">
+        <view class="identity">
+          <view class="avatar-frame"><CreatorAvatar :blogger="profile" /></view>
+          <view class="identity-copy">
+            <text class="profile-name">{{ profile.name }}</text>
+            <text v-if="profile.platform" class="platform">{{ profile.platform }}</text>
+          </view>
+        </view>
         <text v-if="profile.bio" class="bio">{{ profile.bio }}</text>
-        <view v-if="cities.length" class="city-list"><up-tag v-for="city in cities" :key="city" :text="city" size="mini" shape="circle" bg-color="#F5E8E9" border-color="#F5E8E9" color="#73151D" /></view>
-        <AppButton class="map-link" variant="quiet" icon="map" @click="showMap">查看探店地图</AppButton>
+        <view v-if="cities.length" class="city-list" aria-label="探店城市">
+          <text v-for="city in cities" :key="city" class="city-tag">{{ city }}</text>
+        </view>
+        <button class="map-link" hover-class="map-link-pressed" @tap="showMap">
+          <view class="map-icon" aria-hidden="true"><up-icon name="map" color="#73151D" size="20" /></view>
+          <text>查看探店地图</text>
+          <view class="map-arrow" aria-hidden="true"><up-icon name="arrow-right" color="#73151D" size="14" /></view>
+        </button>
       </view>
+      <view v-else class="profile-content" aria-label="正在加载博主资料">
+        <view class="identity" aria-hidden="true">
+          <view class="avatar-frame"><view class="avatar-placeholder skeleton" /></view>
+          <view class="identity-copy">
+            <view class="name-placeholder skeleton" />
+            <view class="platform-placeholder skeleton" />
+          </view>
+        </view>
+        <view class="map-placeholder skeleton" aria-hidden="true" />
+      </view>
+    </view>
+    <template v-if="profile">
       <view class="video-list"><text class="section-title">探店视频</text><view class="video-grid"><VideoCard v-for="video in videos" :key="video.id" :video="video"/></view>
         <up-empty v-if="!videos.length" mode="list" text="暂无已发布视频" icon-size="45" />
         <up-loadmore v-else-if="cursor !== null" :status="busy ? 'loading' : 'loadmore'" :loadmore-text="error || '查看更多'" @loadmore="load" />
@@ -67,14 +91,31 @@ onReachBottom(() => { void load() })
 
 <style scoped>
 .profile-page { padding: 23rpx; }
-.profile-header { padding: 29rpx; border-radius: 25rpx; background: #5A1219; color: #fff; }
-.identity { display: flex; align-items: center; gap: 19rpx; }
-.identity :deep(.avatar) { width: 109rpx; height: 109rpx; border: 3rpx solid #F0D9DC; }
-.profile-name { display: block; font-size: 42rpx; font-weight: 810; }
-.platform, .bio { display: block; margin-top: 8rpx; color: #F0D9DC; font-size: 26rpx; }
-.bio { margin-top: 16rpx; line-height: 1.5; }
-.city-list { display: flex; flex-wrap: wrap; gap: 9rpx; margin-top: 15rpx; }
-.map-link { display: block; margin-top: 22rpx; }
+.profile-header { overflow: hidden; border: 1px solid #ebdad5; border-radius: 30rpx; background: var(--surface); box-shadow: 0 10rpx 26rpx rgba(83, 34, 30, .08); }
+.profile-banner { position: relative; height: 112rpx; overflow: hidden; background: linear-gradient(112deg, #531218 4%, #73151D 55%, #a04343 100%); }
+.profile-banner::after { content: ''; position: absolute; width: 350rpx; height: 350rpx; right: -26rpx; top: -158rpx; border: 1px solid rgba(255, 226, 209, .22); border-radius: 50%; box-shadow: 0 0 0 25rpx rgba(255, 226, 209, .09), 0 0 0 51rpx rgba(255, 226, 209, .06); }
+.profile-content { position: relative; padding: 0 26rpx 25rpx; }
+.identity { display: flex; align-items: flex-start; gap: 21rpx; }
+.avatar-frame { flex: none; margin-top: -49rpx; padding: 5rpx; border-radius: 50%; background: var(--surface); box-shadow: 0 5rpx 14rpx rgba(71, 27, 27, .19); }
+.avatar-frame :deep(.avatar), .avatar-placeholder { width: 112rpx; height: 112rpx; border-radius: 50%; font-size: 45rpx; }
+.identity-copy { flex: 1; min-width: 0; padding-top: 13rpx; }
+.profile-name { display: block; color: var(--ink); font-size: 39rpx; line-height: 1.2; font-weight: 780; overflow-wrap: anywhere; word-break: break-word; }
+.platform { display: inline-block; margin-top: 8rpx; padding: 3rpx 13rpx; border-radius: 999px; color: #79444a; background: #f7eceb; font-size: 22rpx; line-height: 1.45; }
+.bio { display: block; margin-top: 19rpx; color: #574e4a; font-size: 26rpx; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }
+.city-list { display: flex; flex-wrap: wrap; gap: 8rpx; margin-top: 17rpx; }
+.city-tag { padding: 4rpx 14rpx; border: 1px solid #eee5db; border-radius: 999px; background: #fbf6ef; color: #705947; font-size: 22rpx; line-height: 1.4; }
+.map-link { display: flex; align-items: center; gap: 14rpx; width: 100%; min-height: 44px; margin-top: 21rpx; padding: 10rpx 16rpx; border: 1px solid #efdbdb; border-radius: 17rpx; background: #f9efed; color: var(--brand); text-align: left; font-size: 27rpx; line-height: 1.3; font-weight: 700; }
+.map-link-pressed { background: #f0dcdb; }
+.map-icon { display: flex; flex: none; align-items: center; justify-content: center; width: 56rpx; height: 56rpx; border-radius: 50%; background: var(--surface); }
+.map-arrow { margin-left: auto; }
+.profile-loading .profile-banner { background: var(--brand-soft); }
+.profile-loading .profile-banner::after { display: none; }
+.profile-loading .avatar-frame { box-shadow: none; }
+.name-placeholder, .platform-placeholder { border-radius: 999px; }
+.name-placeholder { width: 57%; height: 34rpx; margin-top: 5rpx; }
+.platform-placeholder { width: 29%; height: 22rpx; margin-top: 10rpx; }
+.map-placeholder { height: 44px; margin-top: 23rpx; border-radius: 17rpx; }
+.profile-retry { display: block; margin-top: 22rpx; }
 .video-list { margin-top: 27rpx; }
 .video-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13rpx; }
 </style>

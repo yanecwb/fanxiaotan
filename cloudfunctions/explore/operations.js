@@ -3,7 +3,7 @@ const { fail, text, required, oneOf, number, url, imageLink, day, chinaDate, pag
 const { isExternalImage, mapCoverKey } = require('./media')
 const { poi } = require('./tencent-location')
 const bili = require('./bilibili')
-const { byId, readyBlogger, readyShop, related } = require('./public-catalog')
+const { byId, readyBlogger, readyShop, related, shopGraph } = require('./public-catalog')
 
 const statuses = {
   shops: contentStates, bloggers: ['active', 'archived'], videos: contentStates,
@@ -102,12 +102,24 @@ async function writeShop(tx, { shop, before, after, claimId, oldClaimId }, { ope
 }
 
 async function saveShop(input, context) {
+  const requestId = text(input.inclusionRequestId, 100, '收录申请编号')
+  if (requestId && input.id) fail('请从收录申请中关联已有门店')
   const staged = await prepareShop(input, context)
   await context.repo.transaction(async (tx) => {
+    const task = requestId ? await openShopRequest(tx, requestId) : null
+    if (task?.shopId) fail('这条申请已有门店，请返回申请核对', 'CONFLICT')
     await checkShop(tx, staged)
     await writeShop(tx, staged, context)
+    if (task) await tx.put('tasks', { ...task, shopId: staged.shop.id, status: 'working', updatedAt: context.now })
   })
   return { id: staged.shop.id }
+}
+
+async function openShopRequest(repo, id) {
+  const task = mustFind(await repo.get('tasks', id), '收录申请')
+  if (task.kind !== 'request') fail('这条记录不是收录申请')
+  if (task.status === 'done') fail('这条申请已经处理', 'CONFLICT')
+  return task
 }
 
 function mainPlatform(value, previous) {
@@ -403,11 +415,32 @@ async function importOffers(input, { repo, operator, now }) {
 
 async function reviewTask(input, { repo, operator, now }) {
   const status = oneOf(input.status, ['working', 'done'], '处理状态')
-  const resolution = status === 'done' ? required(input.resolution, 500, '处理说明') : text(input.resolution, 500, '处理说明')
+  const selectedShopId = text(input.shopId, 80, '门店编号')
+  let approvedShop
+  if (status === 'done' && input.outcome === 'accepted') {
+    const shop = mustFind(await repo.get('shops', required(selectedShopId, 80, '门店编号')), '门店')
+    if (!(await shopGraph(repo, [shop])).shops.length) fail('请为门店关联已发布的探店视频，并确认门店可公开查看')
+    approvedShop = shop
+  }
   await repo.transaction(async (tx) => {
     const task = mustFind(await tx.get('tasks', input.id), '待办')
     if (task.status === 'done') fail('这条待办已经处理', 'CONFLICT')
-    if (status === 'done' && task.shopId && input.shopUpdate) {
+    if (input.updatedAt !== undefined) revision(task, input)
+    if (task.kind === 'request' && (input.publicReply !== undefined || input.outcome !== undefined || selectedShopId)) {
+      const outcome = status === 'done' ? oneOf(input.outcome, ['accepted', 'declined'], '收录结果') : undefined
+      const publicReply = status === 'done' ? required(input.publicReply, 500, '给申请人的回复') : text(input.publicReply, 500, '给申请人的回复')
+      if (selectedShopId) {
+        const shop = mustFind(await tx.get('shops', selectedShopId), '门店')
+        if (approvedShop && shop.updatedAt !== approvedShop.updatedAt) fail('门店已有修改，请重试', 'CONFLICT')
+      }
+      await tx.put('tasks', { ...task, shopId: selectedShopId || task.shopId, status, outcome, publicReply,
+        reviewedAt: now, reviewedBy: operator, updatedAt: now })
+      await audit(tx, 'task.review', task.id, operator, now, outcome || status)
+      return
+    }
+    if (input.outcome !== undefined || selectedShopId) fail('请在收录申请中设置收录结果')
+    const resolution = status === 'done' ? required(input.resolution, 500, '处理说明') : text(input.resolution, 500, '处理说明')
+    if (status === 'done' && task.kind === 'feedback' && task.shopId && input.shopUpdate) {
       const existing = mustFind(await tx.get('shops', task.shopId), '门店')
       const patch = input.shopUpdate
       revision(existing, patch)

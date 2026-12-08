@@ -417,7 +417,17 @@ onLoad((query) => {
   entryId = query?.id || ''
   submitId = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2)
   if (entryId) { wx.setNavigationBarTitle({ title: '编辑探店' }); void load() }
+  else if (query?.shopId) void loadRequestedShop(query.shopId)
 })
+
+async function loadRequestedShop(id: string) {
+  loading.value = true
+  try {
+    const shop = await api<ShopRecord>('adminRecord', { section: 'shops', id })
+    linkShop({ ...shop, hasCover: Boolean(shop.coverImageId) }, shop)
+  } catch (failure) { error.value = errorMessage(failure) }
+  finally { loading.value = false }
+}
 </script>
 
 <template>

@@ -2,6 +2,7 @@ const collections = Object.freeze({
   shops: 'shops', images: 'shop_images', bloggers: 'bloggers', videos: 'videos', links: 'video_shops',
   comments: 'comments', offers: 'group_buy_offers', tasks: 'operation_tasks', logs: 'audit_logs',
   operators: 'operators', settings: 'settings', uploads: 'media_uploads', profiles: 'user_profiles',
+  favorites: 'shop_favorites',
 })
 
 const indexes = {
@@ -19,6 +20,7 @@ const indexes = {
     { name: 'actor_created', keys: { actor: 1, createdAt: -1 } },
   ],
   offers: [{ name: 'shop_status', keys: { shopId: 1, status: 1 } }],
+  favorites: [{ name: 'actor_created', keys: { actor: 1, createdAt: -1, _id: 1 } }],
   tasks: [
     { name: 'status_created', keys: { status: 1, createdAt: -1 } },
     { name: 'actor_created', keys: { actor: 1, createdAt: -1 } },

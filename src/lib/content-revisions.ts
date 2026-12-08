@@ -1,11 +1,13 @@
 import type { Section } from './operations'
 
-const revisions: Partial<Record<Section, number>> = {}
+type ContentSection = Section | 'favorites'
 
-export function sectionRevision(section: Section) {
+const revisions: Partial<Record<ContentSection, number>> = {}
+
+export function sectionRevision(section: ContentSection) {
   return revisions[section] ?? 0
 }
 
-export function markSectionsChanged(...sections: Section[]) {
+export function markSectionsChanged(...sections: ContentSection[]) {
   for (const section of sections) revisions[section] = sectionRevision(section) + 1
 }

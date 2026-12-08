@@ -169,11 +169,15 @@ async function getShopDetail(input, context) {
   const row = await repo.get('shops', input.id)
   const graph = await shopGraph(repo, row ? [row] : [])
   const shop = mustFind(graph.shops[0], '门店')
-  const [images, offers, settings, comments] = await Promise.all([
+  const [images, offers, settings, comments, favorite] = await Promise.all([
     repo.list('images', { match: { shopId: shop.id } }, { limit: 9, sort: ordered }),
     repo.list('offers', { match: { shopId: shop.id, status: 'active' } }),
     repo.get('settings', 'app'),
     input.includeComments === true ? approvedComments(repo, shop.id, page({})).catch(() => undefined) : undefined,
+    input.includeFavorite === true && context.actor
+      ? repo.get('favorites', idFor(idFor(context.actor), shop.id)).then(Boolean).catch((error) => {
+        console.error('读取门店收藏状态失败', { code: error.code || error.errCode })
+      }) : undefined,
   ])
   const videos = graph.videosFor(shop.id).slice(0, 20)
   const activeOffers = settings?.meituan ? offers.filter((offer) => validOffer(offer, now)) : []
@@ -187,6 +191,7 @@ async function getShopDetail(input, context) {
     ...publicShop(shop, (cover && urls[cover.fileId]) || album[0]), phone: shop.phone, hours: shop.hours,
     verifyTime: shop.verifyTime, rating: shop.rating, images: album,
     ...(comments ? { comments } : {}),
+    ...(typeof favorite === 'boolean' ? { favorite } : {}),
     videos: videos.map((video) => publicVideo(video, urls, publicBlogger(graph.bloggers.get(video.bloggerId), urls))),
     offers: activeOffers.map(({ photoUploadId, photoFileId, ...offer }) => ({
       ...offer,
@@ -250,27 +255,74 @@ async function listComments(input, { repo }) {
 async function listMyActivity(input, context) {
   const { repo, actor } = context
   if (!actor) fail('无法识别微信账号，请重新打开小程序', 'UNAUTHORIZED')
-  const isFeedback = oneOf(input.kind, ['comments', 'feedback'], '记录类型') === 'feedback'
+  const kind = oneOf(input.kind, ['comments', 'feedback', 'request'], '记录类型')
   const { offset, limit } = page(input)
-  const match = { actor: idFor(actor), ...(isFeedback ? { kind: 'feedback' } : {}) }
-  const records = await repo.list(isFeedback ? 'tasks' : 'comments', { match }, { offset, limit: limit + 1, sort: recent })
+  const match = { actor: idFor(actor), ...(kind === 'comments' ? {} : { kind }) }
+  const records = await repo.list(kind === 'comments' ? 'comments' : 'tasks', { match }, { offset, limit: limit + 1, sort: recent })
   const items = records.slice(0, limit)
-  const branches = await related(repo, 'shops', '_id', items.map(({ shopId }) => shopId), { match: available })
+  const accepted = (item) => item.status === 'done' && item.outcome === 'accepted'
+  const linkedItems = kind === 'request' ? items.filter(accepted) : items
+  const branches = await related(repo, 'shops', '_id', linkedItems.map(({ shopId }) => shopId), { match: available })
   const { shops } = await shopGraph(repo, branches)
   const { photo } = await coverUrls(context, shops)
   const shopsById = byId(shops.map((shop) => ({ id: shop.id, name: shop.name, photo: photo(shop) })))
 
   return {
-    rows: items.map((item) => ({
-      id: item.id,
-      status: item.status,
-      createdAt: item.createdAt,
-      shop: shopsById.get(item.shopId) || { name: item.name || '门店暂不可查看', photo: '' },
-      ...(isFeedback ? {
-        kind: 'feedback', type: item.type, note: item.note || '',
-        resolution: item.status === 'done' ? item.resolution || '' : '',
-      } : { kind: 'comments', body: item.body }),
-    })),
+    rows: items.map((item) => {
+      const base = { id: item.id, kind, status: item.status, createdAt: item.createdAt }
+      const shop = shopsById.get(item.shopId)
+      const done = item.status === 'done'
+      if (kind === 'request') return {
+        ...base, name: item.name, city: item.city, source: item.source,
+        ...(done ? { outcome: item.outcome, reply: item.publicReply || '', reviewedAt: item.reviewedAt } : {}),
+        ...(shop && accepted(item) ? { shop } : {}),
+      }
+      return {
+        ...base, shop: shop || { name: item.name || '门店暂不可查看', photo: '' },
+        ...(kind === 'feedback' ? { type: item.type, note: item.note || '', resolution: done ? item.resolution || '' : '' }
+          : { body: item.body }),
+      }
+    }),
+    next: records.length > limit && offset + limit <= 10000 ? offset + limit : null,
+  }
+}
+
+function favoriteOwner(actor) {
+  if (!actor) fail('无法识别微信账号，请重新打开小程序', 'UNAUTHORIZED')
+  return idFor(actor)
+}
+
+async function setShopFavorite(input, { repo, actor, now }) {
+  const owner = favoriteOwner(actor)
+  const shopId = required(input.shopId, 80, '门店编号')
+  const { favorite } = input
+  if (typeof favorite !== 'boolean') fail('收藏状态无效')
+  const id = idFor(owner, shopId)
+  const shop = favorite ? await publicBranch(repo, shopId) : undefined
+  await repo.transaction(async (tx) => {
+    const current = await tx.get('favorites', id)
+    if (shop && !current) await tx.put('favorites', { id, actor: owner, shopId, name: shop.name, createdAt: now })
+    if (!favorite && current) await tx.remove('favorites', id)
+  })
+  return { favorite }
+}
+
+async function listShopFavorites(input, context) {
+  const { repo, actor } = context
+  const owner = favoriteOwner(actor)
+  const { offset, limit } = page(input)
+  const records = await repo.list('favorites', { match: { actor: owner } }, { offset, limit: limit + 1, sort: recent })
+  const favorites = records.slice(0, limit)
+  const branches = await related(repo, 'shops', '_id', favorites.map(({ shopId }) => shopId), { match: available })
+  const { shops } = await shopGraph(repo, branches)
+  const { photo } = await coverUrls(context, shops)
+  const shopsById = byId(shops)
+  return {
+    rows: favorites.map(({ shopId, name, createdAt }) => {
+      const shop = shopsById.get(shopId)
+      return shop ? { id: shopId, name: shop.name, address: shop.address, photo: photo(shop), createdAt, available: true }
+        : { id: shopId, name, address: '', photo: '', createdAt, available: false }
+    }),
     next: records.length > limit && offset + limit <= 10000 ? offset + limit : null,
   }
 }
@@ -306,6 +358,7 @@ async function submit(action, input, { repo, actor, now }) {
 
 const catalog = {
   getMap, listBloggers, search, recommendations, getShopDetail, getBlogger, getVideo, listComments, listMyActivity,
+  setShopFavorite, listShopFavorites,
   locateCity: (input, { poiKey }) => geocode(input, poiKey),
   getCityOutline: (input, { poiKey }) => districtOutline(input, poiKey),
   submitComment: (input, context) => submit('submitComment', input, context),

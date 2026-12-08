@@ -4,8 +4,8 @@ import { onPullDownRefresh, onShow } from '@dcloudio/uni-app'
 import AppButton from '../../components/AppButton.vue'
 import AppSearch from '../../components/AppSearch.vue'
 import VideoCover from '../../components/VideoCover.vue'
-import type { FeedbackType, PageResult, VerifyStatus } from '../../../shared/domain'
-import { feedbackLabels, verificationLabels } from '../../../shared/domain'
+import type { FeedbackType, PageResult, ShopRequestOutcome, VerifyStatus } from '../../../shared/domain'
+import { feedbackLabels, shopRequestOutcomes, verificationLabels } from '../../../shared/domain'
 import { api, errorMessage } from '../../lib/api'
 import { sectionRevision } from '../../lib/content-revisions'
 import { retainSignedImageUrl } from '../../lib/image-source'
@@ -14,6 +14,7 @@ import { commentStates, sections, taskStates, type Section } from '../../lib/ope
 interface Row {
   id: string; name?: string; title?: string; city?: string; address?: string; status: string; verifyStatus?: VerifyStatus
   platform?: string; body?: string; summary?: string; kind?: string; type?: FeedbackType; price?: number
+  outcome?: ShopRequestOutcome
   thumbnail?: string; thumbnailFileId?: string
 }
 interface ListState {
@@ -105,12 +106,14 @@ function open(id = '', batch = false) {
 }
 function description(row: Row) {
   if (section.value === 'shops') return [row.city, row.address].filter(Boolean).join(' · ')
-  if (section.value === 'tasks') return row.type ? feedbackLabels[row.type] : '收录申请'
+  if (section.value === 'tasks') return row.kind === 'request' ? ['收录申请', row.city].filter(Boolean).join(' · ')
+    : feedbackLabels[row.type ?? 'other']
   if (section.value === 'offers') return '¥' + row.price
   return row.body || row.summary || row.platform || ''
 }
 function statusLabel(row: Row) {
   if (section.value === 'shops' && row.status === 'published' && row.verifyStatus) return verificationLabels[row.verifyStatus]
+  if (section.value === 'tasks' && row.kind === 'request' && row.status === 'done' && row.outcome) return shopRequestOutcomes[row.outcome]
   const common: Record<string, string> = { draft: '草稿', published: '已发布', archived: '已下架', active: '可用', paused: '停用' }
   return filters.value.find(({ key }) => key === row.status)?.label || common[row.status] || ''
 }

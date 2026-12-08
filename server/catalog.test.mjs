@@ -558,6 +558,70 @@ test('个人记录只返回本人的评论和反馈，处理完成后显示结�
   assert.deepEqual(previous.shop, { name: shopFields.name, photo: '' })
 })
 
+test('收录申请关联门店后继续处理中，公开门店核验通过后才展示结果和门店入口', async () => {
+  const context = fixture()
+  const { author } = await published(context)
+  const requestInput = { requestId: 'new-shop', name: '河边包子铺', city: '成都', source: '食记' }
+  const { id } = await catalog.submitShopRequest(requestInput, context)
+  assert.equal((await catalog.submitShopRequest(requestInput, context)).id, id)
+  const sources = (owner = context) => catalog.listMyActivity({ kind: 'request', actor: context.actor }, owner)
+  assert.deepEqual((await sources()).rows, [{ id, kind: 'request', status: 'pending', createdAt: context.now,
+    name: requestInput.name, city: requestInput.city, source: requestInput.source }])
+  assert.deepEqual((await sources({ ...context, actor: 'another-visitor' })).rows, [])
+  await assert.rejects(sources({ ...context, actor: '' }), { code: 'UNAUTHORIZED' })
+
+  const working = { ...context, now: '2026-11-24T02:00:00.000Z' }
+  await operations.adminReviewTask({ id, status: 'working', publicReply: '录入准备中', updatedAt: context.now }, working)
+  const shopInput = { ...shopFields, name: requestInput.name, inclusionRequestId: id, photos: [] }
+  await assert.rejects(operations.adminSaveShop(shopInput, working), /至少一张图片/)
+  assert.equal((await context.repo.get('tasks', id)).shopId, undefined)
+  const { id: shopId } = await operations.adminSaveShop({ ...shopInput, photos: [photo('request-shop')] }, working)
+  assert.equal((await context.repo.get('tasks', id)).shopId, shopId)
+  assert.equal(await context.repo.total('shops'), 3)
+  await assert.rejects(operations.adminSaveShop({ ...shopInput, photos: [photo('duplicate')] }, working), { code: 'CONFLICT' })
+  assert.equal(await context.repo.total('shops'), 3)
+  const [progress] = (await sources()).rows
+  assert.equal(progress.status, 'working')
+  assert.equal(progress.shop, undefined)
+  assert.equal(progress.reply, undefined)
+  await assert.rejects(operations.adminReviewTask({ id, status: 'done', outcome: 'accepted', shopId, publicReply: '已收录' }, working), /已发布的探店视频/)
+
+  await operations.adminSaveVideo({ title: '早饭探店', platform: 'B站', bloggerId: author.id, shopIds: [shopId],
+    sourceUrl: 'https://example.com/baozi', coverUploadId: 'video-baozi', status: 'published' }, working)
+  const decision = { id, status: 'done', outcome: 'accepted', shopId, publicReply: '已核对并收录这家门店' }
+  await assert.rejects(operations.adminReviewTask({ ...decision, updatedAt: context.now }, working), { code: 'CONFLICT' })
+  await operations.adminReviewTask({ ...decision, updatedAt: working.now }, working)
+  const [done] = (await sources()).rows
+  assert.equal(done.outcome, 'accepted')
+  assert.equal(done.reply, decision.publicReply)
+  assert.equal(done.reviewedAt, working.now)
+  assert.deepEqual(done.shop, { id: shopId, name: requestInput.name, photo: 'https://images.example/thumb-request-shop' })
+  await assert.rejects(operations.adminReviewTask(decision, working), { code: 'CONFLICT' })
+  const shop = await context.repo.get('shops', shopId)
+  await context.repo.put('shops', { ...shop, status: 'archived' })
+  assert.equal((await sources()).rows[0].shop, undefined)
+})
+
+test('未收录的申请公开给申请人的回复，历史内部说明仍仅供运营查看', async () => {
+  const context = fixture()
+  const base = { name: '巷口糖水', city: '成都', source: '本地食记' }
+  const current = await catalog.submitShopRequest({ ...base, requestId: 'decline' }, context)
+  const legacy = await catalog.submitShopRequest({ ...base, requestId: 'legacy' }, context)
+  const decision = { id: current.id, status: 'done', outcome: 'declined' }
+  await assert.rejects(operations.adminReviewTask({ ...decision, publicReply: '' }, context), /请填写给申请人的回复/)
+  await operations.adminReviewTask({ ...decision, publicReply: '来源未包含该门店，请补充资料后再次申请' }, context)
+  await operations.adminReviewTask({ id: legacy.id, status: 'done', resolution: '历史内部处理说明' }, context)
+  const { rows } = await catalog.listMyActivity({ kind: 'request' }, context)
+  const declined = rows.find(({ id }) => id === current.id)
+  const historical = rows.find(({ id }) => id === legacy.id)
+  assert.equal(declined.outcome, 'declined')
+  assert.match(declined.reply, /补充资料/)
+  assert.equal(declined.shop, undefined)
+  assert.equal(historical.status, 'done')
+  assert.equal(historical.reply, '')
+  assert.equal(JSON.stringify(rows).includes('历史内部处理说明'), false)
+})
+
 test('个人评论按提交时间倒序分页，每条记录只出现一次', async () => {
   const context = fixture()
   const { first } = await published(context)
@@ -574,6 +638,44 @@ test('个人评论按提交时间倒序分页，每条记录只出现一次', as
   const lastPage = await catalog.listMyActivity({ kind: 'comments', cursor: firstPage.next }, context)
   assert.deepEqual(lastPage.rows.map((row) => row.id), [id])
   assert.equal(lastPage.next, null)
+})
+
+test('门店收藏按账号隔离，重复保存不产生新记录，下架门店仍可取消收藏', async () => {
+  const context = fixture()
+  const { first, second } = await published(context)
+  const other = { ...context, actor: 'another-visitor' }
+  const save = (shopId, favorite = true, owner = context) => catalog.setShopFavorite({ shopId, favorite }, owner)
+  const list = (owner = context) => catalog.listShopFavorites({ actor: 'visitor' }, owner)
+  const details = (owner) => catalog.getShopDetail({ id: first.id, includeFavorite: true }, owner)
+
+  assert.equal((await details(context)).favorite, false)
+  await save(second.id)
+  await save(first.id, true, { ...context, now: '2026-11-24T02:00:00.000Z' })
+  await save(second.id, true, { ...context, now: '2026-11-25T02:00:00.000Z' })
+  await save(second.id, true, other)
+
+  const { rows, next } = await list()
+  assert.deepEqual(rows.map(({ id }) => id), [first.id, second.id])
+  assert.equal(next, null)
+  assert.match(rows[0].photo, /thumb-cover$/)
+  assert.equal(rows[0].address, shopFields.address)
+  assert.equal((await details(context)).favorite, true)
+  assert.equal((await details(other)).favorite, false)
+  assert.deepEqual((await list(other)).rows.map(({ id }) => id), [second.id])
+  await assert.rejects(list({ ...context, actor: '' }), { code: 'UNAUTHORIZED' })
+  await assert.rejects(save(first.id, 'false'), { code: 'INVALID_INPUT' })
+
+  const shop = await context.repo.get('shops', second.id)
+  await context.repo.put('shops', { ...shop, status: 'archived' })
+  const [unavailable] = (await list(other)).rows
+  assert.equal(unavailable.available, false)
+  assert.equal(unavailable.photo, '')
+  assert.equal(unavailable.address, '')
+  await assert.rejects(save(second.id), { code: 'NOT_FOUND' })
+  await save(second.id, false, other)
+  await save(second.id, false, other)
+  assert.equal((await list(other)).rows.length, 0)
+  assert.equal((await list()).rows.length, 2)
 })
 
 test('套餐图片可选，支持上传、外链和移除，并随门店详情返回', async () => {

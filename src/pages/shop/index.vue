@@ -24,8 +24,8 @@ const toolbarStyle = {
   paddingRight: (capsule.left > 0 ? windowWidth - capsule.left + 8 : 110) + 'px',
 }
 const toolbarHeight = (capsule.height || 32) + 'px'
-const favoritesKey = 'fanxao-shop-favorites'
-const favorite = ref(false)
+const favorite = ref<boolean>()
+const favoriteSaving = ref(false)
 const pageError = ref('')
 const showSkeleton = computed(() => !shop.value && !pageError.value)
 const comments = ref<Comment[]>([])
@@ -42,28 +42,28 @@ const detailLoading = ref(false)
 let detailLoadedAt = 0
 let loadedDetailRevision = 0
 let requestedCommentsRevision = sectionRevision('comments')
+let loadedFavoriteRevision = sectionRevision('favorites')
 
 function detailRevision() {
   return sectionRevision('shops') + sectionRevision('videos') + sectionRevision('bloggers') + sectionRevision('offers')
 }
 
-function readFavorites(): string[] {
-  const stored: unknown = wx.getStorageSync(favoritesKey)
-  return Array.isArray(stored) ? stored.filter((id): id is string => typeof id === 'string') : []
-}
-
-function toggleFavorite() {
-  if (!shop.value) return
-  wx.showToast({ title: '请期待', icon: 'none' }) 
-  return
+async function toggleFavorite() {
+  if (!shop.value || favoriteSaving.value) return
+  if (favorite.value === undefined) {
+    wx.showToast({ title: '正在重新读取收藏状态', icon: 'none' })
+    void load()
+    return
+  }
+  favoriteSaving.value = true
   try {
-    const ids = new Set(readFavorites())
-    const next = !ids.delete(shopId)
-    if (next) ids.add(shopId)
-    wx.setStorageSync(favoritesKey, [...ids])
-    favorite.value = next
-    wx.showToast({ title: next ? '已收藏' : '已取消收藏', icon: 'none' })
-  } catch { wx.showToast({ title: '暂时无法保存收藏，请重试', icon: 'none' }) }
+    const result = await api<{ favorite: boolean }>('setShopFavorite', { shopId, favorite: !favorite.value })
+    favorite.value = result.favorite
+    markSectionsChanged('favorites')
+    loadedFavoriteRevision = sectionRevision('favorites')
+    wx.showToast({ title: result.favorite ? '已收藏' : '已取消收藏', icon: 'none' })
+  } catch (failure) { wx.showToast({ title: errorMessage(failure), icon: 'none' }) }
+  finally { favoriteSaving.value = false }
 }
 
 function goBack() {
@@ -80,7 +80,12 @@ async function load() {
   pageError.value = ''
   try {
     const commentsRevision = sectionRevision('comments')
-    const detail = await api<ShopDetail>('getShopDetail', { id: shopId, includeComments: firstLoad })
+    const favoritesRevision = sectionRevision('favorites')
+    const detail = await api<ShopDetail>('getShopDetail', { id: shopId, includeComments: firstLoad, includeFavorite: true })
+    if (detail.favorite !== undefined && !favoriteSaving.value && favoritesRevision === sectionRevision('favorites')) {
+      favorite.value = detail.favorite
+      loadedFavoriteRevision = favoritesRevision
+    }
     if (shop.value) {
       detail.photo = retainSignedImageUrl(detail.photo, shop.value.photo)
       const images = new Map(shop.value.images.map((url) => [url.split('?')[0], url]))
@@ -156,10 +161,9 @@ onShareAppMessage(() => ({
   ...(cover.value ? { imageUrl: cover.value } : {}),
 }))
 onShow(() => {
-  try { favorite.value = readFavorites().includes(shopId) }
-  catch { /* The page remains usable when local settings cannot be read. */ }
   if (!shop.value) return
-  if (detailRevision() !== loadedDetailRevision || Date.now() - detailLoadedAt >= imageRefreshInterval) void load()
+  if (detailRevision() !== loadedDetailRevision || Date.now() - detailLoadedAt >= imageRefreshInterval ||
+    sectionRevision('favorites') !== loadedFavoriteRevision) void load()
   if (sectionRevision('comments') !== requestedCommentsRevision) void loadComments(true)
 })
 </script>

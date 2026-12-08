@@ -28,6 +28,7 @@
 - comments、group_buy_offers、operation_tasks 和 audit_logs 分别保存评论、套餐、运营待办和变更记录。
 - operators 按微信用户 ID 的 SHA-256 保存运营授权。settings 保存平台开关、点位、视频与博主主页的查重记录以及提交记录。media_uploads 保存受运营权限保护的图片上传凭证及状态。
 - user_profiles 单独保存个人昵称、头像文件 ID 和时间。文档 ID 由云函数根据当前用户的 OpenID 计算。
+- shop_favorites 保存账号与收藏门店的关系，每个账号和门店对应一条记录。部署收藏功能时创建该集合，权限设为仅管理端可读写，并按 database.js 添加索引。
 - cloudfunctions/explore/database.js 声明集合及索引。各集合由云函数读取，根据账号和数据发布状态返回对应字段。新接口请求包含 version: 2。
 
 使用 cloudfunctions/explore 目录部署事件云函数 explore，并安装目录内依赖。通过 WECHAT_APP_ID 或上传目录内带 appid 字段的 deployment.json 绑定微信 AppID。运营授权使用云数据库里的 operators 或服务端的 WECHAT_OPERATOR_OPENIDS。图片通过微信小程序的云存储 SDK 上传。云函数根据云文件 ID 签发同一存储桶的临时读取地址，并检查上传文件的类型和大小。
