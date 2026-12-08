@@ -2,19 +2,19 @@
 import { computed, ref } from 'vue'
 import { onLoad, onShow } from '@dcloudio/uni-app'
 import type { AdminChoice, ManagedShop, PageResult, PhotoInput, Poi, PoiSearchResult, ShopRequestOutcome, Task, VisitShopChoice } from '../../../shared/domain'
-import { chinaDate, feedbackLabels, shopRequestOutcomes, verificationChecks } from '../../../shared/domain'
+import { chinaDate, feedbackLabels, shopRequestOutcomes } from '../../../shared/domain'
 import AppButton from '../../components/AppButton.vue'
 import AppSearch from '../../components/AppSearch.vue'
 import OpsField from '../../components/OpsField.vue'
+import OpsOfferForm from '../../components/OpsOfferForm.vue'
 import OpsShopForm from '../../components/OpsShopForm.vue'
 import PhotoPicker from '../../components/PhotoPicker.vue'
-import VideoCover from '../../components/VideoCover.vue'
 import VisitShopPicker from '../../components/VisitShopPicker.vue'
 import { api, errorMessage } from '../../lib/api'
 import { markSectionsChanged, sectionRevision } from '../../lib/content-revisions'
 import { sections, type Section } from '../../lib/operations'
-import { catalogFields, displayPlatform, offerTemplate, parseOfferBatch, reviewFields, shopPhotoInputs, shopPhotoSaveError } from '../../lib/operations-editor'
-import { uploadCover, uploadShopPhoto } from '../../lib/media'
+import { catalogFields, displayPlatform, offerDefaults, offerTemplate, parseOfferBatch, shopDealChanges, shopDealsDraft, shopPhotoInputs, shopPhotoSaveError } from '../../lib/operations-editor'
+import { uploadCover } from '../../lib/media'
 
 const section = ref<Section>('shops')
 const id = ref('')
@@ -23,15 +23,14 @@ const batch = ref(false)
 const form = ref<Record<string, unknown>>({})
 const loaded = ref(false)
 const shops = ref<AdminChoice[]>([])
-const bloggers = ref<AdminChoice[]>([])
 const task = ref<Task>()
-const relatedShop = ref<ManagedShop>()
+const relatedShop = ref<ManagedShop & { photos?: PhotoInput[] }>()
 const requestShop = ref<Pick<VisitShopChoice, 'id' | 'name' | 'address' | 'city'>>()
 const showRequestShopSearch = ref(false)
 const requestReply = ref('')
 let taskRevision = -1
 const photos = ref<PhotoInput[]>([])
-const shopIds = ref<string[]>([])
+const deals = ref(shopDealsDraft())
 const offerShop = ref<VisitShopChoice>()
 const showOfferShopSearch = ref(true)
 const preview = ref('')
@@ -49,24 +48,20 @@ const poiMessage = ref('')
 const looking = ref(false)
 let poiRequest = 0
 const applyReview = ref(false)
-const closeShop = ref(false)
 const resolution = ref('')
 const batchInput = ref('')
 const action = computed(() => sections.find(({ key }) => key === section.value)!)
-const editorFields = computed(() => catalogFields(section.value, bloggers.value))
-const selectedChecks = computed(() => verificationChecks.flatMap((_, index) => checks.value[index] ? [String(index)] : []))
+const editorFields = computed(() => catalogFields(section.value))
 const formLabel = { fontWeight: '650', color: '#202b24' }
 const parsedOffers = computed(() => parseOfferBatch(batchInput.value, shops.value))
+const showShopReview = computed(() => applyReview.value && task.value?.kind === 'feedback' && task.value.status !== 'done' && Boolean(relatedShop.value))
+const showShopEditor = computed(() => section.value === 'shops' || showShopReview.value)
 const hasMapPoint = computed(() => Boolean(form.value.name && form.value.address && Number.isFinite(form.value.lat) && Number.isFinite(form.value.lng)))
-const imageField = computed(() => section.value === 'bloggers' ? 'avatar' : section.value === 'offers' ? 'photo' : 'cover')
-const currentImageLink = computed(() => String(form.value[imageField.value + 'Link'] || ''))
-const hasOfferPhoto = computed(() => Boolean(form.value.photoUploadId || form.value.photoLink))
-
-async function options(type: 'shops' | 'bloggers') {
+async function shopOptions() {
   let cursor: number | null = 0
   const rows: AdminChoice[] = []
   while (cursor !== null) {
-    const result: PageResult<AdminChoice> = await api('adminOptions', { type, cursor })
+    const result: PageResult<AdminChoice> = await api('adminOptions', { type: 'shops', cursor })
     rows.push(...result.rows)
     cursor = result.next
   }
@@ -77,22 +72,22 @@ async function load(preserveRequestReply = false) {
   const revision = sectionRevision('tasks')
   error.value = ''
   try {
-    const [existing, request, shopOptions, bloggerOptions] = await Promise.all([
-      id.value ? api<Record<string, unknown>>('adminRecord', { section: section.value, id: id.value }) : undefined,
+    const [existing, request, shopsForImport] = await Promise.all([
+      id.value ? api<Record<string, unknown>>('adminRecord', { section: section.value, id: id.value, includeOffers: section.value === 'shops' }) : undefined,
       requestId.value ? api<Task>('adminRecord', { section: 'tasks', id: requestId.value }) : undefined,
-      section.value === 'videos' || batch.value ? options('shops') : [],
-      section.value === 'videos' ? options('bloggers') : [],
+      batch.value ? shopOptions() : [],
     ])
     const defaults: Partial<Record<Section, object>> = {
       shops: { name: request?.name, city: request?.city, status: 'published', verifyStatus: 'pending' },
-      bloggers: { status: 'active' }, videos: { status: 'draft' },
-      offers: { appId: 'wx2c348cf579062e56', status: 'active' },
+      bloggers: { status: 'active' },
+      offers: offerDefaults,
     }
-    shops.value = shopOptions
-    bloggers.value = bloggerOptions
+    shops.value = shopsForImport
     task.value = section.value === 'tasks' ? existing as unknown as Task : undefined
     relatedShop.value = task.value?.shopId
-      ? await api<ManagedShop>('adminRecord', { section: 'shops', id: task.value.shopId }).catch((failure) => {
+      ? await api<NonNullable<typeof relatedShop.value>>('adminRecord', {
+        section: 'shops', id: task.value.shopId, includeOffers: task.value.kind === 'feedback' && task.value.status !== 'done',
+      }).catch((failure) => {
         if (task.value?.kind !== 'request' || errorMessage(failure) !== '记录已下架或不存在') throw failure
         return undefined
       }) : undefined
@@ -100,23 +95,24 @@ async function load(preserveRequestReply = false) {
       requestShop.value = relatedShop.value
       if (!preserveRequestReply || task.value.status === 'done') requestReply.value = task.value.publicReply || ''
     }
-    form.value = section.value === 'tasks' ? { ...relatedShop.value } : { ...defaults[section.value], ...existing }
+    const { offers, platformShop, photos: existingPhotos, ...record } = (section.value === 'tasks' ? relatedShop.value : existing) || {}
+    form.value = { ...defaults[section.value], ...record }
     if (section.value === 'offers') {
       offerShop.value = existing?.shop as VisitShopChoice | undefined
       showOfferShopSearch.value = !offerShop.value
     }
     if (section.value === 'bloggers' && form.value.platform) form.value.platform = displayPlatform(form.value.platform)
-    if (section.value === 'shops') {
+    if (section.value === 'shops' || task.value?.kind === 'feedback') {
+      deals.value = shopDealsDraft({ offers, platformShop } as Pick<ManagedShop, 'offers' | 'platformShop'>)
       poiKeyword.value = String(form.value.name || '')
       poiCity.value = String(form.value.city || '')
       showPoiSearch.value = !hasMapPoint.value
     }
-    photos.value = Array.isArray(existing?.photos) ? existing.photos : []
-    shopIds.value = Array.isArray(existing?.shopIds) ? existing.shopIds : []
-    preview.value = String(existing?.photo || existing?.coverUrl || existing?.avatar || '')
+    photos.value = Array.isArray(existingPhotos) ? existingPhotos : []
+    preview.value = String(existing?.avatar || '')
     const savedChecks = form.value.checks
     checks.value = Array.from({ length: 4 }, (_, index) => Array.isArray(savedChecks) && savedChecks[index] === true)
-    applyReview.value = task.value?.kind === 'feedback' && Boolean(relatedShop.value)
+    applyReview.value = false
     resolution.value = task.value?.resolution || ''
     const title = batch.value ? '批量导入套餐' : section.value === 'tasks' ? '处理待办' : id.value ? `编辑${action.value.label}` : action.value.create
     uni.setNavigationBarTitle({ title })
@@ -134,17 +130,12 @@ function setField(name: string, value: string | boolean | number) {
   form.value[name] = value
 }
 
-function setChecks(values: string[]) {
-  checks.value = verificationChecks.map((_, index) => values.includes(String(index)))
-}
-
 function selectOfferShop(shop: VisitShopChoice) {
   offerShop.value = shop
   form.value.shopId = shop.id
   showOfferShopSearch.value = false
 }
 
-function changeSuspect(enabled: boolean) { form.value.verifyStatus = enabled ? 'suspect' : 'pending' }
 function chooseShopCity(event: { detail: { value: string[]; code?: string[] } }) {
   form.value.city = event.detail.value[1] || event.detail.value[0]
   const code = event.detail.code?.[1] || event.detail.code?.[0]
@@ -155,24 +146,17 @@ async function upload(paths: string[]) {
   uploading.value = true
   error.value = ''
   try {
-    if (section.value === 'shops') {
-      for (const path of paths) photos.value.push(await uploadShopPhoto(path))
-    } else {
-      const kind = section.value === 'bloggers' ? 'avatar' : section.value === 'offers' ? 'offer' : 'video'
-      const result = await uploadCover(paths[0], kind)
-      setImage(result.url, result.id, result.fileId)
-    }
+    const result = await uploadCover(paths[0], 'avatar')
+    setImage(result.url, result.id)
   } catch (failure) {
     const message = errorMessage(failure)
     if (!String((failure as { errMsg?: string })?.errMsg || message).includes('cancel')) error.value = message
   } finally { uploading.value = false }
 }
 
-function setImage(url: string, uploadId = '', fileId = '') {
-  const field = imageField.value
-  form.value[field + 'UploadId'] = uploadId
-  form.value[field + 'Link'] = uploadId ? '' : url
-  if (field === 'photo') form.value.photoFileId = fileId
+function setImage(url: string, uploadId = '') {
+  form.value.avatarUploadId = uploadId
+  form.value.avatarLink = uploadId ? '' : url
   preview.value = url
   error.value = ''
 }
@@ -270,8 +254,9 @@ function openRequestedVisit() {
 }
 
 async function save(statusOverride?: string, outcome?: ShopRequestOutcome) {
-  if (busy.value || uploading.value) return
-  if (section.value === 'shops' && (!hasMapPoint.value || !form.value.city)) {
+  if (busy.value || uploading.value || (showShopEditor.value && looking.value)) return
+  const updatingShop = section.value === 'shops' || (statusOverride === 'done' && showShopReview.value)
+  if (updatingShop && (!hasMapPoint.value || !form.value.city)) {
     error.value = '请先选择门店和所在城市'
     return
   }
@@ -286,6 +271,8 @@ async function save(statusOverride?: string, outcome?: ShopRequestOutcome) {
   busy.value = true
   error.value = ''
   const status = statusOverride ?? form.value.status
+  const offerEdits = updatingShop ? shopDealChanges(deals.value) : {}
+  const shopFields = updatingShop ? { checks: checks.value, photos: shopPhotoInputs(photos.value), ...offerEdits } : {}
   try {
     if (batch.value) {
       if (!parsedOffers.value.length || parsedOffers.value.length > 20 || parsedOffers.value.some(({ error }) => error)) throw new Error('请核对 1–20 条导入记录')
@@ -295,27 +282,30 @@ async function save(statusOverride?: string, outcome?: ShopRequestOutcome) {
         await api(action.value.save, { id: id.value, updatedAt: task.value.updatedAt, status, outcome,
           shopId: requestShop.value?.id, publicReply: requestReply.value.trim() })
       } else {
-        const shopUpdate = status === 'done' && applyReview.value ? { ...form.value, checks: checks.value, archive: closeShop.value } : undefined
-        await api(action.value.save, { id: id.value, status, resolution: resolution.value, shopUpdate })
+        const shopUpdate = updatingShop ? { ...form.value, ...shopFields } : undefined
+        await api(action.value.save, { id: id.value, updatedAt: task.value?.updatedAt, status, resolution: resolution.value, shopUpdate })
         if (shopUpdate) markSectionsChanged('shops')
       }
     } else {
       await api(action.value.save, {
-        ...form.value, status,
-        ...(section.value === 'shops' ? { checks: checks.value, photos: shopPhotoInputs(photos.value) } : {}),
+        ...form.value, ...shopFields, status,
         ...(section.value === 'shops' && requestId.value ? { inclusionRequestId: requestId.value } : {}),
-        ...(section.value === 'videos' ? { shopIds: shopIds.value } : {}),
       })
     }
     if (section.value === 'shops' && requestId.value) markSectionsChanged('tasks')
+    if (offerEdits.offerChanges?.length) markSectionsChanged('offers')
     markSectionsChanged(section.value)
     uni.navigateBack({ fail: () => uni.redirectTo({ url: '/pages/ops/index' }) })
   } catch (failure) {
-    error.value = shopPhotoSaveError(failure, section.value === 'shops' && photos.value.some((photo) => Boolean(photo.externalUrl)))
+    error.value = shopPhotoSaveError(failure, updatingShop && photos.value.some((photo) => Boolean(photo.externalUrl)))
   } finally { busy.value = false }
 }
 
 onLoad((query) => {
+  if (query?.section === 'videos') {
+    uni.redirectTo({ url: '/pages/ops/visit' + (query.id ? '?id=' + encodeURIComponent(query.id) : '') })
+    return
+  }
   section.value = sections.find(({ key }) => key === query?.section)?.key ?? 'shops'
   id.value = query?.id || ''
   requestId.value = query?.request || ''
@@ -351,7 +341,8 @@ onShow(() => {
         <view class="editor-card">
           <text class="section-title">{{ (task.kind === 'request' ? task.name : relatedShop?.name || task.name) || '门店已移除' }}</text>
           <text class="helper">{{ task.kind === 'request' ? `收录申请 · ${task.city}` : feedbackLabels[task.type ?? 'other'] }}</text>
-          <text v-if="task.note || task.source" class="task-content">{{ task.note || task.source }}</text>
+          <text v-if="task.kind === 'feedback'" class="task-content">{{ task.note?.trim() || '这条反馈没有补充说明' }}</text>
+          <text v-else-if="task.source" class="task-content">{{ task.source }}</text>
         </view>
         <view v-if="task.kind === 'request'" class="editor-card">
           <text class="field-label">关联门店</text>
@@ -366,21 +357,8 @@ onShow(() => {
           <text v-else class="helper">{{ task.outcome ? shopRequestOutcomes[task.outcome] : '已处理' }}</text>
         </view>
         <view v-if="task.kind === 'feedback' && relatedShop && task.status !== 'done'" class="editor-card">
-          <view class="compact-row"><text class="section-title">门店复核</text><up-switch v-model="applyReview" active-color="#73151D" /></view>
-          <up-form v-if="applyReview" :model="form" label-position="top" label-width="100%" :label-style="formLabel">
-            <OpsField v-for="field in reviewFields" :key="field.name" :field="field" :model-value="form[field.name]" @update:model-value="setField(field.name, $event)" />
-            <view v-if="task.type === 'closed'" class="check-item"><text>确认停业并下架门店</text><up-switch v-model="closeShop" active-color="#73151D" /></view>
-          </up-form>
-        </view>
-        <view v-if="task.kind === 'request'" class="editor-card">
-          <text class="field-label">处理结果（完成后申请人可见）</text>
-          <up-textarea v-model="requestReply" :disabled="task.status === 'done'" :maxlength="500" height="100" placeholder="填写给申请人的处理结果" />
-          <text v-if="task.resolution" class="helper">历史内部处理说明 · {{ task.resolution }}</text>
-        </view>
-        <view v-else class="editor-card">
-          <text class="field-label">处理结果（完成后反馈人可见）</text>
-          <up-textarea v-model="resolution" :disabled="task.status === 'done'" :maxlength="500" height="100"
-            placeholder="填写要回复给反馈人的结果" />
+          <view class="compact-row"><text class="section-title">门店复核</text><up-switch v-model="applyReview" :disabled="busy || uploading" active-color="#73151D" /></view>
+          <text v-if="!applyReview" class="helper">需要修改门店资料时开启。</text>
         </view>
       </template>
 
@@ -390,7 +368,7 @@ onShow(() => {
         <text class="helper">{{ chinaDate(String(form.createdAt || '')) }}</text>
       </view>
 
-      <template v-else-if="section === 'shops'">
+      <template v-if="showShopEditor">
         <view v-if="showPoiSearch" class="editor-card">
           <text class="section-title">搜索腾讯地图门店</text>
           <view class="inline-actions">
@@ -414,16 +392,31 @@ onShow(() => {
           </view>
         </view>
         <view v-if="hasMapPoint" class="editor-card">
-          <view class="compact-row"><text class="section-title">{{ form.name }}</text><AppButton v-if="!showPoiSearch" variant="quiet" size="small" @click="showPoiSearch = true">更换门店</AppButton></view>
+          <view class="compact-row"><text class="section-title">{{ form.name }}</text>
+            <AppButton v-if="!showPoiSearch" variant="quiet" size="small" :disabled="busy || uploading" @click="showPoiSearch = true">
+              {{ showShopReview ? '重新选点' : '更换门店' }}
+            </AppButton>
+          </view>
           <text class="helper">{{ [form.city, form.address].filter(Boolean).join(' · ') }}</text>
           <picker v-if="!form.poiId || !form.city" mode="region" level="city" @change="chooseShopCity">
             <view class="region-trigger">{{ form.city ? '更换门店城市' : '确认门店所在城市' }} <up-icon name="arrow-down" size="12" /></view>
           </picker>
         </view>
+        <OpsShopForm v-if="hasMapPoint" :form="form" v-model:photos="photos" v-model:checks="checks" v-model:deals="deals"
+          :disabled="busy || looking" @field="setField" @uploading="uploading = $event" @error="error = $event" />
       </template>
 
-      <OpsShopForm v-if="section === 'shops' && hasMapPoint" :form="form" v-model:photos="photos" v-model:checks="checks"
-        :uploading="uploading" :disabled="busy" @field="setField" @upload="upload" @error="error = $event" />
+      <template v-if="task">
+        <view v-if="task.kind === 'request'" class="editor-card">
+          <text class="field-label">处理结果（完成后申请人可见）</text>
+          <up-textarea v-model="requestReply" :disabled="task.status === 'done'" :maxlength="500" height="100" placeholder="填写给申请人的处理结果" />
+          <text v-if="task.resolution" class="helper">历史内部处理说明 · {{ task.resolution }}</text>
+        </view>
+        <view v-else class="editor-card">
+          <text class="field-label">处理结果（完成后反馈人可见）</text>
+          <up-textarea v-model="resolution" :disabled="task.status === 'done'" :maxlength="500" height="100" placeholder="填写要回复给反馈人的结果" />
+        </view>
+      </template>
 
       <view v-if="!batch && !task && section !== 'comments' && section !== 'shops'" class="editor-card">
         <up-form :model="form" label-position="top" label-width="100%" :label-style="formLabel">
@@ -441,61 +434,34 @@ onShow(() => {
               <VisitShopPicker v-if="showOfferShopSearch" existing-only @existing="selectOfferShop" />
             </view>
           </up-form-item>
-          <OpsField v-for="field in editorFields" :key="field.name" :field="field" :model-value="form[field.name]" @update:model-value="setField(field.name, $event)" />
+          <template v-if="section !== 'offers'">
+            <OpsField v-for="field in editorFields" :key="field.name" :field="field" :model-value="form[field.name]" @update:model-value="setField(field.name, $event)" />
+          </template>
         </up-form>
+        <OpsOfferForm v-if="section === 'offers'" v-model:form="form" :disabled="busy"
+          @uploading="uploading = $event" @error="error = $event" />
       </view>
 
-      <view v-if="section === 'videos'" class="editor-card">
-        <text class="section-title">关联店铺</text>
-        <text v-if="!shops.length" class="helper">请先录入门店</text>
-        <up-checkbox-group v-model="shopIds" placement="column" active-color="#73151D" class="editor-checks">
-          <up-checkbox v-for="shop in shops" :key="shop.id" :name="shop.id" :label="[shop.city, shop.name].filter(Boolean).join(' · ')" />
-        </up-checkbox-group>
-      </view>
-      <view v-if="section === 'videos' || section === 'bloggers'" class="editor-card">
-        <text class="section-title">{{ section === 'videos' ? '视频封面' : '博主头像' }}</text>
+      <view v-if="section === 'bloggers'" class="editor-card">
+        <text class="section-title">博主头像</text>
         <view class="inline-actions editor-spaced">
           <up-image v-if="preview" :src="preview" mode="aspectFill" width="190rpx" height="130rpx" radius="14rpx" />
           <PhotoPicker :remaining="1" label="相册或拍照" :loading="uploading" :disabled="busy"
-            :current-link="currentImageLink" @select="upload" @link="setImage($event)" @error="error = $event" />
-          <AppButton v-if="section === 'bloggers' && (form.avatarUploadId || form.avatarLink)" variant="quiet" size="small"
+            :current-link="String(form.avatarLink || '')" @select="upload" @link="setImage($event)" @error="error = $event" />
+          <AppButton v-if="form.avatarUploadId || form.avatarLink" variant="quiet" size="small"
             :disabled="busy || uploading" @click="setImage('')">移除头像</AppButton>
         </view>
-      </view>
-
-      <view v-if="section === 'offers' && !batch" class="editor-card">
-        <text class="section-title">套餐图片（选填）</text>
-        <view class="inline-actions editor-spaced offer-photo-actions">
-          <template v-if="hasOfferPhoto">
-            <view class="offer-photo-preview">
-              <VideoCover :url="preview" :file-id="currentImageLink ? '' : String(form.photoFileId || '')" />
-            </view>
-            <button class="offer-photo-remove" :disabled="busy || uploading" aria-label="移除套餐图片" @click="setImage('')">
-              <image src="/static/del.png" mode="aspectFit" />
-            </button>
-          </template>
-          <PhotoPicker v-else :remaining="1" label="相册或拍照" :loading="uploading" :disabled="busy"
-            @select="upload" @link="setImage($event)" @error="error = $event" />
-        </view>
-      </view>
-
-      <view v-if="relatedShop && applyReview && task?.status !== 'done'" class="editor-card checklist">
-        <text class="section-title">核验清单</text>
-        <up-checkbox-group :model-value="selectedChecks" placement="column" active-color="#73151D" class="editor-checks" @change="setChecks">
-          <up-checkbox v-for="(label, index) in verificationChecks" :key="label" :name="String(index)" :label="label" />
-        </up-checkbox-group>
-        <view class="check-item"><text>标记信息存疑</text><up-switch :model-value="form.verifyStatus === 'suspect'" active-color="#73151D" @change="changeSuspect" /></view>
       </view>
 
       <up-alert v-if="error" class="editor-error" type="error" :description="error" show-icon />
       <view v-if="task?.status !== 'done' && (section !== 'shops' || hasMapPoint)" class="save-row">
         <template v-if="task">
-          <AppButton class="save-action" variant="secondary" :disabled="busy" @click="save('working')">保存进度</AppButton>
+          <AppButton class="save-action" variant="secondary" :disabled="busy || uploading || looking" @click="save('working')">保存进度</AppButton>
           <template v-if="task.kind === 'request'">
             <AppButton class="save-action" variant="secondary" :disabled="busy" @click="save('done', 'declined')">不予收录</AppButton>
             <AppButton class="save-action" :disabled="busy" :loading="busy" @click="save('done', 'accepted')">确认收录</AppButton>
           </template>
-          <AppButton v-else class="save-action" :disabled="busy" :loading="busy" @click="save('done')">完成处理</AppButton>
+          <AppButton v-else class="save-action" :disabled="busy || uploading || looking" :loading="busy" @click="save('done')">完成处理</AppButton>
         </template>
         <template v-else-if="section === 'comments'">
           <AppButton v-if="form.status === 'pending'" class="save-action" variant="secondary" :disabled="busy" @click="save('rejected')">拒绝</AppButton>
@@ -516,14 +482,11 @@ onShow(() => {
 .editor-spaced, .editor-retry { display: block; margin-top: 16rpx; }
 .import-preview, .task-content { margin-top: 15rpx; }
 .task-content { display: block; margin-bottom: 16rpx; line-height: 1.5; }
-.check-item, .compact-row { display: flex; align-items: center; justify-content: space-between; gap: 13rpx; min-height: 70rpx; border-bottom: 2rpx solid var(--line); font-size: 26rpx; }
-.check-item:last-child { border-bottom: 0; }
-.checklist .section-title { display: block; margin-bottom: 13rpx; }
+.compact-row { display: flex; align-items: center; justify-content: space-between; gap: 13rpx; min-height: 70rpx; border-bottom: 2rpx solid var(--line); font-size: 26rpx; }
 .compact-row { margin-bottom: 9rpx; }
 .save-row, .inline-actions { display: flex; align-items: center; gap: 14rpx; }
 .save-action { flex: 1; }
 .inline-actions { flex-wrap: wrap; }
-.editor-checks { display: block; margin: 14rpx 0; }
 .region-trigger { display: flex; align-items: center; gap: 12rpx; min-height: 64rpx; padding: 0 18rpx; color: var(--brand); background: var(--brand-soft); border-radius: 12rpx; }
 .poi-cities { display: flex; flex-wrap: wrap; gap: 10rpx; margin-top: 16rpx; }
 .poi-cities .field-label { width: 100%; }
@@ -532,8 +495,4 @@ onShow(() => {
 .offer-shop-selection { display: flex; align-items: center; justify-content: space-between; gap: 14rpx; padding: 12rpx 14rpx; background: var(--paper); border-radius: 12rpx; }
 .offer-shop-details { display: flex; flex-direction: column; gap: 4rpx; min-width: 0; }
 .offer-shop-name { font-weight: 650; }
-.offer-photo-actions { display: flex; }
-.offer-photo-preview { position: relative; width: 190rpx; height: 130rpx; overflow: hidden; border-radius: 14rpx; background: var(--paper); }
-.offer-photo-remove { display: grid; place-items: center; width: 64rpx; height: 64rpx; padding: 0; border-radius: 18rpx; background: var(--brand-soft); }
-.offer-photo-remove image { width: 30rpx; height: 30rpx; }
 </style>

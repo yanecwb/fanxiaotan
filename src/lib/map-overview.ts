@@ -1,6 +1,6 @@
 import type { MapData } from '../../shared/domain'
 import { api } from './api'
-import { sectionRevision } from './content-revisions'
+import { publicCatalogRevision } from './content-revisions'
 import { cityOverviewMaxAge, readCitySnapshot } from './map-overview-prefetch'
 
 let cached: { revision: number; loadedAt: number; data: MapData } | undefined
@@ -14,7 +14,7 @@ async function fetchCityOverview(usePrefetch: boolean) {
 }
 
 export function loadCityOverview() {
-  const revision = sectionRevision('shops') + sectionRevision('videos') + sectionRevision('bloggers')
+  const revision = publicCatalogRevision()
   if (cached?.revision === revision && Date.now() - cached.loadedAt < cityOverviewMaxAge) return Promise.resolve(cached.data)
   if (pending?.revision === revision) return pending.result
 

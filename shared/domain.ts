@@ -42,6 +42,8 @@ export interface ManagedShop extends Shop {
   verifyTime?: string
   updatedAt?: string
   status: ContentStatus
+  platformShop?: MiniProgramTarget | null
+  offers?: ManagedOffer[]
 }
 
 export interface ManagedBlogger extends Blogger {
@@ -73,7 +75,12 @@ export function formatVideoCount(count: number) {
   return count > 10000 ? (count / 10000).toFixed(1).replace(/\.0$/, '') + 'w' : String(count)
 }
 
-export interface Offer {
+export interface MiniProgramTarget {
+  appId: string
+  path: string
+}
+
+export interface Offer extends MiniProgramTarget {
   id: string
   shopId: string
   platform: 'meituan'
@@ -82,10 +89,14 @@ export interface Offer {
   originalPrice?: number
   photo?: string
   photoFileId?: string
-  appId: string
-  path: string
   expireAt: string
   status: 'active' | 'paused'
+}
+
+export interface ManagedOffer extends Offer {
+  updatedAt?: string
+  photoLink?: string
+  photoUploadId?: string
 }
 
 export interface ShopDetail extends Shop {
@@ -97,6 +108,7 @@ export interface ShopDetail extends Shop {
   images: string[]
   videos: Video[]
   offers: Offer[]
+  platformShop?: MiniProgramTarget
 }
 
 export interface ShopPoint extends Shop { bloggers: Blogger[]; photoFileId?: string }
@@ -106,7 +118,12 @@ export interface CityOutline { bounds: Bounds; rings: { latitude: number; longit
 export interface MapData { total: number; cities: CityPoint[]; shops: ShopPoint[]; next?: number | null; appliedBloggerIds?: string[] }
 export type SearchResult = (Shop | Blogger) & { count?: number }
 
-export interface Comment { id: string; body: string; createdAt: string }
+export interface Comment {
+  id: string
+  body: string
+  createdAt: string
+  author?: Pick<UserProfile, 'nickname' | 'avatar'>
+}
 
 export interface ShopFavorite {
   id: string
@@ -217,10 +234,12 @@ export const feedbackLabels: Record<FeedbackType, string> = {
 
 export const verificationChecks = ['点位与门牌一致', '电话可拨通', '营业时间已核对', '探店记录对应本店']
 
-export function chinaDate(date?: string) {
+export function chinaDateTime(date?: string) {
   if (!date) return ''
   if (date.length === 10) return date
   const timestamp = Date.parse(date)
-  if (!Number.isFinite(timestamp)) return ''
-  return new Date(timestamp + 8 * 60 * 60 * 1000).toISOString().slice(0, 10)
+  const local = new Date(timestamp + 8 * 60 * 60 * 1000)
+  return Number.isFinite(local.getTime()) ? local.toISOString().slice(0, 16).replace('T', ' ') : ''
 }
+
+export function chinaDate(date?: string) { return chinaDateTime(date).slice(0, 10) }

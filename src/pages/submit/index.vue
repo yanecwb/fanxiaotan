@@ -41,6 +41,10 @@ async function submit() {
     error.value = !request.name ? '请填写门店名称' : !request.city ? '请填写所在城市' : '请填写博主名称或来源链接'
     return
   }
+  if (kind.value === 'feedback' && type.value === 'other' && !note.value.trim()) {
+    error.value = '请填写反馈说明'
+    return
+  }
   busy.value = true
   try {
     const result = kind.value === 'request'
@@ -87,7 +91,9 @@ onLoad((query) => {
               <up-radio v-for="(label, key) in feedbackLabels" :key="key" :name="key" :label="label" />
             </up-radio-group>
           </up-form-item>
-          <up-form-item label="补充说明（选填）" prop="note"><up-textarea v-model="note" :maxlength="500" height="110" placeholder="填写需要补充的信息" /></up-form-item>
+          <up-form-item :label="type === 'other' ? '反馈说明（必填）' : '补充说明（选填）'" prop="note">
+            <up-textarea v-model="note" :maxlength="500" height="110" placeholder="填写需要补充的信息" />
+          </up-form-item>
         </template>
       </up-form>
       <up-alert v-if="error" type="error" :description="error" show-icon />

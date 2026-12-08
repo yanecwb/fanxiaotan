@@ -1,15 +1,16 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { onLoad, onShareAppMessage, onShow } from '@dcloudio/uni-app'
-import type { Comment, Offer, PageResult, ShopDetail } from '../../../shared/domain'
-import { chinaDate, verificationLabels } from '../../../shared/domain'
+import type { Comment, MiniProgramTarget, Offer, PageResult, ShopDetail } from '../../../shared/domain'
+import { chinaDate, chinaDateTime, verificationLabels } from '../../../shared/domain'
 import { distanceInMeters, formatDistance } from '../../../shared/geo-distance'
 import AppButton from '../../components/AppButton.vue'
 import VideoCard from '../../components/VideoCard.vue'
 import VideoCover from '../../components/VideoCover.vue'
 import RefreshStatus from '../../components/RefreshStatus.vue'
+import UserAvatar from '../../components/UserAvatar.vue'
 import { api, errorMessage } from '../../lib/api'
-import { markSectionsChanged, sectionRevision } from '../../lib/content-revisions'
+import { markSectionsChanged, publicCatalogRevision, sectionRevision } from '../../lib/content-revisions'
 import { userPosition } from '../../lib/user-location'
 import { retainSignedImageUrl } from '../../lib/image-source'
 
@@ -41,11 +42,15 @@ const imageRefreshInterval = 10 * 60 * 1000
 const detailLoading = ref(false)
 let detailLoadedAt = 0
 let loadedDetailRevision = 0
-let requestedCommentsRevision = sectionRevision('comments')
+let requestedCommentsRevision = commentsRevision()
 let loadedFavoriteRevision = sectionRevision('favorites')
 
 function detailRevision() {
-  return sectionRevision('shops') + sectionRevision('videos') + sectionRevision('bloggers') + sectionRevision('offers')
+  return publicCatalogRevision() + sectionRevision('offers')
+}
+
+function commentsRevision() {
+  return sectionRevision('comments') + sectionRevision('profiles')
 }
 
 async function toggleFavorite() {
@@ -79,7 +84,7 @@ async function load() {
   detailLoading.value = true
   pageError.value = ''
   try {
-    const commentsRevision = sectionRevision('comments')
+    const beforeComments = commentsRevision()
     const favoritesRevision = sectionRevision('favorites')
     const detail = await api<ShopDetail>('getShopDetail', { id: shopId, includeComments: firstLoad, includeFavorite: true })
     if (detail.favorite !== undefined && !favoriteSaving.value && favoritesRevision === sectionRevision('favorites')) {
@@ -95,10 +100,10 @@ async function load() {
     detailLoadedAt = Date.now()
     loadedDetailRevision = revision
     if (firstLoad) {
-      if (detail.comments && commentsRevision === sectionRevision('comments')) {
+      if (detail.comments && beforeComments === commentsRevision()) {
         comments.value = detail.comments.rows
         cursor.value = detail.comments.next
-        requestedCommentsRevision = commentsRevision
+        requestedCommentsRevision = beforeComments
       } else void loadComments(true)
     }
   }
@@ -107,7 +112,7 @@ async function load() {
 }
 async function loadComments(reset = false) {
   if (commentsLoading.value || (!reset && cursor.value === null)) return
-  if (reset) requestedCommentsRevision = sectionRevision('comments')
+  if (reset) requestedCommentsRevision = commentsRevision()
   commentsLoading.value = true
   commentError.value = ''
   try {
@@ -125,9 +130,9 @@ async function submitComment() {
   sending.value = true
   try {
     await api('submitComment', { shopId, body, requestId: nonce })
-    const revision = sectionRevision('comments')
+    const revision = commentsRevision()
     markSectionsChanged('comments')
-    if (requestedCommentsRevision === revision) requestedCommentsRevision = sectionRevision('comments')
+    if (requestedCommentsRevision === revision) requestedCommentsRevision = commentsRevision()
     comment.value = ''
     nonceBody = ''
     wx.showToast({ title: '评论已提交审核', icon: 'success' })
@@ -141,11 +146,18 @@ function navigate() {
   if (item) wx.openLocation({ latitude: item.lat, longitude: item.lng, name: item.name, address: item.address, scale: 17 })
 }
 function call() { if (shop.value?.phone) wx.makePhoneCall({ phoneNumber: shop.value.phone }) }
+function openPlatformPage({ appId, path }: MiniProgramTarget, error: string) {
+  const target = /^(#|[a-z][a-z\d+.-]*:)/i.test(path) ? { shortLink: path } : { appId, path }
+  wx.navigateToMiniProgram({ ...target, fail: ({ errMsg }) => {
+    if (!errMsg.includes('cancel')) wx.showToast({ title: error, icon: 'none' })
+  } })
+}
 function buy(offer: Offer) {
   if (offer.expireAt && Date.parse(offer.expireAt + 'T23:59:59+08:00') <= Date.now()) { wx.showToast({ title: '套餐已过期', icon: 'none' }); void load(); return }
-  wx.navigateToMiniProgram({ appId: offer.appId, shortLink: offer.path, fail: ({ errMsg }) => {
-    if (!errMsg.includes('cancel')) wx.showToast({ title: '暂时无法打开团购', icon: 'none' })
-  } })
+  openPlatformPage(offer, '暂时无法打开团购')
+}
+function openPlatformShop() {
+  if (shop.value?.platformShop) openPlatformPage(shop.value.platformShop, '暂时无法打开平台店铺')
 }
 function feedback() {
   if (shop.value) wx.navigateTo({ url: '/pages/submit/index?kind=feedback&id=' + encodeURIComponent(shopId) + '&name=' + encodeURIComponent(shop.value.name) })
@@ -164,7 +176,7 @@ onShow(() => {
   if (!shop.value) return
   if (detailRevision() !== loadedDetailRevision || Date.now() - detailLoadedAt >= imageRefreshInterval ||
     sectionRevision('favorites') !== loadedFavoriteRevision) void load()
-  if (sectionRevision('comments') !== requestedCommentsRevision) void loadComments(true)
+  if (commentsRevision() !== requestedCommentsRevision) void loadComments(true)
 })
 </script>
 
@@ -283,8 +295,11 @@ onShow(() => {
       </view>
 
       <view class="detail-card">
-        <view class="section-title">推荐团购</view>
-        <text v-if="!shop.offers.length" class="line-note">暂无团购信息</text>
+        <view class="deals-heading">
+          <view class="section-title">{{ !shop.offers.length && shop.platformShop ? '平台店铺' : '推荐团购' }}</view>
+          <AppButton v-if="shop.platformShop" size="small" variant="secondary" @click="openPlatformShop">查看平台店铺</AppButton>
+        </view>
+        <text v-if="!shop.offers.length && !shop.platformShop" class="line-note">暂无团购信息</text>
         <view v-for="offer in shop.offers" :key="offer.id" class="offer">
           <view v-if="offer.photo || offer.photoFileId" class="offer-thumb">
             <VideoCover :url="offer.photo" :file-id="offer.photoFileId" lazy />
@@ -309,7 +324,16 @@ onShow(() => {
         <view class="comment-actions">
           <AppButton class="comment-submit" size="small" full-width :loading="sending" :disabled="sending || !comment.trim()" @click="submitComment">提交评论</AppButton>
         </view>
-        <view v-for="entry in comments" :key="entry.id" class="comment-row"><text class="micro">微信用户 · {{ chinaDate(entry.createdAt) }}</text><text>{{ entry.body }}</text></view>
+        <view v-for="entry in comments" :key="entry.id" class="comment-row">
+          <view class="comment-byline">
+            <UserAvatar :src="entry.author?.avatar" size="64rpx" lazy />
+            <view class="comment-author">
+              <text class="comment-nickname">{{ entry.author?.nickname || '饭友' }}</text>
+              <text class="micro">{{ chinaDateTime(entry.createdAt) }}</text>
+            </view>
+          </view>
+          <text>{{ entry.body }}</text>
+        </view>
         <view v-if="commentsLoading && !comments.length" class="comment-row" aria-label="正在加载评论">
           <view class="skeleton skeleton-line" />
           <view class="skeleton skeleton-line skeleton-comment" />
@@ -367,6 +391,7 @@ onShow(() => {
 .navigation-icon { display: block; width: 40rpx; height: 40rpx; }
 .detail-card { padding: 23rpx; margin-bottom: 16rpx; background: var(--surface); border: 1px solid #EDE4DB; border-radius: 23rpx; }
 .line-note { display: block; font-size: 25rpx; color: var(--muted);}
+.deals-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12rpx; }
 .offer { display: flex; align-items: center; gap: 14rpx; padding: 14rpx; margin-top: 13rpx; border-radius: 13rpx; background: var(--paper); }
 .offer-thumb { position: relative; flex: none; width: 108rpx; height: 96rpx; overflow: hidden; border-radius: 10rpx; background: var(--brand-soft); }
 .offer-info { flex: 1; min-width: 0; }
@@ -379,6 +404,9 @@ onShow(() => {
 .comment-actions { margin: 14rpx 0 12rpx; }
 .comment-submit { display: block; width: 100%; }
 .comment-row { display: grid; gap: 9rpx; padding: 15rpx 0; border-top: 2rpx solid var(--line); white-space: pre-wrap; }
+.comment-byline { display: flex; align-items: center; gap: 12rpx; }
+.comment-author { display: grid; min-width: 0; gap: 4rpx; }
+.comment-nickname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 26rpx; font-weight: 650; }
 .hero-loading { background: linear-gradient(155deg, #745455, #AA9290); }
 .gallery-skeleton .gallery-frame { background: rgba(255, 250, 246, .36); }
 .skeleton-shop-title { width: 68%; height: 42rpx; border-radius: 12rpx; }

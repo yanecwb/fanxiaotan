@@ -2,11 +2,14 @@ import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { Readable } from 'node:stream'
 import test from 'node:test'
+import { chinaDate, chinaDateTime } from '../shared/domain.ts'
 import { distanceInMeters, formatDistance } from '../shared/geo-distance.ts'
 import { cameraFrame, cameraStops, fitMapBounds, placeCovers, projectMapPoint, viewportCamera } from '../shared/map-layout.ts'
 import { catalog } from '../cloudfunctions/explore/catalog.js'
 import { operations } from '../cloudfunctions/explore/operations.js'
-import { profiles } from '../cloudfunctions/explore/profiles.js'
+import { ensureMyProfile, profiles } from '../cloudfunctions/explore/profiles.js'
+import { idFor } from '../cloudfunctions/explore/validation.js'
+import { verifyLoginCode } from '../cloudfunctions/explore/wechat-login.js'
 import { createMedia } from '../cloudfunctions/explore/media.js'
 import { districtOutline, poi } from '../cloudfunctions/explore/tencent-location.js'
 import { normalizedSource, videoInfo } from '../cloudfunctions/explore/bilibili.js'
@@ -46,7 +49,8 @@ function memory() {
       async total(table, filter) { return (await this.list(table, filter)).length },
       point(lng, lat) { return { lng, lat } },
       async transaction(work) {
-        const staged = structuredClone(read())
+        const original = read()
+        const staged = structuredClone(original)
         const transaction = repository(() => staged, () => {})
         let busy = false
         const guarded = { ...transaction }
@@ -63,6 +67,7 @@ function memory() {
           }
         }
         const result = await work(guarded)
+        if (read() !== original) return this.transaction(work)
         apply(staged)
         return result
       },
@@ -471,6 +476,37 @@ test('门店首屏合并查询评论，只返回审核通过的记录', async ()
   assert.equal((await catalog.getShopDetail({ id: first.id }, context)).comments, undefined)
 })
 
+test('公开评论读取作者当前的昵称和头像，旧评论随资料变更', async () => {
+  const context = fixture()
+  const { first } = await published(context)
+  const authorId = idFor(context.actor)
+  const original = { id: authorId, nickname: '饭团', avatarFileId: 'cloud://avatar-first' }
+  await context.repo.put('profiles', original)
+  const { id } = await catalog.submitComment({ shopId: first.id, requestId: 'current-profile', body: '这家店好好吃' }, context)
+  await operations.adminReviewComment({ id, status: 'approved', updatedAt: context.now }, context)
+  const otherViewer = { ...context, actor: 'another-reader' }
+
+  const detail = await catalog.getShopDetail({ id: first.id, includeComments: true }, otherViewer)
+  assert.deepEqual(detail.comments.rows[0], { id, body: '这家店好好吃', createdAt: context.now,
+    author: { nickname: '饭团', avatar: 'https://images.example/avatar-first' },
+  })
+  await context.repo.put('profiles', { ...original, nickname: '小饭团', avatarFileId: 'cloud://avatar-new' })
+  const [updated] = (await catalog.listComments({ shopId: first.id }, otherViewer)).rows
+  assert.deepEqual(updated.author, { nickname: '小饭团', avatar: 'https://images.example/avatar-new' })
+  assert.equal(updated.createdAt, context.now)
+
+  await context.repo.put('profiles', { ...original, nickname: '小饭团', avatarFileId: 'https://images.example/legacy-avatar.png' })
+  const [legacy] = (await catalog.listComments({ shopId: first.id }, otherViewer)).rows
+  assert.deepEqual(legacy.author, { nickname: '小饭团', avatar: '' })
+})
+
+test('评论时间按北京时间展示到分钟，跨日后显示正确日期', () => {
+  assert.equal(chinaDateTime('2026-12-07T16:28:53.000Z'), '2026-12-08 00:28')
+  assert.equal(chinaDate('2026-12-07T16:28:53.000Z'), '2026-12-08')
+  assert.equal(chinaDateTime('2026-12-08'), '2026-12-08')
+  assert.equal(chinaDateTime('invalid'), '')
+})
+
 test('运营评分可选、限制一位小数并随门店详情返回，旧客户端保存时保留评分', async () => {
   const context = fixture()
   const { first } = await published(context)
@@ -524,6 +560,53 @@ test('待办处理与门店复核原子更新，团购展示遵守平台开关',
   assert.equal((await catalog.getShopDetail({ id: shop.id }, context)).offers.length, 0)
   await operations.adminSetMeituan({ enabled: true }, context)
   assert.equal((await catalog.getShopDetail({ id: shop.id }, context)).offers.length, 1)
+})
+
+test('完成反馈时共用门店保存，可换点位、修改图片和团购，点位冲突时保留待办', async () => {
+  const context = fixture()
+  const { first, second } = await published(context)
+  const read = (id) => operations.adminRecord({ section: 'shops', id, includeOffers: true }, context)
+  await operations.adminSaveShop({ ...await read(second.id), poiId: 'occupied-review-point' }, context)
+  const { id } = await catalog.submitFeedback({ requestId: 'wrong-branch-address', shopId: first.id, type: 'address' }, context)
+  const original = await read(first.id)
+  const appId = 'wx2c348cf579062e56'
+  const shopUpdate = { ...original, phone: '028-12345678', rating: 4.2, address: '更正后的地址', lat: 30.66,
+    poiId: 'occupied-review-point', photos: [photo('corrected')], platformShop: { appId, path: 'pages/store' },
+    offerChanges: [{ appId, path: 'pages/deal', title: '午市套餐', price: 39, status: 'active' }],
+  }
+  const review = { id, status: 'done', updatedAt: context.now, resolution: '已核对门店资料', shopUpdate }
+  context.now = '2026-11-24T02:00:00.000Z'
+  await assert.rejects(operations.adminReviewTask(review, context), { code: 'CONFLICT' })
+  assert.equal((await context.repo.get('tasks', id)).status, 'pending')
+  assert.deepEqual(await read(first.id), original)
+  assert.equal(await context.repo.total('offers'), 0)
+
+  shopUpdate.poiId = 'corrected-review-point'
+  await operations.adminReviewTask(review, context)
+  const inspected = await read(first.id)
+  assert.equal(inspected.poiId, shopUpdate.poiId)
+  assert.equal(inspected.phone, shopUpdate.phone)
+  assert.equal(inspected.rating, shopUpdate.rating)
+  assert.equal(inspected.photos[0].uploadId, 'shop-corrected')
+  assert.deepEqual(inspected.platformShop, shopUpdate.platformShop)
+  assert.equal(inspected.offers[0].title, '午市套餐')
+  assert.equal((await context.repo.get('tasks', id)).status, 'done')
+})
+
+test('录入门店和探店不产生待办，其他反馈需要填写说明', async () => {
+  const context = fixture()
+  const { first } = await published(context)
+  await operations.adminSaveVisit({ requestId: 'draft-without-task',
+    video: { sourceUrl: 'https://example.com/draft-without-task', platform: '抖音', status: 'draft' }, shops: [{ id: first.id }],
+  }, context)
+  assert.equal(await context.repo.total('tasks'), 0)
+
+  const base = { shopId: first.id, requestId: 'other-note' }
+  await assert.rejects(catalog.submitFeedback({ ...base, type: 'other', note: '   ' }, context), /请填写反馈说明/)
+  assert.equal(await context.repo.total('tasks'), 0)
+  await catalog.submitFeedback({ ...base, type: 'other', note: '图片与门店不符' }, context)
+  await catalog.submitFeedback({ ...base, requestId: 'phone-no-note', type: 'phone' }, context)
+  assert.equal(await context.repo.total('tasks'), 2)
 })
 
 test('个人记录只返回本人的评论和反馈，处理完成后显示结果', async () => {
@@ -709,6 +792,85 @@ test('套餐图片可选，支持上传、外链和移除，并随门店详情�
   assert.equal((await readOffer()).originalPrice, undefined)
 })
 
+test('门店能同时录入多个套餐和平台店铺，也能单独清除平台入口', async () => {
+  const context = fixture()
+  const platformShop = { appId: 'wx2c348cf579062e56', path: 'pages/store?id=123' }
+  const offer = { ...platformShop, path: 'pages/order', title: '午市套餐', price: 28, status: 'active' }
+  const { id } = await operations.adminSaveShop({ ...shopFields, platformShop,
+    offerChanges: [offer, { ...offer, title: '双人套餐', price: '56', photoUploadId: 'offer-dinner' }],
+  }, context)
+  const read = () => operations.adminRecord({ section: 'shops', id, includeOffers: true }, context)
+  const saved = await read()
+  assert.deepEqual(saved.platformShop, platformShop)
+  assert.equal(saved.offers.length, 2)
+  assert.equal(saved.offers.find(({ title }) => title === '双人套餐').photo, 'https://images.example/offer-dinner')
+
+  const { id: author } = await operations.adminSaveBlogger(bloggerFields, context)
+  await operations.adminSaveVideo({ title: '巷口食记', bloggerId: author, platform: '抖音', sourceUrl: 'https://example.com/shop-deals',
+    coverUploadId: 'video-cover', shopIds: [id], status: 'published',
+  }, context)
+  const detail = () => catalog.getShopDetail({ id }, context)
+  assert.deepEqual((await detail()).platformShop, platformShop)
+  assert.deepEqual((await detail()).offers, [])
+  await operations.adminSetMeituan({ enabled: true }, context)
+  assert.equal((await detail()).offers.length, 2)
+
+  context.now = '2026-11-24T02:00:00.000Z'
+  await operations.adminSaveShop({ ...shopFields, id, updatedAt: saved.updatedAt, platformShop: null }, context)
+  assert.equal((await detail()).platformShop, undefined)
+  assert.equal((await detail()).offers.length, 2)
+})
+
+test('录入探店和单独录入使用相同套餐校验，视频关联摘要按门店顺序返回', async () => {
+  const context = fixture()
+  const existing = await operations.adminSaveShop({ ...shopFields, poiId: 'existing-deals-shop' }, context)
+  const platformShop = { appId: 'wx2c348cf579062e56', path: 'pages/store' }
+  const offer = { ...platformShop, path: 'pages/order', title: '午市套餐', price: 28, status: 'active' }
+  const visit = {
+    requestId: 'visit-with-deals',
+    video: { title: '面馆探店', platform: '抖音', sourceUrl: 'https://example.com/visit-with-deals', coverUploadId: 'video-cover', status: 'published' },
+    blogger: bloggerFields,
+    shops: [
+      { id: existing.id, updatedAt: context.now, platformShop, offerChanges: [offer] },
+      { ...shopFields, name: '东店', address: '中心路 2 号', poiId: 'new-deals-shop', platformShop, offerChanges: [{ ...offer, price: -1 }] },
+    ],
+  }
+  await assert.rejects(operations.adminSaveVisit(visit, context), /现价超出范围/)
+  assert.equal(await context.repo.total('offers'), 0)
+  assert.equal(await context.repo.total('shops'), 1)
+  assert.equal((await context.repo.get('shops', existing.id)).platformShop, undefined)
+  visit.shops[1].offerChanges[0].price = 36
+  const { id } = await operations.adminSaveVisit(visit, context)
+  assert.deepEqual(await operations.adminSaveVisit(visit, context), { id })
+  const record = await operations.adminRecord({ section: 'videos', id, includeVisitDetails: true }, context)
+  assert.deepEqual(record.visitShops.map(({ name, hasCover }) => [name, hasCover]), [[shopFields.name, true], ['东店', true]])
+  assert.equal(record.visitBlogger.name, bloggerFields.name)
+  const saved = await operations.adminRecord({ section: 'shops', id: existing.id, includeOffers: true }, context)
+  assert.equal(saved.offers.length, 1)
+  assert.deepEqual(saved.platformShop, platformShop)
+  assert.equal(await context.repo.total('offers'), 2)
+
+  const other = record.visitShops[1]
+  await assert.rejects(operations.adminSaveShop({ ...shopFields, ...other, updatedAt: context.now, poiId: 'new-deals-shop',
+    offerChanges: [{ ...saved.offers[0], status: 'paused' }],
+  }, context), /只能编辑当前门店的套餐/)
+})
+
+test('首页博主目录支持每批读取 60 位，旧列表分页仍为 20 位', async () => {
+  const context = fixture()
+  for (let index = 0; index < 61; index++) {
+    const id = String(index).padStart(3, '0')
+    await context.repo.put('bloggers', { id, name: '博主' + id, status: 'active' })
+  }
+  const original = await catalog.listBloggers({}, context)
+  const initial = await catalog.listBloggers({ limit: 60 }, context)
+  const next = await catalog.listBloggers({ limit: 60, cursor: initial.next }, context)
+  assert.equal(original.results.length, 20)
+  assert.equal(initial.results.length, 60)
+  assert.equal(next.results.length, 1)
+  assert.equal(new Set([...initial.results, ...next.results].map(({ id }) => id)).size, 61)
+})
+
 test('图片上传确认校验文件用途、归属、大小与文件头', async () => {
   const repo = memory()
   const storage = {
@@ -743,6 +905,84 @@ test('图片上传确认校验文件用途、归属、大小与文件头', async
   assert.equal((await media.asset(offerTicket.id, 'offer', 'operator')).fileId, 'cloud://test-image')
 })
 
+test('静默登录为新用户分配昵称，重复启动保留已有资料', async () => {
+  const context = fixture()
+  const initial = await ensureMyProfile(context)
+  assert.match(initial.nickname, /^饭友 \d{6}$/)
+  assert.equal(initial.avatarFileId, '')
+  assert.equal(initial.createdAt, context.now)
+  const later = { ...context, now: '2026-11-24T02:00:00.000Z' }
+  assert.deepEqual(await ensureMyProfile(later), initial)
+  assert.equal((await profiles.getMyProfile({}, later)).nickname, initial.nickname)
+  await profiles.saveMyProfile({ nickname: '饭团' }, later)
+  assert.deepEqual(await ensureMyProfile(context), { ...initial, nickname: '饭团', updatedAt: later.now })
+  assert.equal(await context.repo.total('profiles'), 1)
+})
+
+test('系统昵称碰撞时换号，手动改名使用同一套查重规则', async () => {
+  const first = { ...fixture(), actor: 'collision-124' }
+  const second = { ...first, actor: 'collision-278' }
+  const one = await ensureMyProfile(first)
+  const two = await ensureMyProfile(second)
+  assert.equal(one.nickname, '饭友 433231')
+  assert.match(two.nickname, /^饭友 \d+$/)
+  assert.notEqual(two.nickname, one.nickname)
+  assert.deepEqual(await ensureMyProfile(second), two)
+  await assert.rejects(profiles.saveMyProfile({ nickname: ` ${one.nickname} ` }, second), { code: 'CONFLICT' })
+  assert.deepEqual(await ensureMyProfile(second), two)
+  await profiles.saveMyProfile({ nickname: '旅行饭团' }, first)
+  assert.equal((await profiles.saveMyProfile({ nickname: one.nickname }, second)).nickname, one.nickname)
+})
+
+test('并发保存相同自选昵称时只有一个账号成功', async () => {
+  const first = fixture()
+  const second = { ...first, actor: 'second-visitor' }
+  const initialNames = [(await ensureMyProfile(first)).nickname, (await ensureMyProfile(second)).nickname]
+  const results = await Promise.allSettled([
+    profiles.saveMyProfile({ nickname: '同一个名字' }, first),
+    profiles.saveMyProfile({ nickname: ' 同一个名字 ' }, second),
+  ])
+  assert.equal(results.filter((result) => result.status === 'fulfilled').length, 1)
+  for (const [index, context] of [first, second].entries()) {
+    const profile = await ensureMyProfile(context)
+    if (results[index].status === 'fulfilled') assert.equal(profile.nickname, '同一个名字')
+    else {
+      assert.equal(results[index].reason.code, 'CONFLICT')
+      assert.equal(profile.nickname, initialNames[index])
+    }
+  }
+})
+
+test('旧昵称先于新申请保留，旧记录重名由最早建档者保留', async () => {
+  const first = fixture()
+  const second = { ...first, actor: 'legacy-visitor', now: '2026-11-24T02:00:00.000Z' }
+  const nickname = '老饭友'
+  for (const context of [second, first]) {
+    await context.repo.put('profiles', { id: idFor(context.actor), nickname, avatarFileId: '', createdAt: context.now })
+  }
+  const newcomer = { ...first, actor: 'new-visitor' }
+  await assert.rejects(profiles.saveMyProfile({ nickname }, newcomer), { code: 'CONFLICT' })
+
+  const updated = await ensureMyProfile(second)
+  assert.notEqual(updated.nickname, nickname)
+  assert.equal(updated.legacyNickname, nickname)
+  assert.equal((await ensureMyProfile(first)).nickname, nickname)
+  await assert.rejects(profiles.saveMyProfile({ nickname }, newcomer), { code: 'CONFLICT' })
+})
+
+test('微信登录凭证换取的账号须与云调用身份一致', async () => {
+  const identity = { appId: 'wx-test', appSecret: 'test-secret', actor: 'test-actor' }
+  await verifyLoginCode('test-code', identity, async (url) => {
+    assert.equal(url.origin, 'https://api.weixin.qq.com')
+    assert.equal(url.pathname, '/sns/jscode2session')
+    assert.equal(url.searchParams.get('js_code'), 'test-code')
+    return { openid: identity.actor }
+  })
+  await assert.rejects(verifyLoginCode('test-code', identity, async () => ({ openid: 'other' })), { code: 'UNAUTHORIZED' })
+  await assert.rejects(verifyLoginCode('test-code', identity, async () => ({ errcode: 40029 })), { code: 'UNAUTHORIZED' })
+  await verifyLoginCode('test-code', { ...identity, appSecret: '' }, async () => assert.fail('云调用身份已由微信提供'))
+})
+
 test('个人资料按调用者隔离，改名保留头像，替换或恢复默认时清理旧文件', async () => {
   const context = fixture()
   const image = Buffer.from([255, 216, 255, 225, 0, 24, 0, 0, 0, 0, 0, 0])
@@ -765,13 +1005,16 @@ test('个人资料按调用者隔离，改名保留头像，替换或恢复默�
       return { fileList: fileList.map((fileID) => ({ fileID, status: 0 })) }
     },
   }, context.repo)
-  const empty = { nickname: '', avatar: '', hasAvatar: false }
-  assert.deepEqual(await profiles.getMyProfile({}, context), empty)
+  const empty = await profiles.getMyProfile({}, context)
+  assert.match(empty.nickname, /^饭友 \d{6}$/)
+  assert.deepEqual(empty, { nickname: empty.nickname, avatar: '', hasAvatar: false })
   const saved = await profiles.saveMyProfile({ nickname: ' 饭团 ', avatarBase64 }, context)
   assert.equal(saved.nickname, '饭团')
   assert.equal(saved.hasAvatar, true)
   const [firstFileId] = files
-  assert.deepEqual(await profiles.getMyProfile({ actor: context.actor }, { ...context, actor: 'other' }), empty)
+  const other = await profiles.getMyProfile({ actor: context.actor }, { ...context, actor: 'other' })
+  assert.deepEqual(other, { ...empty, nickname: other.nickname })
+  assert.match(other.nickname, /^饭友 \d{6}$/)
   assert.deepEqual(await profiles.saveMyProfile({ nickname: '饭小探' }, context), { ...saved, nickname: '饭小探' })
   await assert.rejects(profiles.saveMyProfile({ nickname: '临时昵称', avatarBase64: 'invalid-base64' }, context), /请选择/)
   assert.equal((await profiles.getMyProfile({}, context)).nickname, '饭小探')
@@ -784,7 +1027,7 @@ test('个人资料按调用者隔离，改名保留头像，替换或恢复默�
   assert.equal(files.size, 1)
   assert.deepEqual(await profiles.saveMyProfile({ avatarBase64: null }, context), { ...empty, nickname: '饭小探' })
   assert.equal(files.size, 0)
-  const [legacy] = await context.repo.list('profiles')
+  const legacy = await ensureMyProfile(context)
   await context.repo.put('profiles', { ...legacy, avatarFileId: 'https://images.example/legacy.png' })
   assert.deepEqual(await profiles.getMyProfile({}, context), { ...empty, nickname: '饭小探' })
 })

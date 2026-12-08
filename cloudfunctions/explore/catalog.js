@@ -1,6 +1,7 @@
 const { randomInt } = require('node:crypto')
 const { fail, text, required, number, page, oneOf, idFor, nameKey, mustFind, chinaDate } = require('./validation')
 const { validOffer } = require('./operations')
+const { profileAvatarFileId } = require('./profiles')
 const { available, byId, cityKey, getCityOverview, group, readyBlogger, readyShop, related, shopGraph } = require('./public-catalog')
 const { isExternalImage, mapCoverKey } = require('./media')
 const { districtOutline, geocode } = require('./tencent-location')
@@ -106,7 +107,7 @@ async function listBloggers(input, { repo, media }) {
   const keyword = nameKey(text(input.query, 60, '搜索词'))
   const result = await eligiblePage(repo, 'bloggers', {
     match: { status: 'active' }, ...(keyword ? { like: { nameKey: keyword } } : {}),
-  }, [['name', 'asc'], ['_id', 'asc']], page(input, 20), async (rows) => rows.filter(readyBlogger))
+  }, [['name', 'asc'], ['_id', 'asc']], page(input, input.limit === 60 ? 60 : 20), async (rows) => rows.filter(readyBlogger))
   const urls = await media.urls(result.results.map(({ avatarFileId }) => avatarFileId))
   return { ...result, results: result.results.map((row) => publicBlogger(row, urls)) }
 }
@@ -173,7 +174,7 @@ async function getShopDetail(input, context) {
     repo.list('images', { match: { shopId: shop.id } }, { limit: 9, sort: ordered }),
     repo.list('offers', { match: { shopId: shop.id, status: 'active' } }),
     repo.get('settings', 'app'),
-    input.includeComments === true ? approvedComments(repo, shop.id, page({})).catch(() => undefined) : undefined,
+    input.includeComments === true ? approvedComments(context, shop.id, page({})).catch(() => undefined) : undefined,
     input.includeFavorite === true && context.actor
       ? repo.get('favorites', idFor(idFor(context.actor), shop.id)).then(Boolean).catch((error) => {
         console.error('读取门店收藏状态失败', { code: error.code || error.errCode })
@@ -193,6 +194,7 @@ async function getShopDetail(input, context) {
     ...(comments ? { comments } : {}),
     ...(typeof favorite === 'boolean' ? { favorite } : {}),
     videos: videos.map((video) => publicVideo(video, urls, publicBlogger(graph.bloggers.get(video.bloggerId), urls))),
+    ...(shop.platformShop?.path ? { platformShop: shop.platformShop } : {}),
     offers: activeOffers.map(({ photoUploadId, photoFileId, ...offer }) => ({
       ...offer,
       ...(photoFileId ? { photo: urls[photoFileId] || '', photoFileId: isExternalImage(photoFileId) ? undefined : photoFileId } : {}),
@@ -242,14 +244,26 @@ async function publicBranch(repo, id) {
   return mustFind((await shopGraph(repo, [shop])).shops[0], '门店')
 }
 
-async function approvedComments(repo, shopId, paging) {
+async function approvedComments({ repo, media }, shopId, paging) {
   const rows = await repo.list('comments', { match: { shopId, status: 'approved' } }, { ...paging, limit: paging.limit + 1, sort: recent })
-  return { rows: rows.slice(0, paging.limit).map(({ id, body, createdAt }) => ({ id, body, createdAt })), next: rows.length > paging.limit ? paging.offset + paging.limit : null }
+  const comments = rows.slice(0, paging.limit)
+  const authors = byId(await related(repo, 'profiles', '_id', comments.map(({ actor }) => actor)))
+  const urls = await media.urls([...authors.values()].map(profileAvatarFileId))
+  return {
+    rows: comments.map(({ id, body, createdAt, actor }) => {
+      const profile = authors.get(actor)
+      const comment = { id, body, createdAt }
+      return profile ? {
+        ...comment, author: { nickname: profile.nickname || '', avatar: urls[profileAvatarFileId(profile)] || '' },
+      } : comment
+    }),
+    next: rows.length > paging.limit ? paging.offset + paging.limit : null,
+  }
 }
 
-async function listComments(input, { repo }) {
-  const shop = await publicBranch(repo, input.shopId)
-  return approvedComments(repo, shop.id, page(input))
+async function listComments(input, context) {
+  const shop = await publicBranch(context.repo, input.shopId)
+  return approvedComments(context, shop.id, page(input))
 }
 
 async function listMyActivity(input, context) {
@@ -338,10 +352,14 @@ async function submit(action, input, { repo, actor, now }) {
   if (action === 'submitShopRequest') record = {
     ...base, kind: 'request', name: required(input.name, 100, '门店名称'), city: required(input.city, 30, '城市'), source: required(input.source, 500, '信息来源'),
   }
-  else {
+  else if (action === 'submitComment') {
     const shop = await publicBranch(repo, input.shopId)
-    record = action === 'submitComment' ? { ...base, shopId: shop.id, name: shop.name, body: required(input.body, 300, '评论内容') }
-      : { ...base, kind: 'feedback', shopId: shop.id, name: shop.name, type: oneOf(input.type, ['address', 'phone', 'closed', 'other'], '反馈类型'), note: text(input.note, 500, '补充说明') }
+    record = { ...base, shopId: shop.id, name: shop.name, body: required(input.body, 300, '评论内容') }
+  } else {
+    const type = oneOf(input.type, ['address', 'phone', 'closed', 'other'], '反馈类型')
+    const note = type === 'other' ? required(input.note, 500, '反馈说明') : text(input.note, 500, '补充说明')
+    const shop = await publicBranch(repo, input.shopId)
+    record = { ...base, kind: 'feedback', shopId: shop.id, name: shop.name, type, note }
   }
   const rateId = idFor('submit-rate', collection, identity)
   return repo.transaction(async (tx) => {

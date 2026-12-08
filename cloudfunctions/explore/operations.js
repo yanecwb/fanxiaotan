@@ -33,6 +33,15 @@ function shopRating(value) {
   return rating
 }
 
+function platformShopTarget(input) {
+  if (input === null) return null
+  if (!input || typeof input !== 'object' || Array.isArray(input)) fail('平台门店跳转信息格式不正确')
+  const appId = required(input.appId, 40, '平台门店 AppID')
+  const path = required(input.path, 1000, '平台门店页面路径或小程序链接')
+  if (!/^wx[a-f0-9]{16}$/i.test(appId)) fail('平台门店 AppID 格式不正确')
+  return { appId, path }
+}
+
 function shopFields(input, previous, repo, now) {
   const lat = number(input.lat, -90, 90, '纬度')
   const lng = number(input.lng, -180, 180, '经度')
@@ -54,26 +63,35 @@ function shopFields(input, previous, repo, now) {
     category: text(input.category, 40, '品类'), address, lat, lng, location: repo.point(lng, lat), phone, hours,
     avgPrice: price(input.avgPrice, '人均消费'), poiId: text(input.poiId, 128, 'POI 编号'),
     rating: Object.hasOwn(input, 'rating') ? shopRating(input.rating) : previous?.rating,
+    platformShop: input.platformShop === undefined ? previous?.platformShop : platformShopTarget(input.platformShop),
     status, checks, verifyStatus, verifyTime: changed ? now : previous?.verifyTime,
     publishedAt: status === 'published' ? (previous?.status === status ? previous.publishedAt || now : now) : '',
     updatedAt: now,
   }
 }
 
-async function prepareShop(input, { repo, media, operator, now }) {
-  if (!Array.isArray(input.photos) || input.photos.length > 9) fail('每家门店最多添加 9 张图片')
-  const previous = input.id ? mustFind(await repo.get('shops', input.id), '门店') : null
+async function prepareShop(input, context, loadedShop) {
+  const { repo, media, operator, now } = context
+  const previous = loadedShop ?? (input.id ? mustFind(await repo.get('shops', input.id), '门店') : null)
   revision(previous, input)
   const shop = shopFields(input, previous, repo, now)
-  const before = previous ? await repo.list('images', { match: { shopId: shop.id } }, { limit: 10, sort: sortOrder }) : []
-  if (shop.status === 'published' && !input.photos.length) fail('发布门店前请添加至少一张图片')
-  const after = await Promise.all(input.photos.map(async (image, position) => {
+  const [before, offers] = await Promise.all([
+    previous ? repo.list('images', { match: { shopId: shop.id } }, { limit: 10, sort: sortOrder }) : [],
+    prepareShopOffers(input.offerChanges, shop.id, context),
+  ])
+  const photos = previous && input.photos === undefined ? before.map(shopPhotoSource) : input.photos
+  if (!Array.isArray(photos) || photos.length > 9) fail('每家门店最多添加 9 张图片')
+  if (shop.status === 'published' && !photos.length) fail('发布门店前请添加至少一张图片')
+  const after = await Promise.all(photos.map(async (image, position) => {
     const externalUrl = imageLink(image?.externalUrl)
     if (!image || (externalUrl ? image.uploadId || image.thumbUploadId : !image.uploadId || !image.thumbUploadId)) fail('请检查门店图片来源')
+    const existing = before.find((row) => externalUrl ? row.fileId === externalUrl : row.uploadId === image.uploadId)
+    if (existing && (externalUrl || existing.thumbUploadId === image.thumbUploadId)) {
+      return existing.position === position ? existing : { ...existing, position, updatedAt: now }
+    }
     if (externalUrl) {
       return { id: idFor(shop.id, 'external', externalUrl), shopId: shop.id, fileId: externalUrl, thumbFileId: externalUrl, position, updatedAt: now }
     }
-    const existing = before.find(({ uploadId }) => uploadId === image.uploadId)
     const full = await media.asset(image.uploadId, 'shop', operator, existing?.uploadId)
     const thumb = await media.asset(image.thumbUploadId, 'thumb', operator, existing?.thumbUploadId)
     return { id: idFor(shop.id, full.id), shopId: shop.id, uploadId: full.id, thumbUploadId: thumb.id, fileId: full.fileId, thumbFileId: thumb.fileId, position, updatedAt: now }
@@ -81,23 +99,27 @@ async function prepareShop(input, { repo, media, operator, now }) {
   if (new Set(after.map(({ id }) => id)).size !== after.length) fail('请移除重复图片')
   const claimId = shop.poiId ? idFor('poi', shop.poiId) : null
   const oldClaimId = previous?.poiId && previous.poiId !== shop.poiId ? idFor('poi', previous.poiId) : null
-  return { shop: { ...shop, coverImageId: after[0]?.id || '' }, previous, input, before, after, claimId, oldClaimId }
+  return { shop: { ...shop, coverImageId: after[0]?.id || '' }, previous, input, before, after, claimId, oldClaimId, offers }
 }
 
-async function checkShop(tx, { shop, previous, input, claimId }) {
+async function checkShop(tx, { shop, previous, input, claimId, offers }) {
   if (previous) revision(mustFind(await tx.get('shops', shop.id), '门店'), input)
   const occupied = claimId && await tx.get('settings', claimId)
   if (occupied && occupied.shopId !== shop.id) fail('「' + shop.name + '」已收录，请选择已有门店', 'CONFLICT')
+  for (const offer of offers) await checkOffer(tx, offer)
 }
 
-async function writeShop(tx, { shop, before, after, claimId, oldClaimId }, { operator, now }) {
+async function writeShop(tx, { shop, before, after, claimId, oldClaimId, offers }, context) {
+  const { operator, now } = context
   for (const row of before) {
     if (!after.some(({ id }) => id === row.id)) await tx.remove('images', row.id)
   }
-  for (const row of after) await tx.put('images', row)
+  const unchanged = new Set(before)
+  for (const row of after) if (!unchanged.has(row)) await tx.put('images', row)
   if (oldClaimId) await tx.remove('settings', oldClaimId)
   if (claimId) await tx.put('settings', { id: claimId, shopId: shop.id })
   await tx.put('shops', shop)
+  for (const offer of offers) await writeOffer(tx, offer, context)
   await audit(tx, 'shop.save', shop.id, operator, now, shop.verifyStatus)
 }
 
@@ -305,18 +327,19 @@ async function prepareVisitShop(row, visitStatus, context) {
   const existing = mustFind(await repo.get('shops', row.id), '关联门店')
   const details = row.details
   const edits = details !== undefined
-  if (edits) {
-    if (!details || typeof details !== 'object' || Array.isArray(details)) fail('门店资料格式不正确')
-    revision(existing, row)
-  }
+  if (edits && (!details || typeof details !== 'object' || Array.isArray(details))) fail('门店资料格式不正确')
+  const hasDealChanges = Object.hasOwn(row, 'platformShop') || Object.hasOwn(row, 'offerChanges')
+  if (edits || hasDealChanges) revision(existing, row)
   const status = details?.status ?? (publishing && existing.status === 'draft' ? 'published' : existing.status)
   if (publishing && status === 'archived') fail('「' + existing.name + '」已下架，请先恢复发布')
   const replacesPhotos = edits ? Object.hasOwn(row, 'photos') : Boolean(row.photos?.length)
-  if (!edits && !replacesPhotos && status === existing.status) return { id: existing.id }
+  if (!edits && !hasDealChanges && !replacesPhotos && status === existing.status) return { id: existing.id }
 
-  const photos = replacesPhotos ? row.photos : (await repo.list('images', { match: { shopId: row.id } }, { limit: 9, sort: sortOrder })).map(shopPhotoSource)
+  const photos = replacesPhotos ? row.photos : undefined
   const changes = Object.fromEntries(visitShopFields.filter((field) => details && Object.hasOwn(details, field)).map((field) => [field, details[field]]))
-  const staged = await prepareShop({ ...existing, ...changes, status, photos }, context)
+  const staged = await prepareShop({ ...existing, ...changes, status, photos, offerChanges: row.offerChanges,
+    platformShop: row.platformShop,
+  }, context, existing)
   return { id: existing.id, staged }
 }
 
@@ -377,10 +400,11 @@ function offerFields(input, now) {
   return item
 }
 
-async function saveOffer(input, context) {
-  const { repo, operator, now } = context
+async function prepareOffer(input, context, shopId) {
+  const { repo, now } = context
   const item = offerFields(input, now)
   const previous = input.id ? mustFind(await repo.get('offers', input.id), '套餐') : null
+  if (previous && shopId && previous.shopId !== shopId) fail('只能编辑当前门店的套餐', 'CONFLICT')
   revision(previous, input)
   if (Object.hasOwn(input, 'photoUploadId') || Object.hasOwn(input, 'photoLink')) {
     const photo = await imageAsset(context, input.photoUploadId, input.photoLink, 'offer', previous?.photoUploadId)
@@ -390,13 +414,37 @@ async function saveOffer(input, context) {
     item.photoFileId = previous.photoFileId
     item.photoUploadId = previous.photoUploadId
   }
+  return { item, input }
+}
+
+async function prepareShopOffers(changes, shopId, context) {
+  if (changes === undefined) return []
+  if (!Array.isArray(changes) || changes.length > 20 || changes.some((offer) => !offer || typeof offer !== 'object' || Array.isArray(offer))) {
+    fail('请检查套餐，一次最多保存 20 个套餐变更')
+  }
+  const existingIds = changes.flatMap(({ id }) => id ? [id] : [])
+  if (new Set(existingIds).size !== existingIds.length) fail('请移除重复的套餐变更')
+  return Promise.all(changes.map((offer) => prepareOffer({ ...offer, shopId }, context, shopId)))
+}
+
+async function checkOffer(tx, { item, input }) {
+  if (input.id) revision(mustFind(await tx.get('offers', item.id), '套餐'), input)
+}
+
+async function writeOffer(tx, { item }, { operator, now }) {
+  await tx.put('offers', item)
+  await audit(tx, 'offer.save', item.id, operator, now)
+}
+
+async function saveOffer(input, context) {
+  const { repo } = context
+  const staged = await prepareOffer(input, context)
   await repo.transaction(async (tx) => {
-    if (input.id) revision(mustFind(await tx.get('offers', input.id), '套餐'), input)
-    mustFind(await tx.get('shops', item.shopId), '门店')
-    await tx.put('offers', item)
-    await audit(tx, 'offer.save', item.id, operator, now)
+    await checkOffer(tx, staged)
+    mustFind(await tx.get('shops', staged.item.shopId), '门店')
+    await writeOffer(tx, staged, context)
   })
-  return { id: item.id }
+  return { id: staged.item.id }
 }
 
 async function importOffers(input, { repo, operator, now }) {
@@ -413,7 +461,8 @@ async function importOffers(input, { repo, operator, now }) {
   return { count: entries.length }
 }
 
-async function reviewTask(input, { repo, operator, now }) {
+async function reviewTask(input, context) {
+  const { repo, operator, now } = context
   const status = oneOf(input.status, ['working', 'done'], '处理状态')
   const selectedShopId = text(input.shopId, 80, '门店编号')
   let approvedShop
@@ -421,6 +470,18 @@ async function reviewTask(input, { repo, operator, now }) {
     const shop = mustFind(await repo.get('shops', required(selectedShopId, 80, '门店编号')), '门店')
     if (!(await shopGraph(repo, [shop])).shops.length) fail('请为门店关联已发布的探店视频，并确认门店可公开查看')
     approvedShop = shop
+  }
+  let stagedShop
+  if (status === 'done' && input.shopUpdate) {
+    const task = mustFind(await repo.get('tasks', input.id), '待办')
+    if (task.status === 'done') fail('这条待办已经处理', 'CONFLICT')
+    if (task.kind === 'feedback' && task.shopId) {
+      const existing = mustFind(await repo.get('shops', task.shopId), '门店')
+      const patch = input.shopUpdate
+      revision(existing, patch)
+      const status = patch.archive === true ? 'archived' : patch.status ?? existing.status
+      stagedShop = await prepareShop({ ...existing, ...patch, id: existing.id, status, recheck: true }, context, existing)
+    }
   }
   await repo.transaction(async (tx) => {
     const task = mustFind(await tx.get('tasks', input.id), '待办')
@@ -440,13 +501,10 @@ async function reviewTask(input, { repo, operator, now }) {
     }
     if (input.outcome !== undefined || selectedShopId) fail('请在收录申请中设置收录结果')
     const resolution = status === 'done' ? required(input.resolution, 500, '处理说明') : text(input.resolution, 500, '处理说明')
-    if (status === 'done' && task.kind === 'feedback' && task.shopId && input.shopUpdate) {
-      const existing = mustFind(await tx.get('shops', task.shopId), '门店')
-      const patch = input.shopUpdate
-      revision(existing, patch)
-      const shop = shopFields({ ...existing, address: patch.address, phone: patch.phone, lat: patch.lat, lng: patch.lng,
-        status: patch.archive === true ? 'archived' : existing.status, checks: patch.checks, verifyStatus: patch.verifyStatus, recheck: true }, existing, tx, now)
-      await tx.put('shops', shop)
+    if (stagedShop) {
+      if (task.kind !== 'feedback' || task.shopId !== stagedShop.shop.id) fail('待办关联门店已变化，请重新打开', 'CONFLICT')
+      await checkShop(tx, stagedShop)
+      await writeShop(tx, stagedShop, context)
     }
     await tx.put('tasks', { ...task, status, resolution, reviewedAt: now, reviewedBy: operator, updatedAt: now })
     await audit(tx, 'task.review', task.id, operator, now, resolution)
@@ -495,18 +553,37 @@ async function adminList(input, { repo, media }) {
   }
 }
 
+function managedOffer(item, urls) {
+  return { ...item, photoLink: isExternalImage(item.photoFileId) ? item.photoFileId : '', photo: urls[item.photoFileId] || '' }
+}
+
 async function adminRecord(input, { repo, media }) {
   const section = oneOf(input.section, Object.keys(statuses), '管理模块')
   const item = mustFind(await repo.get(section, input.id), '记录')
   if (section === 'shops') {
-    const photos = await repo.list('images', { match: { shopId: item.id } }, { sort: sortOrder, limit: 10 })
-    const links = await media.urls(photos.map(({ thumbFileId }) => thumbFileId))
-    return { ...item, photos: photos.map((row) => ({ ...shopPhotoSource(row), url: links[row.thumbFileId] || '' })) }
+    const [photos, offers] = await Promise.all([
+      repo.list('images', { match: { shopId: item.id } }, { sort: sortOrder, limit: 10 }),
+      input.includeOffers === true ? repo.list('offers', { match: { shopId: item.id } }, { limit: 100 }) : [],
+    ])
+    const links = await media.urls([...photos.map(({ thumbFileId }) => thumbFileId), ...offers.map(({ photoFileId }) => photoFileId)])
+    return { ...item, photos: photos.map((row) => ({ ...shopPhotoSource(row), url: links[row.thumbFileId] || '' })),
+      ...(input.includeOffers === true ? { offers: offers.map((offer) => managedOffer(offer, links)) } : {}),
+    }
   }
   if (section === 'videos') {
     const links = await repo.list('links', { match: { videoId: item.id } }, { sort: sortOrder, limit: 15 })
     const coverLink = isExternalImage(item.coverFileId) ? item.coverFileId : ''
-    return { ...item, shopIds: links.map(({ shopId }) => shopId), coverLink, coverUrl: (await media.urls([item.coverFileId]))[item.coverFileId] || '' }
+    const shopIds = links.map(({ shopId }) => shopId)
+    const visit = input.includeVisitDetails === true
+    const [urls, blogger, shops] = await Promise.all([
+      media.urls([item.coverFileId]),
+      visit && item.bloggerId ? repo.get('bloggers', item.bloggerId) : undefined,
+      visit ? related(repo, 'shops', '_id', shopIds) : [],
+    ])
+    const result = { ...item, shopIds, coverLink, coverUrl: urls[item.coverFileId] || '' }
+    if (!visit) return result
+    const shopsById = byId(shops)
+    return { ...result, visitBlogger: blogger, visitShops: shopIds.flatMap((id) => shopsById.has(id) ? [shopOption(shopsById.get(id))] : []) }
   }
   if (section === 'bloggers') {
     const avatarLink = isExternalImage(item.avatarFileId) ? item.avatarFileId : ''
@@ -514,10 +591,7 @@ async function adminRecord(input, { repo, media }) {
   }
   if (section === 'offers') {
     const [shop, urls] = await Promise.all([repo.get('shops', item.shopId), media.urls([item.photoFileId])])
-    return {
-      ...item, shop: shop ? shopOption(shop) : undefined,
-      photoLink: isExternalImage(item.photoFileId) ? item.photoFileId : '', photo: urls[item.photoFileId] || '',
-    }
+    return { ...managedOffer(item, urls), shop: shop ? shopOption(shop) : undefined }
   }
   return item
 }

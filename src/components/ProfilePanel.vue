@@ -6,7 +6,7 @@ import { errorMessage } from '../lib/api'
 import { readProfileAvatar } from '../lib/media'
 import { loadMyProfile, myProfile, profileRefreshing, saveMyProfile } from '../lib/user-profile'
 
-const props = defineProps<{ active: boolean }>()
+const props = defineProps<{ active: boolean; compact?: boolean }>()
 const loading = ref(!myProfile.value)
 const error = ref('')
 const saving = ref<'avatar' | 'nickname'>()
@@ -20,10 +20,10 @@ const shortcuts = [
   { label: '叉子', src: 'https://pub-fa234d73b115449b81ada5c631af54af.r2.dev/Shops_Img/20261207172200.png', tone: 'fork', color: '#795020' },
 ]
 const visitStats = [
-  { label: '收藏店铺', icon: 'star', url: '/pages/favorites/index' },
-  { label: '门店评论', icon: 'chat', url: '/pages/activity/index?kind=comments' },
-  { label: '我的反馈', icon: 'edit-pen', url: '/pages/activity/index?kind=feedback' },
-  { label: '收录申请', icon: 'list', url: '/pages/activity/index?kind=request' },
+  { label: '我的收藏', icon: '/static/collect_active2.png', url: '/pages/favorites/index' },
+  { label: '门店评论', icon: '/static/comments.png', url: '/pages/activity/index?kind=comments' },
+  { label: '我的反馈', icon: '/static/feedback2.png', url: '/pages/activity/index?kind=feedback' },
+  { label: '收录申请', icon: '/static/shop-application.png', url: '/pages/activity/index?kind=request' },
 ] as const
 
 function openActivity(url: string) {
@@ -114,7 +114,7 @@ watch(() => props.active, (active) => { if (active && !error.value) void load() 
 </script>
 
 <template>
-  <view class="profile-screen">
+  <view class="profile-screen" :class="{ 'profile-screen--compact': compact }">
     <RefreshStatus :active="!!myProfile && profileRefreshing" />
     <view class="profile-banner" aria-hidden="true">
       <image class="banner-art" src="https://pub-fa234d73b115449b81ada5c631af54af.r2.dev/Shops_Img/regrgergt.png" mode="aspectFill" />
@@ -156,7 +156,12 @@ watch(() => props.active, (active) => { if (active && !error.value) void load() 
       <view class="visits-card">
         <view class="profile-section-header">
           <text class="profile-section-title">干饭工具</text>
-          <button class="check-in-button" @click="checkIn">签到</button>
+          <button class="check-in-button" @click="checkIn">
+            <view style="display: flex; align-items: center;">
+              <text>签到</text>
+              <image src="/static/gift.png" mode="aspectFit" style="width: 32rpx; height: 32rpx; margin-left: 10rpx;" />
+            </view>
+          </button>
         </view>
         <view class="profile-shortcuts">
           <view v-for="item in shortcuts" :key="item.label" class="profile-shortcut">
@@ -172,17 +177,13 @@ watch(() => props.active, (active) => { if (active && !error.value) void load() 
         <text class="profile-section-title">我的记录</text>
         <view class="visits-stats">
           <button v-for="item in visitStats" :key="item.label" class="visit-stat visit-entry" @tap="openActivity(item.url)">
-            <view class="visit-entry-icon"><up-icon :name="item.icon" color="#73151D" size="48rpx" /></view>
+            <view class="visit-entry-icon">
+              <image :src="item.icon" mode="aspectFit" class="visit-entry-img"  />
+            </view>
             <text class="count-label">{{ item.label }}</text>
           </button>
         </view>
       </view>
-
-      <button class="privacy-row" @click="openPrivacy">
-        <up-icon name="lock" size="17" color="#73151D" />
-        <text>隐私保护指引</text>
-        <up-icon name="arrow-right" size="12" color="#826B68" />
-      </button>
 
       <view class="footprint-section">
         <text class="profile-section-title">我的足迹</text>
@@ -192,12 +193,16 @@ watch(() => props.active, (active) => { if (active && !error.value) void load() 
         </view>
       </view>
     </view>
+    <view class="privacy-row" @click="openPrivacy">
+      <up-icon name="lock" size="17" color="#73151D" />
+      <text>隐私保护指引</text>
+    </view>
   </view>
 </template>
 
 <style scoped>
-.profile-screen { min-height: 100vh; background: var(--paper); }
-.profile-banner { position: relative; height: 220rpx; overflow: hidden; background: #591219; }
+.profile-screen { display: flex; flex-direction: column; box-sizing: border-box; height: 100vh; padding-bottom: calc(var(--explore-tabbar-height) + 12px); background: var(--paper); }
+.profile-banner { position: relative; flex: none; height: 220rpx; overflow: hidden; background: #591219; }
 .banner-art { display: block; width: 100%; height: 100%; }
 .profile-body { position: relative; margin-top: -32rpx; padding: 0 24rpx 34rpx; border-radius: 38rpx 38rpx 0 0; background: var(--paper); }
 .profile-identity { padding: 0 9rpx 0; }
@@ -208,6 +213,7 @@ watch(() => props.active, (active) => { if (active && !error.value) void load() 
 .visit-stat { display: flex; flex-direction: column; align-items: center; gap: 6rpx; }
 .visit-entry { width: 100%; padding: 0; background: transparent; line-height: normal; }
 .visit-entry-icon { display: flex; align-items: center; justify-content: center; height: 54rpx; }
+.visit-entry-img { display: block; width: 52rpx; height: 52rpx; }
 .count-label { color: #73635F; font-size: 24rpx; line-height: 1.35; white-space: nowrap; }
 .identity-copy { flex: 1; min-width: 0; }
 .nickname-row { display: flex; align-items: center; gap: 12rpx; min-height: 56rpx; box-sizing: border-box; }
@@ -237,10 +243,16 @@ watch(() => props.active, (active) => { if (active && !error.value) void load() 
 .check-in-button { min-height: 46rpx; padding: 0 24rpx; border-radius: 50rpx; background: var(--brand); color: #fffefa; font-size: 22rpx; }
 .visits-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4rpx; margin: 27rpx 0 24rpx; }
 .visit-stat .count-label { font-size: 22rpx; }
-.privacy-row { display: flex; align-items: center; justify-content: flex-start; margin-top: 22rpx; width: 100%; min-height: 74rpx; gap: 14rpx; padding: 0 18rpx; border-radius: 15rpx; background: #F7EFEB; color: var(--brand); font-size: 25rpx; text-align: left; }
+.privacy-row { display: flex; align-items: center; align-self: center; margin-top: auto; color: var(--brand); font-size: 25rpx; }
 .privacy-row text { flex: 1; }
 .footprint-section { padding: 29rpx 9rpx 0; display: none; }
 .footprint-section .profile-section-title::after { content: ''; display: block; width: 38rpx; height: 5rpx; margin-top: 8rpx; border-radius: 4rpx; background: #AB6870; }
 .footprint-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 184rpx; gap: 12rpx; color: #7D6D68; font-size: 24rpx; }
 .footprint-icon { display: grid; place-items: center; width: 90rpx; height: 78rpx; border-radius: 28rpx; background: var(--brand-soft); transform: rotate(-7deg); }
+.profile-screen--compact .profile-banner { height: 190rpx; }
+.profile-screen--compact .profile-body { padding-bottom: 14rpx; }
+.profile-screen--compact .visits-card { margin-top: 16rpx; padding-block: 18rpx; }
+.profile-screen--compact .profile-shortcuts { padding-block: 10rpx; }
+.profile-screen--compact .shortcut-img { width: 84rpx; height: 84rpx; }
+.profile-screen--compact .visits-stats { margin-block: 15rpx 8rpx; }
 </style>

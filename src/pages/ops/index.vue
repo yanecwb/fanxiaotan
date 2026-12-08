@@ -13,7 +13,7 @@ import { commentStates, sections, taskStates, type Section } from '../../lib/ope
 
 interface Row {
   id: string; name?: string; title?: string; city?: string; address?: string; status: string; verifyStatus?: VerifyStatus
-  platform?: string; body?: string; summary?: string; kind?: string; type?: FeedbackType; price?: number
+  platform?: string; body?: string; summary?: string; kind?: string; type?: FeedbackType; note?: string; price?: number
   outcome?: ShopRequestOutcome
   thumbnail?: string; thumbnailFileId?: string
 }
@@ -106,8 +106,11 @@ function open(id = '', batch = false) {
 }
 function description(row: Row) {
   if (section.value === 'shops') return [row.city, row.address].filter(Boolean).join(' · ')
-  if (section.value === 'tasks') return row.kind === 'request' ? ['收录申请', row.city].filter(Boolean).join(' · ')
-    : feedbackLabels[row.type ?? 'other']
+  if (section.value === 'tasks') {
+    if (row.kind === 'request') return ['收录申请', row.city].filter(Boolean).join(' · ')
+    const type = row.type ?? 'other'
+    return type === 'other' && !row.note?.trim() ? '其他 · 无说明' : feedbackLabels[type]
+  }
   if (section.value === 'offers') return '¥' + row.price
   return row.body || row.summary || row.platform || ''
 }
@@ -167,7 +170,7 @@ onPullDownRefresh(refresh)
       <up-tabs v-if="filters.length" :list="filters" key-name="label" :current="filterIndex" :scrollable="false"
         :active-style="activeTab" :inactive-style="inactiveTab" line-color="#73151D" :item-style="{ height: '70rpx' }"
         @change="changeStatus($event.key)" />
-      <AppSearch v-model="selection.query" placeholder="在当前列表搜索" action-text="搜索" @submit="submitSearch" />
+      <view style="margin-top: 24rpx;"><AppSearch v-model="selection.query" placeholder="在当前列表搜索" action-text="搜索" @submit="submitSearch" /></view>
     </view>
     <view v-if="list.error" class="ops-state">
       <up-alert type="error" :description="list.error" show-icon />

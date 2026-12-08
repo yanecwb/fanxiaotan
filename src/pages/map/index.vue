@@ -12,8 +12,8 @@ import MapSurface, { type Pin } from '../../components/MapSurface.vue'
 import ProfilePanel from '../../components/ProfilePanel.vue'
 import { hasAdminAccess, loadAdminAccess } from '../../lib/admin-access'
 import { api, errorMessage } from '../../lib/api'
-import { applyLocalBloggerOrder, getBloggerDirectory, HOME_BLOGGER_COUNT, loadBloggerDirectory } from '../../lib/blogger-directory'
-import { sectionRevision } from '../../lib/content-revisions'
+import { getBloggerDirectory, getHomeBloggers, HOME_BLOGGER_COUNT, loadBloggerDirectory } from '../../lib/blogger-directory'
+import { publicCatalogRevision, sectionRevision } from '../../lib/content-revisions'
 import { appTabBarHeight } from '../../lib/layout'
 import { loadCityOverview } from '../../lib/map-overview'
 import { userPosition } from '../../lib/user-location'
@@ -64,9 +64,9 @@ let viewportMoving = false
 let mapRequest = 0
 const pendingMap = ref('')
 const showMapLoading = ref(false)
-let loadedOverview = ''
-let loadedShops = ''
-let shopCoverage: { bounds: Bounds; filterKey: string } | undefined
+type CachedShops = { shops: ShopPoint[]; bounds: Bounds; complete: boolean; filterKey: string; loadedAt: number }
+const overviewCache = new Map<string, { data: MapData; loadedAt: number }>()
+const shopCache = new Map<string, CachedShops>()
 let shopsLoadedAt = 0
 let creatorRequest = 0
 let recommendationRequest = 0
@@ -78,7 +78,7 @@ let locationPending = false
 let locationSettingsPending = false
 let openingOperations = false
 let pageActive = true
-let lastPublicRevision = publicRevision()
+let lastPublicRevision = publicCatalogRevision()
 let lastBloggerRevision = sectionRevision('bloggers')
 let viewportTimer: ReturnType<typeof setTimeout> | undefined
 const pinIds = new Map<string, number>()
@@ -96,10 +96,14 @@ function mapWindowSize() {
     headerHeight,
     statusBarHeight,
     tabBarHeight,
+    compactProfile: windowHeight - tabBarHeight < windowWidth * 940 / 750,
   }
 }
 
-function resizeMap() { mapSize.value = mapWindowSize() }
+function resizeMap() {
+  const next = mapWindowSize()
+  if (Object.entries(next).some(([key, value]) => value !== mapSize.value[key as keyof typeof next])) mapSize.value = next
+}
 
 function selectTab(index: 0 | 1) {
   if (index === activeTab.value) return
@@ -120,8 +124,13 @@ watch(() => Boolean(pendingMap.value || cityOutlineLoading.value), (loading, _pr
   onCleanup(() => clearTimeout(delay))
 })
 
-function publicRevision() { return sectionRevision('shops') + sectionRevision('videos') + sectionRevision('bloggers') }
 function needsImageRefresh(loadedAt: number) { return Date.now() - loadedAt >= imageRefreshInterval }
+
+function rememberMapResult<T>(cache: Map<string, T>, key: string, value: T) {
+  cache.delete(key)
+  if (cache.size >= 6) cache.delete(cache.keys().next().value!)
+  cache.set(key, value)
+}
 
 function pinId(key: string) {
   const id = pinIds.get(key) ?? pinIds.size + 1
@@ -171,6 +180,10 @@ function containsViewport(coverage: Bounds, bounds: Bounds) {
     coverage.south <= bounds.south && coverage.north >= bounds.north
 }
 
+function intersectViewport(a: Bounds, b: Bounds) {
+  return a.west < b.east && a.east > b.west && a.south < b.north && a.north > b.south
+}
+
 function mapQuery() {
   if (viewportMoving) return undefined
   const filterKey = JSON.stringify([bloggerIds.value, cityFocus.value?.city.cityCode || cityFocus.value?.city.name])
@@ -202,12 +215,31 @@ async function fetchMapShops(bounds: Bounds, filter: typeof mapFilter.value, isC
   return { shops, complete: cursor == null }
 }
 
+function showMapShops(result: CachedShops) {
+  nearby.value = result.shops
+  shopsLoadedAt = result.loadedAt
+  if (selectedPinId.value !== undefined && !locationGroups.value.has(selectedPinId.value)) selectedPinId.value = undefined
+}
+
 async function loadMap() {
   const query = mapQuery()
   if (!query) return
   const { key, layer, bounds, filter, filterKey } = query
-  if (pendingMap.value === key || (layer === 'cities' ? loadedOverview === key : loadedShops === key && !needsImageRefresh(shopsLoadedAt))) return
-  if (bounds && shopCoverage?.filterKey === filterKey && !needsImageRefresh(shopsLoadedAt) && containsViewport(shopCoverage.bounds, bounds)) return
+  if (pendingMap.value === key) return
+  let denseArea = false
+  if (layer === 'cities') {
+    const cached = overviewCache.get(key)
+    if (cached && !needsImageRefresh(cached.loadedAt)) { summary.value = cached.data; return }
+  } else if (bounds) {
+    for (const [entryKey, entry] of [...shopCache].reverse()) {
+      if (entry.filterKey !== filterKey || needsImageRefresh(entry.loadedAt)) continue
+      if (entryKey === key || (entry.complete && containsViewport(entry.bounds, bounds))) {
+        showMapShops(entry)
+        return
+      }
+      denseArea ||= entry.shops.length >= 60 && intersectViewport(entry.bounds, bounds)
+    }
+  }
   const request = ++mapRequest
   const isCurrent = () => request === mapRequest && mapQuery()?.key === key
   pendingMap.value = key
@@ -216,21 +248,21 @@ async function loadMap() {
     if (layer === 'cities') {
       const result = await requestMap(layer, filter)
       if (!isCurrent()) return
+      rememberMapResult(overviewCache, key, { data: result, loadedAt: Date.now() })
       summary.value = result
-      loadedOverview = key
       return
     }
     if (!bounds) return
     const coverage = bufferedBounds(bounds)
-    const buffered = scale.value >= 12 ? await fetchMapShops(coverage, filter, isCurrent, 60) : undefined
+    const buffered = scale.value >= 12 && !denseArea ? await fetchMapShops(coverage, filter, isCurrent, 60) : undefined
     if (!isCurrent()) return
     const result = buffered?.complete ? buffered : await fetchMapShops(bounds, filter, isCurrent)
     if (!isCurrent()) return
-    shopCoverage = result.complete ? { bounds: buffered?.complete ? coverage : bounds, filterKey } : undefined
-    nearby.value = [...result.shops.values()]
-    if (selectedPinId.value !== undefined && !locationGroups.value.has(selectedPinId.value)) selectedPinId.value = undefined
-    loadedShops = key
-    shopsLoadedAt = Date.now()
+    const cached = { shops: [...result.shops.values()], bounds: buffered?.complete ? coverage : bounds,
+      complete: result.complete, filterKey, loadedAt: Date.now(),
+    }
+    rememberMapResult(shopCache, key, cached)
+    showMapShops(cached)
   } catch (failure) {
     if (isCurrent()) error.value = errorMessage(failure)
   } finally {
@@ -246,9 +278,8 @@ function resetMapRequest() {
 
 function refreshMap() {
   resetMapRequest()
-  loadedOverview = ''
-  loadedShops = ''
-  shopCoverage = undefined
+  overviewCache.clear()
+  shopCache.clear()
   return loadMap()
 }
 
@@ -368,11 +399,12 @@ async function openOperations() {
 }
 function applyBloggerSelection(next: Blogger[]) {
   cancelCityRequest()
+  resetMapRequest()
   selectedBloggers.value = next
   summary.value = undefined
   nearby.value = []
   selectedPinId.value = undefined
-  void refreshMap()
+  void loadMap()
 }
 
 function addBlogger(blogger: Blogger) {
@@ -392,7 +424,7 @@ function tapCreator(blogger: Blogger) {
 function removeBlogger(id: string) { applyBloggerSelection(selectedBloggers.value.filter((blogger) => blogger.id !== id)) }
 
 function showHomeCreators() {
-  creators.value = applyLocalBloggerOrder(getBloggerDirectory().bloggers).slice(0, HOME_BLOGGER_COUNT)
+  creators.value = getHomeBloggers()
 }
 
 async function loadCreators() {
@@ -526,7 +558,7 @@ onLoad((query) => {
 })
 onShow(() => {
   showHomeCreators()
-  const revision = publicRevision()
+  const revision = publicCatalogRevision()
   const bloggerRevision = sectionRevision('bloggers')
   const { loadedAt: creatorsLoadedAt } = getBloggerDirectory()
   if (revision !== lastPublicRevision) {
@@ -651,11 +683,8 @@ onUnload(() => {
       </view>
     </view>
     <view class="tabbar-space" />
-    <view v-if="profileOpened" v-show="activeTab === 1" class="profile-tab">
-      <scroll-view scroll-y class="profile-tab-scroll">
-        <ProfilePanel :active="activeTab === 1" />
-        <view class="tabbar-space" />
-      </scroll-view>
+    <view v-if="profileOpened" v-show="activeTab === 1" class="profile-tab" @touchmove.stop>
+      <ProfilePanel :active="activeTab === 1" :compact="mapSize.compactProfile" />
     </view>
     <AppTabBar :active="activeTab" :height="mapSize.tabBarHeight" @update:active="selectTab" />
   </view>
@@ -699,12 +728,11 @@ onUnload(() => {
 .header-search-submit { flex: none; display: flex; align-items: center; justify-content: center; height: 62rpx; padding: 0 34rpx; border-radius: 999px; background: var(--brand); color: #fff; font-size: 22rpx; font-weight: 600; line-height: 1; }
 .header-search-pressed { background: #581017; }
 .map-frame { position: fixed; z-index: 1; top: var(--explore-header-height); right: 0; left: 0; background: #dfe7d7; }
-.profile-tab { position: fixed; z-index: 15; inset: 0; background: var(--paper); }
-.profile-tab-scroll { height: 100%; }
+.profile-tab { position: fixed; z-index: 15; inset: 0; overflow: hidden; background: var(--paper); }
 .tabbar-space { height: var(--explore-tabbar-height); }
 .map-error { position: absolute; top: calc(var(--explore-search-height) / 2 + 12rpx); left: 20rpx; right: 20rpx; padding: 14rpx; border-radius: 12rpx; background-color: #fff1e8; color: #742d19; font-size: 24rpx; }
 .empty-map { padding: 14rpx 26rpx; color: var(--muted); font-size: 24rpx; }
-.creators-recommend { position: relative; top:10rpx; z-index: 2; min-height: calc(100vh - var(--explore-panel-top) - var(--explore-tabbar-height)); padding: 24rpx 24rpx 16rpx; box-sizing: border-box; border-radius: 40rpx 40rpx 0 0; background: var(--paper); box-shadow: 0 -8rpx 24rpx rgba(64, 30, 27, .16), 0 -2rpx 6rpx rgba(64, 30, 27, .08); }
+.creators-recommend { position: relative; top:10rpx; z-index: 2; min-height: calc(100vh - var(--explore-panel-top) - var(--explore-tabbar-height)); padding: 24rpx 24rpx 16rpx; box-sizing: border-box; border-radius: 40rpx 40rpx 0 0; background: var(--paper); }
 .gesture-bar { position: absolute; z-index: 1; top: 8rpx; left: 50%; transform: translateX(-50%); width: 90rpx; height: 8rpx; border-radius: 4rpx; background: var(--line); }
 .recommend-panel { margin-top: 20rpx; }
 .panel-title { display: block; font-size: 34rpx; font-weight: 780; margin: 0 0 14rpx 2rpx; line-height: 1.25; }

@@ -5,9 +5,10 @@ const { join } = require('node:path')
 const { createDatabase } = require('./database')
 const { createMedia, createOriginSigner } = require('./media')
 const { catalog } = require('./catalog')
-const { profiles } = require('./profiles')
+const { profiles, ensureMyProfile } = require('./profiles')
 const { operations } = require('./operations')
 const { AppError, fail, idFor, text } = require('./validation')
+const { verifyLoginCode } = require('./wechat-login')
 
 wx.init({ env: wx.DYNAMIC_CURRENT_ENV })
 const repo = createDatabase(wx.database())
@@ -21,6 +22,7 @@ const storage = {
 const deploymentPath = join(__dirname, 'deployment.json')
 const deployedAppId = existsSync(deploymentPath) ? require(deploymentPath).appid : undefined
 const expectedApp = process.env.WECHAT_APP_ID || deployedAppId
+const wechatAppSecret = process.env.WECHAT_APP_SECRET?.trim()
 const configuredOperatorIds = new Set((process.env.WECHAT_OPERATOR_OPENIDS ?? '').split(',').map((id) => id.trim()).filter(Boolean))
 const supports = (actions, action) => Object.prototype.hasOwnProperty.call(actions, action)
 
@@ -39,6 +41,12 @@ exports.main = async (event = {}, runtime = {}) => {
     if (supports(profiles, action)) return { ok: true, data: await profiles[action](input, context) }
 
     const hash = idFor(actor)
+    if (action === 'adminAccess' && input.loginCode !== undefined) {
+      await verifyLoginCode(input.loginCode, { appId: APPID, appSecret: wechatAppSecret, actor })
+      await ensureMyProfile(context).catch((error) => {
+        console.error('微信登录建档失败', { code: error.code || error.errCode, name: error.name })
+      })
+    }
     const allowed = configuredOperatorIds.has(actor) || (await repo.get('operators', hash))?.active === true
     if (action === 'adminAccess') return { ok: true, data: { allowed } }
     if (!allowed) fail('请使用绑定的微信运营账号', 'UNAUTHORIZED')

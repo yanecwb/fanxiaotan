@@ -1,24 +1,28 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { verificationChecks, type PhotoInput } from '../../shared/domain'
-import { catalogFields } from '../lib/operations-editor'
+import { errorMessage } from '../lib/api'
+import { uploadShopPhoto } from '../lib/media'
+import { catalogFields, type ShopDealsDraft } from '../lib/operations-editor'
 import AppButton from './AppButton.vue'
 import OpsField from './OpsField.vue'
+import OpsShopDeals from './OpsShopDeals.vue'
 import PhotoPicker from './PhotoPicker.vue'
 
 const props = defineProps<{
   form: Record<string, unknown>
   checks: boolean[]
   photos: PhotoInput[]
+  deals: ShopDealsDraft
   embedded?: boolean
   disabled?: boolean
-  uploading?: boolean
 }>()
 const emit = defineEmits<{
   field: [name: string, value: string | boolean]
   'update:checks': [value: boolean[]]
   'update:photos': [value: PhotoInput[]]
-  upload: [paths: string[]]
+  'update:deals': [value: ShopDealsDraft]
+  uploading: [active: boolean]
   error: [message: string]
 }>()
 const labelStyle = { fontWeight: '650', color: '#202b24' }
@@ -27,6 +31,9 @@ const fields = computed(() => props.embedded ? shopFields.map((field) => field.n
   ? { ...field, options: [{ label: '随探店保存', value: 'follow' }, ...(field.options || [])] } : field) : shopFields)
 const selectedChecks = computed(() => verificationChecks.flatMap((_, index) => props.checks[index] ? [String(index)] : []))
 const allChecked = computed(() => selectedChecks.value.length === verificationChecks.length)
+const photoUploading = ref(false)
+const offerUploading = ref(false)
+const uploading = computed(() => photoUploading.value || offerUploading.value)
 
 function setChecks(values: string[]) {
   emit('update:checks', verificationChecks.map((_, index) => values.includes(String(index))))
@@ -44,7 +51,7 @@ function movePhoto(index: number, destination: number) {
 }
 
 function addPhotoLink(link: string) {
-  if (props.disabled || props.uploading || props.photos.length >= 9) return
+  if (props.disabled || uploading.value || props.photos.length >= 9) return
   if (props.photos.some(({ externalUrl }) => externalUrl === link)) {
     emit('error', '这张图片已添加')
     return
@@ -52,10 +59,30 @@ function addPhotoLink(link: string) {
   emit('error', '')
   emit('update:photos', [...props.photos, { url: link, externalUrl: link }])
 }
+
+async function uploadPhotos(paths: string[]) {
+  if (props.disabled || uploading.value || props.photos.length >= 9 || !paths.length) return
+  photoUploading.value = true
+  emit('uploading', true)
+  emit('error', '')
+  try {
+    const photos = [...props.photos]
+    for (const path of paths.slice(0, 9 - photos.length)) {
+      photos.push(await uploadShopPhoto(path))
+      emit('update:photos', [...photos])
+    }
+  } catch (failure) { emit('error', errorMessage(failure)) }
+  finally { photoUploading.value = false; emit('uploading', false) }
+}
+
+function setOfferUploading(value: boolean) {
+  offerUploading.value = value
+  emit('uploading', value)
+}
 </script>
 
 <template>
-  <view class="shop-form" :class="{ embedded, 'shop-form-busy': disabled }">
+  <view class="shop-form" :class="{ embedded, 'shop-form-busy': disabled || uploading }">
     <view class="shop-form-section">
       <up-form :model="form" label-position="top" label-width="100%" :label-style="labelStyle">
         <OpsField v-for="field in fields" :key="field.name" :field="field" :model-value="form[field.name]"
@@ -87,8 +114,8 @@ function addPhotoLink(link: string) {
           </view>
         </view>
       </view>
-      <PhotoPicker :remaining="9 - photos.length" label="相册或拍照" :disabled="disabled || uploading" :loading="uploading"
-        @select="emit('upload', $event)" @link="addPhotoLink" @error="emit('error', $event)" />
+      <PhotoPicker :remaining="9 - photos.length" label="相册或拍照" :disabled="disabled || uploading" :loading="photoUploading"
+        @select="uploadPhotos" @link="addPhotoLink" @error="emit('error', $event)" />
     </view>
 
     <view class="shop-form-section">
@@ -103,6 +130,11 @@ function addPhotoLink(link: string) {
       </up-checkbox-group>
       <view class="shop-suspect"><text>标记信息存疑</text><up-switch :model-value="form.verifyStatus === 'suspect'" active-color="#73151D"
         @change="emit('field', 'verifyStatus', $event ? 'suspect' : 'pending')" /></view>
+    </view>
+    <view class="shop-form-section">
+      <text class="section-title">团购与平台门店（选填）</text>
+      <OpsShopDeals :model-value="deals" :disabled="disabled || uploading"
+        @update:model-value="emit('update:deals', $event)" @uploading="setOfferUploading" @error="emit('error', $event)" />
     </view>
   </view>
 </template>

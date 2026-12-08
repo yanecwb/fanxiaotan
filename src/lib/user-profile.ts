@@ -1,6 +1,7 @@
 import { shallowRef } from 'vue'
 import type { UserProfile } from '../../shared/domain'
 import { api } from './api'
+import { markSectionsChanged } from './content-revisions'
 
 export const myProfile = shallowRef<UserProfile>()
 export const profileRefreshing = shallowRef(false)
@@ -28,4 +29,5 @@ type ProfileChanges = { nickname?: string; avatarBase64?: string | null }
 
 export async function saveMyProfile(changes: ProfileChanges) {
   setProfile(await api<UserProfile>('saveMyProfile', changes))
+  markSectionsChanged('profiles')
 }

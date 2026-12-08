@@ -1,11 +1,15 @@
 import type { Section } from './operations'
 
-type ContentSection = Section | 'favorites'
+type ContentSection = Section | 'favorites' | 'profiles'
 
 const revisions: Partial<Record<ContentSection, number>> = {}
 
 export function sectionRevision(section: ContentSection) {
   return revisions[section] ?? 0
+}
+
+export function publicCatalogRevision() {
+  return sectionRevision('shops') + sectionRevision('videos') + sectionRevision('bloggers')
 }
 
 export function markSectionsChanged(...sections: ContentSection[]) {

@@ -1,4 +1,4 @@
-import type { AdminChoice, PhotoInput } from '../../shared/domain'
+import type { AdminChoice, ManagedShop, MiniProgramTarget, PhotoInput } from '../../shared/domain'
 import { errorMessage } from './api'
 import { publishOptions, type Section } from './operations'
 
@@ -12,8 +12,6 @@ export interface Field {
 }
 
 const status: Field = { name: 'status', label: '发布状态', kind: 'select', options: publishOptions }
-const address: Field = { name: 'address', label: '店铺地址' }
-const location: Field[] = [{ name: 'lat', label: '纬度', kind: 'digit' }, { name: 'lng', label: '经度', kind: 'digit' }]
 const phone: Field = { name: 'phone', label: '联系电话' }
 export const platformOptions: Option[] = ['哔哩哔哩', '抖音'].map((label) => ({ label, value: label }))
 export const platformField: Field = { name: 'platform', label: '主要平台', kind: 'select', options: platformOptions }
@@ -21,9 +19,7 @@ export function displayPlatform(value: unknown) {
   return typeof value === 'string' && ['B站', 'B 站', 'bilibili'].includes(value) ? '哔哩哔哩' : value
 }
 
-export const reviewFields: Field[] = [address, ...location, phone]
-
-export function catalogFields(section: Section, bloggers: AdminChoice[] = []): Field[] {
+export function catalogFields(section: Section): Field[] {
   switch (section) {
     case 'shops': return [
       { name: 'category', label: '品类' }, phone, { name: 'hours', label: '营业时间', kind: 'time-range' },
@@ -37,10 +33,8 @@ export function catalogFields(section: Section, bloggers: AdminChoice[] = []): F
     ]
     case 'videos': return [
       { name: 'title', label: '视频标题' },
-      { name: 'bloggerId', label: '博主', kind: 'select', options: bloggers.map(({ id, name, platform }) => ({ label: name + (platform ? ' · ' + platform : ''), value: id })) },
-      { name: 'platform', label: '来源平台', hint: '例如抖音、B 站' }, { name: 'sourceUrl', label: '原视频链接', hint: 'https://' },
       { name: 'appId', label: '直达小程序 AppID（选填）' }, { name: 'path', label: '直达播放页路径（选填）' },
-      { name: 'visitDate', label: '视频发布日期', kind: 'date' }, { name: 'summary', label: '视频简介', kind: 'multiline' }, status,
+      { name: 'visitDate', label: '视频发布日期', kind: 'date' }, { name: 'summary', label: '视频简介', kind: 'multiline' },
     ]
     case 'offers': return [
       { name: 'title', label: '套餐名称' }, { name: 'price', label: '现价', kind: 'digit' },
@@ -54,6 +48,36 @@ export function catalogFields(section: Section, bloggers: AdminChoice[] = []): F
 
 export function shopPhotoInputs(photos: PhotoInput[]) {
   return photos.map(({ uploadId, thumbUploadId, externalUrl }) => externalUrl ? { externalUrl } : { uploadId, thumbUploadId })
+}
+
+export const groupBuyAppId = 'wx2c348cf579062e56'
+export const offerDefaults = { appId: groupBuyAppId, status: 'active' } as const
+
+export interface ShopDealsDraft {
+  offers: { key: string; form: Record<string, unknown>; changed: boolean }[]
+  platformShop: MiniProgramTarget | null
+  platformShopChanged: boolean
+}
+
+export function shopDealsDraft(shop?: Pick<ManagedShop, 'offers' | 'platformShop'>): ShopDealsDraft {
+  return {
+    offers: (shop?.offers || []).map((offer) => ({ key: offer.id, form: { ...offer }, changed: false })),
+    platformShop: shop?.platformShop ?? null,
+    platformShopChanged: false,
+  }
+}
+
+const offerInputFields = ['id', 'updatedAt', ...catalogFields('offers').map(({ name }) => name), 'photoUploadId', 'photoLink']
+
+export function shopDealChanges(draft: ShopDealsDraft | undefined) {
+  if (!draft) return {}
+  const offers = draft.offers.filter(({ changed }) => changed).map(({ form }) =>
+    Object.fromEntries(offerInputFields.filter((field) => Object.hasOwn(form, field)).map((field) => [field, form[field]])),
+  )
+  return {
+    ...(offers.length ? { offerChanges: offers } : {}),
+    ...(draft.platformShopChanged ? { platformShop: draft.platformShop } : {}),
+  }
 }
 
 export function shopPhotoSaveError(failure: unknown, hasExternalPhotos: boolean) {

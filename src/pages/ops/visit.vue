@@ -11,8 +11,8 @@ import type { BiliVideoInfo, ContentStatus, ManagedShop, PageResult, PhotoInput,
 import { chinaDate } from '../../../shared/domain'
 import { api, errorMessage } from '../../lib/api'
 import { markSectionsChanged } from '../../lib/content-revisions'
-import { uploadCover, uploadShopPhoto } from '../../lib/media'
-import { catalogFields, displayPlatform, platformField, shopPhotoInputs, shopPhotoSaveError, type Field } from '../../lib/operations-editor'
+import { uploadCover } from '../../lib/media'
+import { catalogFields, displayPlatform, platformField, shopDealChanges, shopDealsDraft, shopPhotoInputs, shopPhotoSaveError, type Field, type ShopDealsDraft } from '../../lib/operations-editor'
 
 interface VideoForm {
   id?: string
@@ -32,6 +32,8 @@ interface VideoForm {
   path?: string
   bloggerId?: string
   shopIds?: string[]
+  visitBlogger?: VisitBloggerChoice
+  visitShops?: VisitShopChoice[]
 }
 type ShopDetails = {
   category: string
@@ -53,10 +55,18 @@ interface ShopSelection {
   point?: Poi
   photos: PhotoInput[]
   details?: ShopDetails
+  deals?: ShopDealsDraft
   updatedAt?: string
   initial?: string
   loading?: boolean
   loadError?: string
+}
+type VisitShopInput = Partial<Poi> & Partial<Omit<ShopDetails, 'status'>> & ReturnType<typeof shopDealChanges> & {
+  poiId?: string
+  updatedAt?: string
+  details?: Omit<ShopDetails, 'status'> & { status?: ContentStatus }
+  status?: ContentStatus
+  photos?: ReturnType<typeof shopPhotoInputs>
 }
 interface ExistingVideo { id: string; title: string }
 const emptyBlogger = () => ({ name: '', platform: '', profile: '', bio: '', avatarUploadId: '', avatarLink: '' })
@@ -230,6 +240,7 @@ function fillShop(shop: ShopSelection, record: ShopRecord) {
   const { id, name, address, city, status, poiId } = record
   Object.assign(shop, { name, address, city, existing: { id, name, address, city, status, poiId, hasCover: Boolean(record.coverImageId) } })
   shop.details = shopDetails(record)
+  shop.deals = shopDealsDraft(record)
   shop.photos = record.photos || []
   shop.updatedAt = record.updatedAt
   shop.initial = shopSnapshot(shop)
@@ -251,7 +262,7 @@ async function loadShopDetails(shop: ShopSelection) {
   if (!shop.existing || shop.details || shop.loading) return
   shop.loading = true
   shop.loadError = ''
-  try { fillShop(shop, await api<ShopRecord>('adminRecord', { section: 'shops', id: shop.existing.id })) }
+  try { fillShop(shop, await api<ShopRecord>('adminRecord', { section: 'shops', id: shop.existing.id, includeOffers: true })) }
   catch (failure) { shop.loadError = errorMessage(failure) }
   finally { shop.loading = false }
 }
@@ -274,13 +285,16 @@ function shopStatus(shop: ShopSelection, visitStatus: ContentStatus): ContentSta
   return existing === 'draft' && visitStatus === 'published' ? 'published' : existing
 }
 
-function shopInput(shop: ShopSelection) {
-  if (!shop.details || !shopEdited(shop)) return { id: shop.existing?.id }
+function shopInput(shop: ShopSelection): VisitShopInput {
+  const dealChanges = shopDealChanges(shop.deals)
+  if (!shop.details || !shopEdited(shop)) {
+    return { id: shop.existing?.id, ...(Object.keys(dealChanges).length ? { updatedAt: shop.updatedAt, ...dealChanges } : {}) }
+  }
   const { status, ...fields } = shop.details
   const details = { ...fields, status: status === 'follow' ? undefined : status }
   const photos = shopPhotoInputs(shop.photos)
-  if (shop.existing) return { id: shop.existing.id, updatedAt: shop.updatedAt, details, photos }
-  return { ...shop.point, id: undefined, poiId: shop.point?.id, ...details, photos }
+  if (shop.existing) return { id: shop.existing.id, updatedAt: shop.updatedAt, details, photos, ...dealChanges }
+  return { ...shop.point, id: undefined, poiId: shop.point?.id, ...details, photos, ...dealChanges }
 }
 async function selectPoint(point: Poi) {
   if (selectingShop.value) return
@@ -296,27 +310,21 @@ async function selectPoint(point: Poi) {
     }
     if (shops.value.length >= 12) { error.value = '最多关联 12 家门店'; return }
     const details = shopDetails({ category: point.category, phone: (point.phone || '').split(/[;,，、]/)[0] })
-    shops.value.push({ key: point.id, name: point.name, address: point.address, city: point.city, point, photos: [], details })
+    shops.value.push({ key: point.id, name: point.name, address: point.address, city: point.city, point, photos: [], details, deals: shopDealsDraft() })
     editingShopKey.value = point.id
     showShopSearch.value = false
   } catch (failure) { error.value = errorMessage(failure) }
   finally { selectingShop.value = false }
 }
 
-async function upload(role: 'video' | 'avatar' | 'shop', paths: string[], shop?: ShopSelection) {
+async function upload(role: 'video' | 'avatar', paths: string[]) {
   if (uploading.value || !paths.length) return
-  uploading.value = shop?.key || role
+  uploading.value = role
   error.value = ''
   try {
-    if (role === 'shop' && shop) {
-      for (const path of paths) shop.photos.push(await uploadShopPhoto(path))
-    } else if (role === 'video') {
-      const image = await uploadCover(paths[0], 'video')
-      setCover(image.url, image.id)
-    } else if (role === 'avatar') {
-      const image = await uploadCover(paths[0], 'avatar')
-      setAvatar(image.url, image.id)
-    }
+    const image = await uploadCover(paths[0], role)
+    if (role === 'video') setCover(image.url, image.id)
+    else setAvatar(image.url, image.id)
   } catch (failure) {
     if (!String((failure as { errMsg?: string })?.errMsg || '').includes('cancel')) error.value = errorMessage(failure)
   } finally { uploading.value = '' }
@@ -355,16 +363,12 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
-    const item = await api<VideoForm>('adminRecord', { section: 'videos', id: entryId })
+    const { visitBlogger, visitShops, ...item } = await api<VideoForm>('adminRecord', { section: 'videos', id: entryId, includeVisitDetails: true })
     video.value = { ...item, platform: String(displayPlatform(item.platform) || '') }
     cover.value = item.coverUrl || ''
-    const [person, records] = await Promise.all([
-      item.bloggerId ? api<VisitBloggerChoice>('adminRecord', { section: 'bloggers', id: item.bloggerId }) : undefined,
-      Promise.all((item.shopIds || []).map((id) => api<ShopRecord>('adminRecord', { section: 'shops', id }))),
-    ])
-    if (person) chooseBlogger(person)
+    if (visitBlogger) chooseBlogger(visitBlogger)
     shops.value = []
-    records.forEach((shop) => linkShop({ ...shop, hasCover: Boolean(shop.coverImageId) }, shop))
+    visitShops?.forEach((shop) => linkShop(shop))
   } catch (failure) { error.value = errorMessage(failure) }
   finally { loading.value = false }
 }
@@ -397,12 +401,14 @@ async function save(status: ContentStatus) {
   saving.value = true
   try {
     const addedBlogger = addBlogger.value && !blogger.value
-    const changedShops = shops.value.some((shop) => shopEdited(shop) || (status === 'published' && shop.existing?.status === 'draft'))
+    const changedShops = shopInputs.some(({ updatedAt, id }) => updatedAt || !id) ||
+      (status === 'published' && shops.value.some((shop) => shop.existing?.status === 'draft'))
     await api('adminSaveVisit', { requestId: submitId, video: { ...video.value, status, visitDate: sourcePublicationDate.value || video.value.visitDate }, shops: shopInputs,
       blogger: blogger.value ? { id: blogger.value.id } : addedBlogger ? newBlogger.value : null })
     markSectionsChanged('videos')
     if (addedBlogger) markSectionsChanged('bloggers')
     if (changedShops) markSectionsChanged('shops')
+    if (shopInputs.some((shop) => shop.offerChanges?.length)) markSectionsChanged('offers')
     wx.navigateBack()
   } catch (failure) {
     error.value = shopPhotoSaveError(failure, shopInputs.some((shop) => shop.photos?.some((photo) => photo.externalUrl)))
@@ -423,7 +429,7 @@ onLoad((query) => {
 async function loadRequestedShop(id: string) {
   loading.value = true
   try {
-    const shop = await api<ShopRecord>('adminRecord', { section: 'shops', id })
+    const shop = await api<ShopRecord>('adminRecord', { section: 'shops', id, includeOffers: true })
     linkShop({ ...shop, hasCover: Boolean(shop.coverImageId) }, shop)
   } catch (failure) { error.value = errorMessage(failure) }
   finally { loading.value = false }
@@ -514,7 +520,7 @@ async function loadRequestedShop(id: string) {
                 <view><text>{{ shop.name }}</text><text class="micro">{{ [shop.city, shop.address].filter(Boolean).join(' · ') }}</text></view>
                 <AppButton size="small" variant="quiet" :disabled="saving || !!uploading" @click="shops.splice(index, 1)">移除</AppButton>
               </view>
-              <AppButton size="small" variant="secondary" :disabled="saving"
+              <AppButton size="small" variant="secondary" :disabled="saving || !!uploading"
                 :icon="editingShopKey === shop.key ? 'arrow-up' : 'arrow-down'" @click="toggleShopDetails(shop)">
                 {{ editingShopKey === shop.key ? '收起门店资料' : '编辑门店资料' }}
               </AppButton>
@@ -524,9 +530,9 @@ async function loadRequestedShop(id: string) {
                   <up-alert type="error" :description="shop.loadError" show-icon />
                   <AppButton size="small" variant="secondary" @click="loadShopDetails(shop)">重试</AppButton>
                 </template>
-                <OpsShopForm v-else-if="shop.details" embedded :form="shop.details" v-model:checks="shop.details.checks" v-model:photos="shop.photos"
-                  :uploading="uploading === shop.key" :disabled="saving || (!!uploading && uploading !== shop.key)"
-                  @field="(name, value) => setShopField(shop, name, value)" @upload="upload('shop', $event, shop)" @error="error = $event" />
+                <OpsShopForm v-else-if="shop.details && shop.deals" embedded :form="shop.details" v-model:checks="shop.details.checks" v-model:photos="shop.photos" v-model:deals="shop.deals"
+                  :disabled="saving || (!!uploading && uploading !== shop.key)" @field="(name, value) => setShopField(shop, name, value)"
+                  @uploading="uploading = $event ? shop.key : ''" @error="error = $event" />
               </view>
             </view>
             <VisitShopPicker v-if="showShopSearch" @existing="linkShop" @new-point="selectPoint" />

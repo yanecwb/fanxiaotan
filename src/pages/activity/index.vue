@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, shallowRef } from 'vue'
 import { onLoad, onPullDownRefresh, onShow } from '@dcloudio/uni-app'
-import { feedbackLabels, shopRequestOutcomes, type MyActivity, type PageResult } from '../../../shared/domain'
+import { chinaDateTime, feedbackLabels, shopRequestOutcomes, type MyActivity, type PageResult } from '../../../shared/domain'
 import AppButton from '../../components/AppButton.vue'
 import RefreshStatus from '../../components/RefreshStatus.vue'
 import { api, errorMessage } from '../../lib/api'
@@ -23,13 +23,6 @@ const activityTitles = { comments: '门店评论', feedback: '我的反馈', req
 const emptyLabels = { comments: '暂无门店评论', feedback: '暂无反馈记录', request: '暂无收录申请' }
 const skeletons = [1, 2, 3]
 let loadedTaskRevision = -1
-
-function formatTime(value: string) {
-  const timestamp = Date.parse(value)
-  return Number.isFinite(timestamp)
-    ? new Date(timestamp + 8 * 60 * 60 * 1000).toISOString().slice(0, 16).replace('T', ' ')
-    : ''
-}
 
 async function load(append = false) {
   if (loading.value || (append && next.value === null)) return
@@ -114,7 +107,7 @@ onPullDownRefresh(async () => {
         <view v-if="row.kind === 'request'" class="request-heading">
           <view class="activity-copy">
             <text class="request-name">{{ row.name }}</text>
-            <text class="activity-time">{{ row.city }} · {{ formatTime(row.createdAt) }}</text>
+            <text class="activity-time">{{ row.city }} · {{ chinaDateTime(row.createdAt) }}</text>
           </view>
           <text class="activity-status" :class="'status-' + (row.outcome || row.status)">{{ statusLabel(row) }}</text>
         </view>
@@ -127,7 +120,7 @@ onPullDownRefresh(async () => {
               </text>
             </view>
             <text v-if="row.kind === 'comments' || row.note" class="activity-content">{{ row.kind === 'comments' ? row.body : row.note }}</text>
-            <text class="activity-time">{{ formatTime(row.createdAt) }}</text>
+            <text class="activity-time">{{ chinaDateTime(row.createdAt) }}</text>
           </view>
           <view class="shop-preview" :class="{ 'shop-link': !!row.shop.id }" :role="row.shop.id ? 'button' : undefined"
             :aria-label="row.shop.id ? '查看' + row.shop.name : row.shop.name + '，门店暂不可查看'"
@@ -144,7 +137,7 @@ onPullDownRefresh(async () => {
           <view v-if="row.status === 'done'" class="feedback-result">
             <text class="result-label">处理结果</text>
             <text :class="{ muted: !row.reply }">{{ row.reply || '暂无公开回复' }}</text>
-            <text v-if="row.reviewedAt" class="activity-time request-reviewed">{{ formatTime(row.reviewedAt) }}</text>
+            <text v-if="row.reviewedAt" class="activity-time request-reviewed">{{ chinaDateTime(row.reviewedAt) }}</text>
           </view>
           <button v-if="row.shop?.id" class="request-shop" @tap="openShop(row.shop.id)">
             <image v-if="row.shop.photo" class="shop-cover" :src="row.shop.photo" mode="aspectFill" lazy-load />
