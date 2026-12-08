@@ -24,7 +24,7 @@ export function catalogFields(section: Section): Field[] {
     case 'shops': return [
       { name: 'category', label: '品类' }, phone, { name: 'hours', label: '营业时间', kind: 'time-range' },
       { name: 'avgPrice', label: '人均消费', kind: 'digit' },
-      { name: 'rating', label: '门店评分（选填）', kind: 'digit', hint: '0–5 分，可填一位小数，如 4.5' }, status,
+      { name: 'rating', label: '店铺评分（选填）', kind: 'digit', hint: '0–5 分，可填一位小数，如 4.5' }, status,
     ]
     case 'bloggers': return [
       { name: 'name', label: '博主昵称' }, platformField, { name: 'bio', label: '简介', kind: 'multiline' },
@@ -87,14 +87,14 @@ export function shopPhotoSaveError(failure: unknown, hasExternalPhotos: boolean)
     : message
 }
 
-export const offerTemplate = '门店编号\t套餐名称\t现价\t原价\t目标AppID\t页面路径\t有效期'
+export const offerTemplate = '店铺编号\t套餐名称\t现价\t原价\t目标AppID\t页面路径\t有效期'
 
 export function parseOfferBatch(source: string, shops: AdminChoice[]) {
-  const lines = source.split(/\r?\n/).filter((line) => line.trim() && !line.startsWith('门店编号\t'))
+  const lines = source.split(/\r?\n/).filter((line) => line.trim() && !line.startsWith('店铺编号\t'))
   return lines.map((line, index) => {
     const [shopId, title, price, originalPrice = '', appId = '', path = '', expireAt = ''] = line.split('\t').map((value) => value.trim())
     const shop = shops.find(({ id }) => id === shopId)
-    const error = !shop ? '门店编号不存在' : !title ? '缺少套餐名称' : !price || !Number.isFinite(Number(price)) || Number(price) < 0 ? '现价格式有误' : ''
+    const error = !shop ? '店铺编号不存在' : !title ? '缺少套餐名称' : !price || !Number.isFinite(Number(price)) || Number(price) < 0 ? '现价格式有误' : ''
     return { line: index + 1, label: error || shop?.name + ' · ' + title + ' · ¥' + price, error, value: { shopId, title, price, originalPrice, appId, path, expireAt, status: 'paused' } }
   })
 }

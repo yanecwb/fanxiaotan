@@ -154,7 +154,7 @@ onPullDownRefresh(refresh)
 <template>
   <view class="content-shell ops-page">
     <view class="ops-intro">
-      <view><text class="ops-intro-title">探店内容</text><text class="ops-intro-subtitle">关联视频、博主和门店</text></view>
+      <view><text class="ops-intro-title">探店内容</text><text class="ops-intro-subtitle">关联视频、博主和店铺</text></view>
       <AppButton icon="plus" size="small" @click="openVisit()">录入探店</AppButton>
     </view>
     <view class="ops-nav">
@@ -184,7 +184,7 @@ onPullDownRefresh(refresh)
       <EmptyState v-else-if="!list.rows.length" compact :title="selection.submitted ? '没有匹配的记录' : '暂无记录'"
         :description="selection.submitted ? '可以更换关键词或筛选条件。' : undefined" />
       <up-cell-group v-else :border="false">
-        <up-cell v-for="(row, index) in list.rows" :key="row.id" :title="row.name || row.title || '门店评论'" :label="description(row)"
+        <up-cell v-for="(row, index) in list.rows" :key="row.id" :title="row.name || row.title || '店铺评论'" :label="description(row)"
           :title-style="{ fontWeight: '650' }" :border="index < list.rows.length - 1" is-link @click="open(row.id)">
           <template v-if="thumbnailIcon" #icon>
             <view class="row-thumbnail" :class="{ 'row-avatar': section === 'bloggers' }">

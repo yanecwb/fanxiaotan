@@ -180,7 +180,7 @@ const pins = computed<Pin[]>(() => cityLayer.value
     return {
       id, lat: shop.lat, lng: shop.lng,
       card: { name: cardShop.name, address: cardShop.address, photo: cardShop.photo, photoFileId: cardShop.photoFileId, shopCount: group.length },
-      title: group.length === 1 ? shop.name : group.length + ' 家门店',
+      title: group.length === 1 ? shop.name : group.length + ' 家店铺',
       selected: selectedPinId.value === id,
     }
   }))
@@ -391,7 +391,7 @@ function openShopsAtPin(shops: ShopPoint[], start = 0) {
   const remaining = shops.length - start
   const page = shops.slice(start, start + (remaining > 6 ? 5 : 6))
   const itemList = page.map(({ name }) => name)
-  if (remaining > page.length) itemList.push('查看更多门店')
+  if (remaining > page.length) itemList.push('查看更多店铺')
   wx.showActionSheet({
     itemList,
     success: ({ tapIndex }) => {
@@ -522,7 +522,7 @@ function locate(recenter: boolean) {
         title: '定位暂不可用',
         content: hasAdminAccess()
           ? '请在微信公众平台的「用户隐私保护指引」中添加「位置信息」，生效后再试。'
-          : '小程序的定位声明暂未生效，你仍可在地图上查看门店。',
+          : '小程序的定位声明暂未生效，你仍可在地图上查看店铺。',
         showCancel: false,
       })
       return
@@ -544,7 +544,7 @@ function locateFromMap() {
       useNationalRecommendations()
       wx.showModal({
         title: '开启定位权限',
-        content: '开启后可查看你与门店的直线距离，并推荐附近门店。',
+        content: '开启后可查看你与店铺的直线距离，并推荐附近店铺。',
         confirmText: '去设置',
         success: ({ confirm }) => {
           if (!confirm || !pageActive) { locationSettingsPending = false; return }
@@ -665,7 +665,7 @@ onUnload(() => {
         </view>
         <view v-else-if="homeCreators.length" class="creators-grid">
           <view v-for="blogger in homeCreators" :key="blogger.id" class="creator-entry" :class="{ active: bloggerIds.includes(blogger.id) }">
-            <button class="creator" :aria-label="bloggerIds.includes(blogger.id) ? '查看' + blogger.name + '的主页' : '筛选' + blogger.name + '探过的门店'"
+            <button class="creator" :aria-label="bloggerIds.includes(blogger.id) ? '查看' + blogger.name + '的主页' : '筛选' + blogger.name + '探过的店铺'"
               @click="tapCreator(blogger)">
               <view class="avatar-border"><CreatorAvatar :blogger="blogger" /></view><text>{{ blogger.name }}</text>
             </button>
@@ -701,7 +701,7 @@ onUnload(() => {
         </view>
         <view v-else class="empty-recommendations">
           <button v-if="recommendationState === 'error'" class="quiet-link" @click="loadRecommendations()">加载失败，点此重试</button>
-          <EmptyState v-else compact title="暂无已发布门店" />
+          <EmptyState v-else compact title="暂无已发布店铺" />
         </view>
       </view>
     </view>

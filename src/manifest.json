@@ -10,7 +10,7 @@
     "optimization": { "subPackages": true },
     "setting": { "urlCheck": true },
     "usingComponents": true,
-    "permission": { "scope.userLocation": { "desc": "用于定位所在城市、推荐附近门店并计算距离" } },
+    "permission": { "scope.userLocation": { "desc": "用于定位所在城市、推荐附近店铺并计算距离" } },
     "requiredPrivateInfos": ["getLocation", "chooseLocation"],
     "__usePrivacyCheck__": true,
     "lazyCodeLoading": "requiredComponents"

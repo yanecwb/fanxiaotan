@@ -91,7 +91,7 @@ onBeforeUnmount(() => { ++serial })
         <text>{{ error }}</text><button class="state-action" @tap="search()">重试</button>
       </template>
     </view>
-    <EmptyState v-else compact title="未找到相关门店" description="可以调整店名或城市后再试。">
+    <EmptyState v-else compact title="未找到相关店铺" description="可以调整店名或城市后再试。">
       <button class="state-action" @tap="openRequest">申请收录</button>
     </EmptyState>
   </view>

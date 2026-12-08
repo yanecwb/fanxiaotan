@@ -16,7 +16,7 @@ const tabs = [{ name: '添加团购' }, { name: '店铺详情' }]
 const formLabel = { fontWeight: '650', color: '#202b24' }
 const platformFields: (Field & { name: keyof MiniProgramTarget })[] = [
   { name: 'appId', label: '目标小程序 AppID' },
-  { name: 'path', label: '平台门店页面路径或小程序链接', hint: '填写这家门店的平台详情页' },
+  { name: 'path', label: '平台店铺页面路径或小程序链接', hint: '填写这家店铺的平台详情页' },
 ]
 const current = ref(0)
 const opened = ref('')
@@ -80,7 +80,7 @@ function setUploading(value: boolean) {
       </view>
     </view>
     <view v-else class="deals-panel">
-      <text class="deals-hint">配置后，门店详情会显示「查看平台店铺」入口。</text>
+      <text class="deals-hint">配置后，店铺详情会显示「查看平台店铺」入口。</text>
       <up-form :model="modelValue.platformShop || {}" label-position="top" label-width="100%" :label-style="formLabel">
         <OpsField v-for="field in platformFields" :key="field.name" :field="field"
           :model-value="modelValue.platformShop?.[field.name] ?? (field.name === 'appId' ? groupBuyAppId : '')"

@@ -20,10 +20,10 @@ const moreError = ref(false)
 
 const commentStatus = { pending: '待审核', approved: '已公开', rejected: '未通过', hidden: '已下架' }
 const feedbackStatus = { pending: '待处理', working: '处理中', done: '已处理' }
-const activityTitles = { comments: '门店评论', feedback: '我的反馈', request: '收录申请' }
+const activityTitles = { comments: '店铺评论', feedback: '我的反馈', request: '收录申请' }
 const emptyStates = {
-  comments: { title: '暂无门店评论', description: '在门店详情提交评论后，可以在这里查看审核进度。' },
-  feedback: { title: '暂无反馈记录', description: '在门店详情提交纠错后，可以在这里查看处理结果。' },
+  comments: { title: '暂无店铺评论', description: '在店铺详情提交评论后，可以在这里查看审核进度。' },
+  feedback: { title: '暂无反馈记录', description: '在店铺详情提交纠错后，可以在这里查看处理结果。' },
   request: { title: '暂无收录申请', description: '没搜到想去的店？点击「申请收录」推荐给我们。' },
 }
 const skeletons = [1, 2, 3]
@@ -128,7 +128,7 @@ onPullDownRefresh(async () => {
             <text class="activity-time">{{ chinaDateTime(row.createdAt) }}</text>
           </view>
           <view class="shop-preview" :class="{ 'shop-link': !!row.shop.id }" :role="row.shop.id ? 'button' : undefined"
-            :aria-label="row.shop.id ? '查看' + row.shop.name : row.shop.name + '，门店暂不可查看'"
+            :aria-label="row.shop.id ? '查看' + row.shop.name : row.shop.name + '，店铺暂不可查看'"
             @tap="row.shop.id && openShop(row.shop.id)">
             <image v-if="row.shop.photo" class="shop-cover" :src="row.shop.photo" mode="aspectFill" lazy-load aria-hidden="true" />
             <view v-else class="shop-cover shop-placeholder" aria-hidden="true"><up-icon name="photo" size="18" color="#9B7377" /></view>
@@ -148,7 +148,7 @@ onPullDownRefresh(async () => {
             <image v-if="row.shop.photo" class="shop-cover" :src="row.shop.photo" mode="aspectFill" lazy-load />
             <text>{{ row.shop.name }}</text><up-icon name="arrow-right" size="14" color="#73151D" />
           </button>
-          <text v-else-if="row.outcome === 'accepted'" class="activity-time">门店暂不可查看</text>
+          <text v-else-if="row.outcome === 'accepted'" class="activity-time">店铺暂不可查看</text>
         </template>
         <view v-if="row.kind === 'feedback'" class="feedback-result">
           <text class="result-label">反馈结果</text>

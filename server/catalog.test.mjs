@@ -16,7 +16,7 @@ import { normalizedSource, videoInfo } from '../cloudfunctions/explore/bilibili.
 import { cityOverviewMaxAge, parseCitySnapshot } from '../src/lib/map-overview-prefetch.ts'
 import { appTabBarHeight } from '../src/lib/layout.ts'
 
-test('门店距离在 1000 米切换单位，保留两位公里小数', () => {
+test('店铺距离在 1000 米切换单位，保留两位公里小数', () => {
   assert.equal(formatDistance(0), '0米')
   assert.equal(formatDistance(999.9), '999米')
   assert.equal(formatDistance(1000), '1.00公里')
@@ -116,7 +116,7 @@ async function published(context) {
   return { first, second, author, nextAuthor, firstVideo, secondVideo }
 }
 
-test('发布门店需要封面，视频草稿也需要原片链接', async () => {
+test('发布店铺需要封面，视频草稿也需要原片链接', async () => {
   const context = fixture()
   await assert.rejects(operations.adminSaveShop({ ...shopFields, photos: [] }, context), /至少一张图片/)
   const shop = await operations.adminSaveShop({ ...shopFields, status: 'draft', photos: [] }, context)
@@ -125,7 +125,7 @@ test('发布门店需要封面，视频草稿也需要原片链接', async () =>
   assert.equal(await context.repo.total('videos'), 0)
 })
 
-test('统一录入可先建草稿，再一次发布视频、博主、门店及关联', async () => {
+test('统一录入可先建草稿，再一次发布视频、博主、店铺及关联', async () => {
   const context = fixture()
   const { repo } = context
   const bv = 'BV17x411w7KC'
@@ -171,7 +171,7 @@ test('统一录入可先建草稿，再一次发布视频、博主、门店及�
   await assert.rejects(operations.adminSaveBlogger({ ...visit.blogger, profile: 'https://space.bilibili.com/123?share=1' }, context), /博主已收录/)
 })
 
-test('探店草稿同步更新已有门店，保留未编辑的照片并检查门店版本', async () => {
+test('探店草稿同步更新已有店铺，保留未编辑的照片并检查店铺版本', async () => {
   const context = fixture()
   const { id } = await operations.adminSaveShop({ ...shopFields, poiId: 'known-point', category: '简餐' }, context)
   const original = await operations.adminRecord({ section: 'shops', id }, context)
@@ -258,7 +258,7 @@ test('自动导入的B站封面和来源快照随视频保存，编辑时保留�
   assert.equal((await context.repo.get('videos', id)).visitDate, '')
 })
 
-test('视频两侧关系独立，博主和门店筛选去重', async () => {
+test('视频两侧关系独立，博主和店铺筛选去重', async () => {
   const context = fixture()
   const { first, second, author, nextAuthor, firstVideo } = await published(context)
   assert.equal(await context.repo.total('links'), 3)
@@ -278,7 +278,7 @@ test('视频两侧关系独立，博主和门店筛选去重', async () => {
   assert.equal(videoDetail.aid, undefined)
 })
 
-test('运营列表批量返回门店封面、博主头像和视频封面', async () => {
+test('运营列表批量返回店铺封面、博主头像和视频封面', async () => {
   const context = fixture()
   const { first, second, author, firstVideo } = await published(context)
   const avatar = 'https://images.example/blogger.jpg'
@@ -312,7 +312,7 @@ test('运营列表批量返回门店封面、博主头像和视频封面', async
   assert.equal(video.thumbnailFileId, 'cloud://video-cover')
 })
 
-test('已发布的 R2 门店封面可同步到云存储并供地图读取', async () => {
+test('已发布的 R2 店铺封面可同步到云存储并供地图读取', async () => {
   const context = fixture()
   const { first } = await published(context)
   const shop = await context.repo.get('shops', first.id)
@@ -344,7 +344,7 @@ test('已发布的 R2 门店封面可同步到云存储并供地图读取', asyn
   await assert.rejects(operation(input), /尚未发布/)
 })
 
-test('外链图片支持发布、回显和编辑，并可与云存储门店照片混用', async () => {
+test('外链图片支持发布、回显和编辑，并可与云存储店铺照片混用', async () => {
   const context = fixture()
   const uploadedPhoto = photo('inside')
   const externalUrl = 'https://images.example/store.jpg?size=large&v=1'
@@ -393,7 +393,7 @@ test('外链图片支持发布、回显和编辑，并可与云存储门店照�
   assert.equal((await catalog.getVideo({ id: visit.id }, context)).coverFileId, 'cloud://video-cover')
 })
 
-test('地图按多位博主取门店并集，重复门店只计一次', async () => {
+test('地图按多位博主取店铺并集，重复店铺只计一次', async () => {
   const context = fixture()
   const { first, second, author, nextAuthor } = await published(context)
   const outside = await operations.adminSaveShop({ ...shopFields, name: '另一家店', lng: 104.12, photos: [photo('outside')] }, context)
@@ -421,7 +421,7 @@ test('地图按多位博主取门店并集，重复门店只计一次', async ()
   await assert.rejects(catalog.getMap({ layer: 'cities', bloggerIds: [...bloggerIds, outsideAuthor.id, 'fourth'] }, context), /最多可选 3 位博主/)
 })
 
-test('门店探店卡片显示来源发布日期与公开数据，签名失败时仍提供云端封面文件', async () => {
+test('店铺探店卡片显示来源发布日期与公开数据，签名失败时仍提供云端封面文件', async () => {
   const context = fixture()
   const { first, firstVideo, secondVideo } = await published(context)
   const row = await context.repo.get('videos', firstVideo.id)
@@ -439,7 +439,7 @@ test('门店探店卡片显示来源发布日期与公开数据，签名失败�
   assert.equal(undated.stats, undefined)
 })
 
-test('地图和店名搜索只查询一次门店关联，轻量地图保留图钉和封面', async () => {
+test('地图和店名搜索只查询一次店铺关联，轻量地图保留图钉和封面', async () => {
   const context = fixture()
   const { first, author } = await published(context)
   const originalList = context.repo.list.bind(context.repo)
@@ -475,7 +475,7 @@ test('预拉取接受微信返回的城市概览，拒绝过期或不完整的�
   assert.equal(parseCitySnapshot(JSON.stringify({ ...snapshot, cities: [{ ...data.cities[0], lat: 140 }] }), now), undefined)
 })
 
-test('门店首屏合并查询评论，只返回审核通过的记录', async () => {
+test('店铺首屏合并查询评论，只返回审核通过的记录', async () => {
   const context = fixture()
   const { first } = await published(context)
   const records = [['public-comment', 'approved'], ['private-comment', 'pending']]
@@ -519,7 +519,7 @@ test('评论时间按北京时间展示到分钟，跨日后显示正确日期',
   assert.equal(chinaDateTime('invalid'), '')
 })
 
-test('运营评分可选、限制一位小数并随门店详情返回，旧客户端保存时保留评分', async () => {
+test('运营评分可选、限制一位小数并随店铺详情返回，旧客户端保存时保留评分', async () => {
   const context = fixture()
   const { first } = await published(context)
   const initial = await catalog.getShopDetail({ id: first.id }, context)
@@ -558,7 +558,7 @@ test('换封面与审核评论只更新各自业务记录', async () => {
   assert.equal(await context.repo.total('shops'), 2)
 })
 
-test('待办处理与门店复核原子更新，团购展示遵守平台开关', async () => {
+test('待办处理与店铺复核原子更新，团购展示遵守平台开关', async () => {
   const context = fixture()
   const { first } = await published(context)
   const shop = await context.repo.get('shops', first.id)
@@ -574,7 +574,7 @@ test('待办处理与门店复核原子更新，团购展示遵守平台开关',
   assert.equal((await catalog.getShopDetail({ id: shop.id }, context)).offers.length, 1)
 })
 
-test('完成反馈时共用门店保存，可换点位、修改图片和团购，点位冲突时保留待办', async () => {
+test('完成反馈时共用店铺保存，可换点位、修改图片和团购，点位冲突时保留待办', async () => {
   const context = fixture()
   const { first, second } = await published(context)
   const read = (id) => operations.adminRecord({ section: 'shops', id, includeOffers: true }, context)
@@ -586,7 +586,7 @@ test('完成反馈时共用门店保存，可换点位、修改图片和团购�
     poiId: 'occupied-review-point', photos: [photo('corrected')], platformShop: { appId, path: 'pages/store' },
     offerChanges: [{ appId, path: 'pages/deal', title: '午市套餐', price: 39, status: 'active' }],
   }
-  const review = { id, status: 'done', updatedAt: context.now, resolution: '已核对门店资料', shopUpdate }
+  const review = { id, status: 'done', updatedAt: context.now, resolution: '已核对店铺资料', shopUpdate }
   context.now = '2026-11-24T02:00:00.000Z'
   await assert.rejects(operations.adminReviewTask(review, context), { code: 'CONFLICT' })
   assert.equal((await context.repo.get('tasks', id)).status, 'pending')
@@ -605,7 +605,7 @@ test('完成反馈时共用门店保存，可换点位、修改图片和团购�
   assert.equal((await context.repo.get('tasks', id)).status, 'done')
 })
 
-test('录入门店和探店不产生待办，其他反馈需要填写说明', async () => {
+test('录入店铺和探店不产生待办，其他反馈需要填写说明', async () => {
   const context = fixture()
   const { first } = await published(context)
   await operations.adminSaveVisit({ requestId: 'draft-without-task',
@@ -616,7 +616,7 @@ test('录入门店和探店不产生待办，其他反馈需要填写说明', as
   const base = { shopId: first.id, requestId: 'other-note' }
   await assert.rejects(catalog.submitFeedback({ ...base, type: 'other', note: '   ' }, context), /请填写反馈说明/)
   assert.equal(await context.repo.total('tasks'), 0)
-  await catalog.submitFeedback({ ...base, type: 'other', note: '图片与门店不符' }, context)
+  await catalog.submitFeedback({ ...base, type: 'other', note: '图片与店铺不符' }, context)
   await catalog.submitFeedback({ ...base, requestId: 'phone-no-note', type: 'phone' }, context)
   assert.equal(await context.repo.total('tasks'), 2)
 })
@@ -653,7 +653,7 @@ test('个人记录只返回本人的评论和反馈，处理完成后显示结�
   assert.deepEqual(previous.shop, { name: shopFields.name, photo: '' })
 })
 
-test('收录申请关联门店后继续处理中，公开门店核验通过后才展示结果和门店入口', async () => {
+test('收录申请关联店铺后继续处理中，公开店铺核验通过后才展示结果和店铺入口', async () => {
   const context = fixture()
   const { author } = await published(context)
   const requestInput = { requestId: 'new-shop', name: '河边包子铺', city: '成都', source: '食记' }
@@ -683,7 +683,7 @@ test('收录申请关联门店后继续处理中，公开门店核验通过后�
 
   await operations.adminSaveVideo({ title: '早饭探店', platform: 'B站', bloggerId: author.id, shopIds: [shopId],
     sourceUrl: 'https://example.com/baozi', coverUploadId: 'video-baozi', status: 'published' }, working)
-  const decision = { id, status: 'done', outcome: 'accepted', shopId, publicReply: '已核对并收录这家门店' }
+  const decision = { id, status: 'done', outcome: 'accepted', shopId, publicReply: '已核对并收录这家店铺' }
   await assert.rejects(operations.adminReviewTask({ ...decision, updatedAt: context.now }, working), { code: 'CONFLICT' })
   await operations.adminReviewTask({ ...decision, updatedAt: working.now }, working)
   const [done] = (await sources()).rows
@@ -704,7 +704,7 @@ test('未收录的申请公开给申请人的回复，历史内部说明仍仅�
   const legacy = await catalog.submitShopRequest({ ...base, requestId: 'legacy' }, context)
   const decision = { id: current.id, status: 'done', outcome: 'declined' }
   await assert.rejects(operations.adminReviewTask({ ...decision, publicReply: '' }, context), /请填写给申请人的回复/)
-  await operations.adminReviewTask({ ...decision, publicReply: '来源未包含该门店，请补充资料后再次申请' }, context)
+  await operations.adminReviewTask({ ...decision, publicReply: '来源未包含该店铺，请补充资料后再次申请' }, context)
   await operations.adminReviewTask({ id: legacy.id, status: 'done', resolution: '历史内部处理说明' }, context)
   const { rows } = await catalog.listMyActivity({ kind: 'request' }, context)
   const declined = rows.find(({ id }) => id === current.id)
@@ -735,7 +735,7 @@ test('个人评论按提交时间倒序分页，每条记录只出现一次', as
   assert.equal(lastPage.next, null)
 })
 
-test('门店收藏按账号隔离，重复保存不产生新记录，下架门店仍可取消收藏', async () => {
+test('店铺收藏按账号隔离，重复保存不产生新记录，下架店铺仍可取消收藏', async () => {
   const context = fixture()
   const { first, second } = await published(context)
   const other = { ...context, actor: 'another-visitor' }
@@ -773,7 +773,7 @@ test('门店收藏按账号隔离，重复保存不产生新记录，下架门�
   assert.equal((await list()).rows.length, 2)
 })
 
-test('套餐图片可选，支持上传、外链和移除，并随门店详情返回', async () => {
+test('套餐图片可选，支持上传、外链和移除，并随店铺详情返回', async () => {
   const context = fixture()
   const { first } = await published(context)
   await operations.adminSetMeituan({ enabled: true }, context)
@@ -804,7 +804,7 @@ test('套餐图片可选，支持上传、外链和移除，并随门店详情�
   assert.equal((await readOffer()).originalPrice, undefined)
 })
 
-test('门店能同时录入多个套餐和平台店铺，也能单独清除平台入口', async () => {
+test('店铺能同时录入多个套餐和平台店铺，也能单独清除平台入口', async () => {
   const context = fixture()
   const platformShop = { appId: 'wx2c348cf579062e56', path: 'pages/store?id=123' }
   const offer = { ...platformShop, path: 'pages/order', title: '午市套餐', price: 28, status: 'active' }
@@ -833,7 +833,7 @@ test('门店能同时录入多个套餐和平台店铺，也能单独清除平�
   assert.equal((await detail()).offers.length, 2)
 })
 
-test('录入探店和单独录入使用相同套餐校验，视频关联摘要按门店顺序返回', async () => {
+test('录入探店和单独录入使用相同套餐校验，视频关联摘要按店铺顺序返回', async () => {
   const context = fixture()
   const existing = await operations.adminSaveShop({ ...shopFields, poiId: 'existing-deals-shop' }, context)
   const platformShop = { appId: 'wx2c348cf579062e56', path: 'pages/store' }
@@ -865,7 +865,7 @@ test('录入探店和单独录入使用相同套餐校验，视频关联摘要�
   const other = record.visitShops[1]
   await assert.rejects(operations.adminSaveShop({ ...shopFields, ...other, updatedAt: context.now, poiId: 'new-deals-shop',
     offerChanges: [{ ...saved.offers[0], status: 'paused' }],
-  }, context), /只能编辑当前门店的套餐/)
+  }, context), /只能编辑当前店铺的套餐/)
 })
 
 test('首页博主目录支持每批读取 60 位，旧列表分页仍为 20 位', async () => {
@@ -1044,7 +1044,7 @@ test('个人资料按调用者隔离，改名保留头像，替换或恢复默�
   assert.deepEqual(await profiles.getMyProfile({}, context), { ...empty, nickname: '饭小探' })
 })
 
-test('聚焦门店时先移动中心，再保持目标居中放大', () => {
+test('聚焦店铺时先移动中心，再保持目标居中放大', () => {
   const from = { lat: 34, lng: 110, zoom: 4.5 }
   const target = { lat: 22.54, lng: 114.06, zoom: 16 }
   assert.deepEqual(cameraStops(from, target), [{ ...target, zoom: from.zoom }, target])
@@ -1065,7 +1065,7 @@ test('聚焦门店时先移动中心，再保持目标居中放大', () => {
   assert.ok((final.east - final.west) < (centered.east - centered.west) / 100)
 })
 
-test('市域取景给分散门店留出边距，单店回退到正常缩放', () => {
+test('市域取景给分散店铺留出边距，单店回退到正常缩放', () => {
   const current = { zoom: 9, bounds: { west: 104, east: 106, north: 31.7, south: 30 } }
   const city = { west: 104.04, east: 105.36, north: 31.4, south: 30.25 }
   const camera = fitMapBounds(city, { width: 390, height: 400 }, 4, 13, current)
@@ -1076,7 +1076,7 @@ test('市域取景给分散门店留出边距，单店回退到正常缩放', ()
   assert.equal(fitMapBounds(single, { width: 390, height: 400 }, 4, 13, current).zoom, 13)
 })
 
-test('城市标记返回实际门店范围，聚焦后只读取该市符合筛选的门店', async () => {
+test('城市标记返回实际店铺范围，聚焦后只读取该市符合筛选的店铺', async () => {
   const context = fixture()
   const { first, second, nextAuthor } = await published(context)
   const east = await context.repo.get('shops', second.id)

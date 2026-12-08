@@ -1,7 +1,7 @@
 import type { TaskStatus } from '../../shared/domain'
 
 export const sections = [
-  { key: 'shops', label: '门店', create: '录入门店', save: 'adminSaveShop' },
+  { key: 'shops', label: '店铺', create: '录入店铺', save: 'adminSaveShop' },
   { key: 'bloggers', label: '博主', create: '录入博主', save: 'adminSaveBlogger' },
   { key: 'videos', label: '探店视频', create: '录入视频', save: 'adminSaveVideo' },
   { key: 'tasks', label: '反馈与收录', create: '', save: 'adminReviewTask' },

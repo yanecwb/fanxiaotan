@@ -166,7 +166,7 @@ function feedback() {
 onLoad((options) => {
   shopId = options?.id || ''
   if (shopId) void load()
-  else pageError.value = '缺少门店编号'
+  else pageError.value = '缺少店铺编号'
 })
 onShareAppMessage(() => ({
   title: shop.value?.name || '饭小探',
@@ -205,10 +205,10 @@ onShow(() => {
         </view>
       </view>
       <view v-if="shop?.images.length" class="gallery">
-        <scroll-view scroll-x enhanced :show-scrollbar="false" class="gallery-scroll" aria-label="门店相册">
+        <scroll-view scroll-x enhanced :show-scrollbar="false" class="gallery-scroll" aria-label="店铺相册">
           <view class="gallery-track" :class="{ single: shop.images.length === 1 }">
             <button v-for="(photo, index) in shop.images" :key="index" class="gallery-frame"
-              :aria-label="'预览门店图片 ' + (index + 1)" @click="preview(photo)">
+              :aria-label="'预览店铺图片 ' + (index + 1)" @click="preview(photo)">
               <image :src="photo" mode="aspectFill" :lazy-load="index > 2" />
             </button>
           </view>
@@ -224,7 +224,7 @@ onShow(() => {
       </view>
     </view>
 
-    <view v-if="showSkeleton" class="content-shell shop-content" aria-label="正在加载门店详情">
+    <view v-if="showSkeleton" class="content-shell shop-content" aria-label="正在加载店铺详情">
       <view class="store-summary">
         <view class="skeleton skeleton-shop-title" />
         <view class="headline-details">
@@ -280,7 +280,7 @@ onShow(() => {
           <text v-if="shop.verifyTime" class="micro">最近核验 {{ chinaDate(shop.verifyTime) }}</text>
         </view>
         <view class="location-row">
-          <button class="address-button" aria-label="查看门店位置" @click="navigate">
+          <button class="address-button" aria-label="查看店铺位置" @click="navigate">
             <view class="address-copy">
               <text v-if="distance" class="distance">距你 {{ distance }}</text>
               <text class="address">{{ shop.city }} · {{ shop.address }}</text>

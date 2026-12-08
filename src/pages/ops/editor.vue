@@ -167,7 +167,7 @@ function choosePoint() {
   resetPoiResults()
   uni.chooseLocation({
     async success(point) {
-      if (!point.name || !point.address) { poiMessage.value = '请在地图的搜索结果中选中一家门店'; return }
+      if (!point.name || !point.address) { poiMessage.value = '请在地图的搜索结果中选中一家店铺'; return }
       const request = ++poiRequest
       looking.value = true
       try {
@@ -260,7 +260,7 @@ async function save(statusOverride?: string, outcome?: ShopRequestOutcome) {
   if (busy.value || uploading.value || (showShopEditor.value && looking.value)) return
   const updatingShop = section.value === 'shops' || (statusOverride === 'done' && showShopReview.value)
   if (updatingShop && (!hasMapPoint.value || !form.value.city)) {
-    error.value = '请先选择门店和所在城市'
+    error.value = '请先选择店铺和所在城市'
     return
   }
   if (section.value === 'offers' && !batch.value && !form.value.shopId) {
@@ -269,7 +269,7 @@ async function save(statusOverride?: string, outcome?: ShopRequestOutcome) {
   }
   if (task.value?.kind === 'request' && statusOverride === 'done') {
     if (!requestReply.value.trim()) { error.value = '请填写给申请人的处理结果'; return }
-    if (outcome === 'accepted' && !requestShop.value) { error.value = '请先关联实际门店'; return }
+    if (outcome === 'accepted' && !requestShop.value) { error.value = '请先关联实际店铺'; return }
   }
   busy.value = true
   error.value = ''
@@ -342,38 +342,38 @@ onShow(() => {
 
       <template v-else-if="task">
         <view class="editor-card">
-          <text class="section-title">{{ (task.kind === 'request' ? task.name : relatedShop?.name || task.name) || '门店已移除' }}</text>
+          <text class="section-title">{{ (task.kind === 'request' ? task.name : relatedShop?.name || task.name) || '店铺已移除' }}</text>
           <text class="helper">{{ task.kind === 'request' ? `收录申请 · ${task.city}` : feedbackLabels[task.type ?? 'other'] }}</text>
           <text v-if="task.kind === 'feedback'" class="task-content">{{ task.note?.trim() || '这条反馈没有补充说明' }}</text>
           <text v-else-if="task.source" class="task-content">{{ task.source }}</text>
         </view>
         <view v-if="task.kind === 'request'" class="editor-card">
-          <text class="field-label">关联门店</text>
+          <text class="field-label">关联店铺</text>
           <text v-if="requestShop" class="helper">{{ [requestShop.name, requestShop.city, requestShop.address].filter(Boolean).join(' · ') }}</text>
           <view v-if="task.status !== 'done'" class="inline-actions editor-spaced">
-            <AppButton variant="secondary" size="small" @click="showRequestShopSearch = !showRequestShopSearch">{{ showRequestShopSearch ? '收起搜索' : '关联已有门店' }}</AppButton>
-            <AppButton v-if="!task.shopId" variant="secondary" size="small" @click="openRequestedShop">按申请录入门店</AppButton>
+            <AppButton variant="secondary" size="small" @click="showRequestShopSearch = !showRequestShopSearch">{{ showRequestShopSearch ? '收起搜索' : '关联已有店铺' }}</AppButton>
+            <AppButton v-if="!task.shopId" variant="secondary" size="small" @click="openRequestedShop">按申请录入店铺</AppButton>
             <AppButton v-if="requestShop" variant="quiet" size="small" @click="openRequestedVisit">录入探店视频</AppButton>
           </view>
           <VisitShopPicker v-if="showRequestShopSearch && task.status !== 'done'" existing-only @existing="selectRequestShop" />
-          <text v-if="task.status !== 'done'" class="helper">门店关联已发布的探店视频后，可以确认收录。</text>
+          <text v-if="task.status !== 'done'" class="helper">店铺关联已发布的探店视频后，可以确认收录。</text>
           <text v-else class="helper">{{ task.outcome ? shopRequestOutcomes[task.outcome] : '已处理' }}</text>
         </view>
         <view v-if="task.kind === 'feedback' && relatedShop && task.status !== 'done'" class="editor-card">
-          <view class="compact-row"><text class="section-title">门店复核</text><up-switch v-model="applyReview" :disabled="busy || uploading" active-color="#73151D" /></view>
-          <text v-if="!applyReview" class="helper">需要修改门店资料时开启。</text>
+          <view class="compact-row"><text class="section-title">店铺复核</text><up-switch v-model="applyReview" :disabled="busy || uploading" active-color="#73151D" /></view>
+          <text v-if="!applyReview" class="helper">需要修改店铺资料时开启。</text>
         </view>
       </template>
 
       <view v-else-if="section === 'comments'" class="editor-card">
-        <text class="section-title">{{ form.name || '门店评论' }}</text>
+        <text class="section-title">{{ form.name || '店铺评论' }}</text>
         <text class="task-content">{{ form.body }}</text>
         <text class="helper">{{ chinaDate(String(form.createdAt || '')) }}</text>
       </view>
 
       <template v-if="showShopEditor">
         <view v-if="showPoiSearch" class="editor-card">
-          <text class="section-title">搜索腾讯地图门店</text>
+          <text class="section-title">搜索腾讯地图店铺</text>
           <view class="inline-actions">
             <picker mode="region" level="city" @change="chooseSearchCity">
               <view class="region-trigger">{{ poiCity || '全国' }} <up-icon name="arrow-down" size="12" /></view>
@@ -384,26 +384,26 @@ onShow(() => {
             @update:model-value="setPoiKeyword" @submit="lookupPoi()" />
           <up-loading-icon v-if="looking && !poiResults.length" text="正在搜索" />
           <text v-if="poiMessage" class="helper">{{ poiMessage }}</text>
-          <EmptyState v-else-if="!looking && poiEmpty" compact title="没有找到门店" description="试试分店名或换个城市。" />
+          <EmptyState v-else-if="!looking && poiEmpty" compact title="没有找到店铺" description="试试分店名或换个城市。" />
           <view v-if="poiCities.length" class="poi-cities">
             <text class="field-label">选择分店所在城市</text>
             <up-tag v-for="city in poiCities" :key="city.name" :text="city.name + ' ' + city.count" type="primary" size="mini" plain plain-fill @click="searchInCity(city.name)" />
           </view>
           <up-cell v-for="point in poiResults" :key="point.id" :title="point.name" :label="[point.city, point.district, point.category, point.address].filter(Boolean).join(' · ')" is-link @click="usePoi(point)" />
           <view class="inline-actions editor-spaced">
-            <AppButton v-if="poiNext" variant="quiet" size="small" :loading="looking" @click="lookupPoi(poiNext)">加载更多门店</AppButton>
-            <AppButton variant="quiet" size="small" :disabled="looking" @click="choosePoint">在微信地图内搜索门店</AppButton>
+            <AppButton v-if="poiNext" variant="quiet" size="small" :loading="looking" @click="lookupPoi(poiNext)">加载更多店铺</AppButton>
+            <AppButton variant="quiet" size="small" :disabled="looking" @click="choosePoint">在微信地图内搜索店铺</AppButton>
           </view>
         </view>
         <view v-if="hasMapPoint" class="editor-card">
           <view class="compact-row"><text class="section-title">{{ form.name }}</text>
             <AppButton v-if="!showPoiSearch" variant="quiet" size="small" :disabled="busy || uploading" @click="showPoiSearch = true">
-              {{ showShopReview ? '重新选点' : '更换门店' }}
+              {{ showShopReview ? '重新选点' : '更换店铺' }}
             </AppButton>
           </view>
           <text class="helper">{{ [form.city, form.address].filter(Boolean).join(' · ') }}</text>
           <picker v-if="!form.poiId || !form.city" mode="region" level="city" @change="chooseShopCity">
-            <view class="region-trigger">{{ form.city ? '更换门店城市' : '确认门店所在城市' }} <up-icon name="arrow-down" size="12" /></view>
+            <view class="region-trigger">{{ form.city ? '更换店铺城市' : '确认店铺所在城市' }} <up-icon name="arrow-down" size="12" /></view>
           </picker>
         </view>
         <OpsShopForm v-if="hasMapPoint" :form="form" v-model:photos="photos" v-model:checks="checks" v-model:deals="deals"

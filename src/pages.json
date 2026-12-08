@@ -10,10 +10,10 @@
   "pages": [
     { "path": "pages/map/index", "style": { "navigationStyle": "custom", "enablePullDownRefresh": false } },
     { "path": "pages/bloggers/index", "style": { "navigationBarTitleText": "全部博主", "disableScroll": true } },
-    { "path": "pages/shop/index", "style": { "navigationStyle": "custom", "navigationBarTitleText": "门店详情", "navigationBarTextStyle": "white", "backgroundColorTop": "#48272A" } },
+    { "path": "pages/shop/index", "style": { "navigationStyle": "custom", "navigationBarTitleText": "店铺详情", "navigationBarTextStyle": "white", "backgroundColorTop": "#48272A" } },
     { "path": "pages/blogger/index", "style": { "navigationBarTitleText": "探店博主" } },
     { "path": "pages/video/index", "style": { "navigationBarTitleText": "探店视频" } },
-    { "path": "pages/activity/index", "style": { "navigationBarTitleText": "门店评论", "enablePullDownRefresh": true } },
+    { "path": "pages/activity/index", "style": { "navigationBarTitleText": "店铺评论", "enablePullDownRefresh": true } },
     { "path": "pages/favorites/index", "style": { "navigationBarTitleText": "收藏店铺", "enablePullDownRefresh": true } },
     { "path": "pages/submit/index", "style": { "navigationBarTitleText": "信息反馈" } }
   ],

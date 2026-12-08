@@ -169,7 +169,7 @@ async function getShopDetail(input, context) {
   const { repo, media, now } = context
   const row = await repo.get('shops', input.id)
   const graph = await shopGraph(repo, row ? [row] : [])
-  const shop = mustFind(graph.shops[0], '门店')
+  const shop = mustFind(graph.shops[0], '店铺')
   const [images, offers, settings, comments, favorite] = await Promise.all([
     repo.list('images', { match: { shopId: shop.id } }, { limit: 9, sort: ordered }),
     repo.list('offers', { match: { shopId: shop.id, status: 'active' } }),
@@ -177,7 +177,7 @@ async function getShopDetail(input, context) {
     input.includeComments === true ? approvedComments(context, shop.id, page({})).catch(() => undefined) : undefined,
     input.includeFavorite === true && context.actor
       ? repo.get('favorites', idFor(idFor(context.actor), shop.id)).then(Boolean).catch((error) => {
-        console.error('读取门店收藏状态失败', { code: error.code || error.errCode })
+        console.error('读取店铺收藏状态失败', { code: error.code || error.errCode })
       }) : undefined,
   ])
   const videos = graph.videosFor(shop.id).slice(0, 20)
@@ -240,8 +240,8 @@ async function getVideo(input, context) {
 }
 
 async function publicBranch(repo, id) {
-  const shop = mustFind(await repo.get('shops', id), '门店')
-  return mustFind((await shopGraph(repo, [shop])).shops[0], '门店')
+  const shop = mustFind(await repo.get('shops', id), '店铺')
+  return mustFind((await shopGraph(repo, [shop])).shops[0], '店铺')
 }
 
 async function approvedComments({ repo, media }, shopId, paging) {
@@ -292,7 +292,7 @@ async function listMyActivity(input, context) {
         ...(shop && accepted(item) ? { shop } : {}),
       }
       return {
-        ...base, shop: shop || { name: item.name || '门店暂不可查看', photo: '' },
+        ...base, shop: shop || { name: item.name || '店铺暂不可查看', photo: '' },
         ...(kind === 'feedback' ? { type: item.type, note: item.note || '', resolution: done ? item.resolution || '' : '' }
           : { body: item.body }),
       }
@@ -308,7 +308,7 @@ function favoriteOwner(actor) {
 
 async function setShopFavorite(input, { repo, actor, now }) {
   const owner = favoriteOwner(actor)
-  const shopId = required(input.shopId, 80, '门店编号')
+  const shopId = required(input.shopId, 80, '店铺编号')
   const { favorite } = input
   if (typeof favorite !== 'boolean') fail('收藏状态无效')
   const id = idFor(owner, shopId)
@@ -350,7 +350,7 @@ async function submit(action, input, { repo, actor, now }) {
   const base = { id, status: 'pending', actor: identity, createdAt: now, updatedAt: now }
   let record
   if (action === 'submitShopRequest') record = {
-    ...base, kind: 'request', name: required(input.name, 100, '门店名称'), city: required(input.city, 30, '城市'), source: required(input.source, 500, '信息来源'),
+    ...base, kind: 'request', name: required(input.name, 100, '店铺名称'), city: required(input.city, 30, '城市'), source: required(input.source, 500, '信息来源'),
   }
   else if (action === 'submitComment') {
     const shop = await publicBranch(repo, input.shopId)

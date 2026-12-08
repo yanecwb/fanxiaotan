@@ -38,7 +38,7 @@ async function submit() {
   error.value = ''
   const request = { requestId, name: subject.value.trim(), city: city.value.trim(), source: source.value.trim() }
   if (kind.value === 'request' && (!request.name || !request.city || !request.source)) {
-    error.value = !request.name ? '请填写门店名称' : !request.city ? '请填写所在城市' : '请填写博主名称或来源链接'
+    error.value = !request.name ? '请填写店铺名称' : !request.city ? '请填写所在城市' : '请填写博主名称或来源链接'
     return
   }
   if (kind.value === 'feedback' && type.value === 'other' && !note.value.trim()) {
@@ -73,19 +73,19 @@ onLoad((query) => {
   <view class="content-shell submit-page">
     <view v-if="receipt" class="state confirm">
       <view class="checkmark"><up-icon name="checkmark" color="#73151D" size="25" /></view><text class="section-title">已提交</text>
-      <text class="confirm-text">{{ kind === 'request' ? '运营会核对门店和来源。' : '运营会核对你反馈的信息。' }}</text>
+      <text class="confirm-text">{{ kind === 'request' ? '运营会核对店铺和来源。' : '运营会核对你反馈的信息。' }}</text>
       <AppButton v-if="kind === 'request'" class="submit-button" @click="viewRequests">查看申请记录</AppButton>
       <AppButton variant="secondary" class="submit-button" @click="goBack">返回</AppButton>
     </view>
     <view v-else class="form-card">
       <up-form :model="{ subject, city, source, note, type }" label-position="top" label-width="100%" :label-style="formLabel">
         <template v-if="kind === 'request'">
-          <up-form-item label="门店名称" prop="subject"><up-input v-model="subject" :maxlength="100" placeholder="输入门店名称" clearable /></up-form-item>
+          <up-form-item label="店铺名称" prop="subject"><up-input v-model="subject" :maxlength="100" placeholder="输入店铺名称" clearable /></up-form-item>
           <up-form-item label="城市" prop="city"><up-input v-model="city" :maxlength="30" placeholder="例如成都" clearable /></up-form-item>
           <up-form-item label="来源" prop="source"><up-input v-model="source" :maxlength="500" placeholder="填写博主名称或粘贴来源链接" clearable /></up-form-item>
         </template>
         <template v-else>
-          <text class="section-title">{{ subject || '门店信息有误' }}</text>
+          <text class="section-title">{{ subject || '店铺信息有误' }}</text>
           <up-form-item label="反馈类型" prop="type">
             <up-radio-group v-model="type" placement="column" active-color="#73151D" class="options">
               <up-radio v-for="(label, key) in feedbackLabels" :key="key" :name="key" :label="label" />

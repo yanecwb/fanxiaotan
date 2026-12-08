@@ -27,18 +27,18 @@ function imageAsset({ media, operator }, uploadId, link, kind, existingId) {
 
 function shopRating(value) {
   if (value == null || typeof value === 'string' && !value.trim()) return undefined
-  if (typeof value !== 'number' && typeof value !== 'string') fail('门店评分格式不正确')
-  const rating = number(value, 0, 5, '门店评分')
-  if (!Number.isInteger(rating * 10)) fail('门店评分最多保留一位小数')
+  if (typeof value !== 'number' && typeof value !== 'string') fail('店铺评分格式不正确')
+  const rating = number(value, 0, 5, '店铺评分')
+  if (!Number.isInteger(rating * 10)) fail('店铺评分最多保留一位小数')
   return rating
 }
 
 function platformShopTarget(input) {
   if (input === null) return null
-  if (!input || typeof input !== 'object' || Array.isArray(input)) fail('平台门店跳转信息格式不正确')
-  const appId = required(input.appId, 40, '平台门店 AppID')
-  const path = required(input.path, 1000, '平台门店页面路径或小程序链接')
-  if (!/^wx[a-f0-9]{16}$/i.test(appId)) fail('平台门店 AppID 格式不正确')
+  if (!input || typeof input !== 'object' || Array.isArray(input)) fail('平台店铺跳转信息格式不正确')
+  const appId = required(input.appId, 40, '平台店铺 AppID')
+  const path = required(input.path, 1000, '平台店铺页面路径或小程序链接')
+  if (!/^wx[a-f0-9]{16}$/i.test(appId)) fail('平台店铺 AppID 格式不正确')
   return { appId, path }
 }
 
@@ -51,7 +51,7 @@ function shopFields(input, previous, repo, now) {
   const status = oneOf(input.status, contentStates, '发布状态')
   const checks = Array.from({ length: 4 }, (_, index) => input.checks?.[index] === true)
   const verifyStatus = input.verifyStatus === 'suspect' ? 'suspect' : checks[0] && checks[3] ? 'verified' : 'pending'
-  const name = required(input.name, 100, '门店名称')
+  const name = required(input.name, 100, '店铺名称')
   const address = required(input.address, 200, '地址')
   const phone = text(input.phone, 30, '电话')
   const hours = text(input.hours, 120, '营业时间')
@@ -72,7 +72,7 @@ function shopFields(input, previous, repo, now) {
 
 async function prepareShop(input, context, loadedShop) {
   const { repo, media, operator, now } = context
-  const previous = loadedShop ?? (input.id ? mustFind(await repo.get('shops', input.id), '门店') : null)
+  const previous = loadedShop ?? (input.id ? mustFind(await repo.get('shops', input.id), '店铺') : null)
   revision(previous, input)
   const shop = shopFields(input, previous, repo, now)
   const [before, offers] = await Promise.all([
@@ -80,11 +80,11 @@ async function prepareShop(input, context, loadedShop) {
     prepareShopOffers(input.offerChanges, shop.id, context),
   ])
   const photos = previous && input.photos === undefined ? before.map(shopPhotoSource) : input.photos
-  if (!Array.isArray(photos) || photos.length > 9) fail('每家门店最多添加 9 张图片')
-  if (shop.status === 'published' && !photos.length) fail('发布门店前请添加至少一张图片')
+  if (!Array.isArray(photos) || photos.length > 9) fail('每家店铺最多添加 9 张图片')
+  if (shop.status === 'published' && !photos.length) fail('发布店铺前请添加至少一张图片')
   const after = await Promise.all(photos.map(async (image, position) => {
     const externalUrl = imageLink(image?.externalUrl)
-    if (!image || (externalUrl ? image.uploadId || image.thumbUploadId : !image.uploadId || !image.thumbUploadId)) fail('请检查门店图片来源')
+    if (!image || (externalUrl ? image.uploadId || image.thumbUploadId : !image.uploadId || !image.thumbUploadId)) fail('请检查店铺图片来源')
     const existing = before.find((row) => externalUrl ? row.fileId === externalUrl : row.uploadId === image.uploadId)
     if (existing && (externalUrl || existing.thumbUploadId === image.thumbUploadId)) {
       return existing.position === position ? existing : { ...existing, position, updatedAt: now }
@@ -103,9 +103,9 @@ async function prepareShop(input, context, loadedShop) {
 }
 
 async function checkShop(tx, { shop, previous, input, claimId, offers }) {
-  if (previous) revision(mustFind(await tx.get('shops', shop.id), '门店'), input)
+  if (previous) revision(mustFind(await tx.get('shops', shop.id), '店铺'), input)
   const occupied = claimId && await tx.get('settings', claimId)
-  if (occupied && occupied.shopId !== shop.id) fail('「' + shop.name + '」已收录，请选择已有门店', 'CONFLICT')
+  if (occupied && occupied.shopId !== shop.id) fail('「' + shop.name + '」已收录，请选择已有店铺', 'CONFLICT')
   for (const offer of offers) await checkOffer(tx, offer)
 }
 
@@ -125,11 +125,11 @@ async function writeShop(tx, { shop, before, after, claimId, oldClaimId, offers 
 
 async function saveShop(input, context) {
   const requestId = text(input.inclusionRequestId, 100, '收录申请编号')
-  if (requestId && input.id) fail('请从收录申请中关联已有门店')
+  if (requestId && input.id) fail('请从收录申请中关联已有店铺')
   const staged = await prepareShop(input, context)
   await context.repo.transaction(async (tx) => {
     const task = requestId ? await openShopRequest(tx, requestId) : null
-    if (task?.shopId) fail('这条申请已有门店，请返回申请核对', 'CONFLICT')
+    if (task?.shopId) fail('这条申请已有店铺，请返回申请核对', 'CONFLICT')
     await checkShop(tx, staged)
     await writeShop(tx, staged, context)
     if (task) await tx.put('tasks', { ...task, shopId: staged.shop.id, status: 'working', updatedAt: context.now })
@@ -220,9 +220,9 @@ async function prepareVideo(input, { repo, media, operator, now }) {
   const appId = text(input.appId, 40, '目标 AppID')
   const path = text(input.path, 1000, '目标页面路径')
   if ((appId || path) && (!/^wx[a-f0-9]{16}$/i.test(appId) || !path)) fail('请填写有效的 AppID 和视频页面路径')
-  if (!Array.isArray(input.shopIds) || input.shopIds.length > 12 || input.shopIds.some((id) => typeof id !== 'string' || !id)) fail('请选择最多 12 家关联门店')
+  if (!Array.isArray(input.shopIds) || input.shopIds.length > 12 || input.shopIds.some((id) => typeof id !== 'string' || !id)) fail('请选择最多 12 家关联店铺')
   const shopIds = [...new Set(input.shopIds)]
-  if (status === 'published' && !shopIds.length) fail('发布视频前请至少关联一家门店')
+  if (status === 'published' && !shopIds.length) fail('发布视频前请至少关联一家店铺')
   const cover = await imageAsset({ media, operator }, input.coverUploadId, input.coverLink, 'video', previous?.coverUploadId)
   if (status === 'published' && !cover) fail('发布前请添加视频封面')
   if (cover?.sourceBv && cover.sourceBv !== source.bv) fail('视频链接已更换，请重新读取视频封面')
@@ -279,7 +279,7 @@ async function saveVideo(input, context) {
   await context.repo.transaction(async (tx) => {
     const blogger = video.bloggerId ? mustFind(await tx.get('bloggers', video.bloggerId), '博主') : null
     const shops = []
-    for (const id of shopIds) shops.push(mustFind(await tx.get('shops', id), '关联门店'))
+    for (const id of shopIds) shops.push(mustFind(await tx.get('shops', id), '关联店铺'))
     const removeOldClaim = await checkVideo(tx, staged, blogger, shops)
     await writeVideo(tx, staged, removeOldClaim, context)
   })
@@ -296,8 +296,8 @@ async function matchShop(input, { repo }) {
   const claim = poiId && await repo.get('settings', idFor('poi', poiId))
   const existing = claim?.shopId && await repo.get('shops', claim.shopId)
   if (existing) return shopOption(existing)
-  const name = required(input.name, 100, '门店名称')
-  const address = required(input.address, 200, '门店地址')
+  const name = required(input.name, 100, '店铺名称')
+  const address = required(input.address, 200, '店铺地址')
   const city = text(input.city, 30, '城市')
   const [sameAddress] = await repo.list('shops', { match: { nameKey: nameKey(name), address, ...(city ? { city } : {}) } }, { limit: 1 })
   return sameAddress ? shopOption(sameAddress) : null
@@ -319,15 +319,15 @@ async function prepareVisitShop(row, visitStatus, context) {
   const { repo } = context
   const publishing = visitStatus === 'published'
   if (!row.id) {
-    if (await matchShop(row, context)) fail('「' + row.name + '」已收录，请选择已有门店', 'CONFLICT')
+    if (await matchShop(row, context)) fail('「' + row.name + '」已收录，请选择已有店铺', 'CONFLICT')
     const staged = await prepareShop({ ...row, status: row.status ?? (publishing ? 'published' : 'draft') }, context)
     return { id: staged.shop.id, staged }
   }
 
-  const existing = mustFind(await repo.get('shops', row.id), '关联门店')
+  const existing = mustFind(await repo.get('shops', row.id), '关联店铺')
   const details = row.details
   const edits = details !== undefined
-  if (edits && (!details || typeof details !== 'object' || Array.isArray(details))) fail('门店资料格式不正确')
+  if (edits && (!details || typeof details !== 'object' || Array.isArray(details))) fail('店铺资料格式不正确')
   const hasDealChanges = Object.hasOwn(row, 'platformShop') || Object.hasOwn(row, 'offerChanges')
   if (edits || hasDealChanges) revision(existing, row)
   const status = details?.status ?? (publishing && existing.status === 'draft' ? 'published' : existing.status)
@@ -349,12 +349,12 @@ async function saveVisit(input, context) {
   const previousAttempt = await repo.get('settings', requestId)
   if (previousAttempt) return { id: previousAttempt.videoId }
   const status = oneOf(input.video?.status, ['draft', 'published', 'archived'], '录入状态')
-  if (!Array.isArray(input.shops) || input.shops.length > 12) fail('请选择最多 12 家关联门店')
-  if (input.shops.some((row) => !row || typeof row !== 'object')) fail('请检查关联门店')
+  if (!Array.isArray(input.shops) || input.shops.length > 12) fail('请选择最多 12 家关联店铺')
+  if (input.shops.some((row) => !row || typeof row !== 'object')) fail('请检查关联店铺')
   const linked = new Set(input.shops.filter((row) => row.id).map((row) => row.id))
   const requestedPlaces = new Set(input.shops.filter((row) => !row.id).map((row) => row.poiId))
   if (linked.size + requestedPlaces.size !== input.shops.length || requestedPlaces.has(undefined) || requestedPlaces.has('')) {
-    fail('请检查重复门店并从腾讯地图选择新增门店')
+    fail('请检查重复店铺并从腾讯地图选择新增店铺')
   }
   const bloggerId = text(input.blogger?.id, 128, '博主编号')
   const [createdBlogger, shops] = await Promise.all([
@@ -371,7 +371,7 @@ async function saveVisit(input, context) {
     const references = []
     for (const { id, staged } of shops) {
       if (staged) await checkShop(tx, staged)
-      references.push(staged ? staged.shop : mustFind(await tx.get('shops', id), '关联门店'))
+      references.push(staged ? staged.shop : mustFind(await tx.get('shops', id), '关联店铺'))
     }
     const removeOldClaim = await checkVideo(tx, video, blogger, references)
     if (createdBlogger) await writeBlogger(tx, createdBlogger, removeOldProfile, context)
@@ -404,7 +404,7 @@ async function prepareOffer(input, context, shopId) {
   const { repo, now } = context
   const item = offerFields(input, now)
   const previous = input.id ? mustFind(await repo.get('offers', input.id), '套餐') : null
-  if (previous && shopId && previous.shopId !== shopId) fail('只能编辑当前门店的套餐', 'CONFLICT')
+  if (previous && shopId && previous.shopId !== shopId) fail('只能编辑当前店铺的套餐', 'CONFLICT')
   revision(previous, input)
   if (Object.hasOwn(input, 'photoUploadId') || Object.hasOwn(input, 'photoLink')) {
     const photo = await imageAsset(context, input.photoUploadId, input.photoLink, 'offer', previous?.photoUploadId)
@@ -441,7 +441,7 @@ async function saveOffer(input, context) {
   const staged = await prepareOffer(input, context)
   await repo.transaction(async (tx) => {
     await checkOffer(tx, staged)
-    mustFind(await tx.get('shops', staged.item.shopId), '门店')
+    mustFind(await tx.get('shops', staged.item.shopId), '店铺')
     await writeOffer(tx, staged, context)
   })
   return { id: staged.item.id }
@@ -451,7 +451,7 @@ async function importOffers(input, { repo, operator, now }) {
   if (!Array.isArray(input.rows) || input.rows.length < 1 || input.rows.length > 20) fail('每批请提交 1–20 个套餐')
   const entries = input.rows.map((row) => offerFields({ ...row, id: idFor('offer', row.shopId, row.title), status: 'paused' }, now))
   await repo.transaction(async (tx) => {
-    for (const shopId of new Set(entries.map(({ shopId }) => shopId))) mustFind(await tx.get('shops', shopId), '门店')
+    for (const shopId of new Set(entries.map(({ shopId }) => shopId))) mustFind(await tx.get('shops', shopId), '店铺')
     for (const item of entries) {
       const previous = await tx.get('offers', item.id)
       await tx.put('offers', { ...previous, ...item })
@@ -464,11 +464,11 @@ async function importOffers(input, { repo, operator, now }) {
 async function reviewTask(input, context) {
   const { repo, operator, now } = context
   const status = oneOf(input.status, ['working', 'done'], '处理状态')
-  const selectedShopId = text(input.shopId, 80, '门店编号')
+  const selectedShopId = text(input.shopId, 80, '店铺编号')
   let approvedShop
   if (status === 'done' && input.outcome === 'accepted') {
-    const shop = mustFind(await repo.get('shops', required(selectedShopId, 80, '门店编号')), '门店')
-    if (!(await shopGraph(repo, [shop])).shops.length) fail('请为门店关联已发布的探店视频，并确认门店可公开查看')
+    const shop = mustFind(await repo.get('shops', required(selectedShopId, 80, '店铺编号')), '店铺')
+    if (!(await shopGraph(repo, [shop])).shops.length) fail('请为店铺关联已发布的探店视频，并确认店铺可公开查看')
     approvedShop = shop
   }
   let stagedShop
@@ -476,7 +476,7 @@ async function reviewTask(input, context) {
     const task = mustFind(await repo.get('tasks', input.id), '待办')
     if (task.status === 'done') fail('这条待办已经处理', 'CONFLICT')
     if (task.kind === 'feedback' && task.shopId) {
-      const existing = mustFind(await repo.get('shops', task.shopId), '门店')
+      const existing = mustFind(await repo.get('shops', task.shopId), '店铺')
       const patch = input.shopUpdate
       revision(existing, patch)
       const status = patch.archive === true ? 'archived' : patch.status ?? existing.status
@@ -491,8 +491,8 @@ async function reviewTask(input, context) {
       const outcome = status === 'done' ? oneOf(input.outcome, ['accepted', 'declined'], '收录结果') : undefined
       const publicReply = status === 'done' ? required(input.publicReply, 500, '给申请人的回复') : text(input.publicReply, 500, '给申请人的回复')
       if (selectedShopId) {
-        const shop = mustFind(await tx.get('shops', selectedShopId), '门店')
-        if (approvedShop && shop.updatedAt !== approvedShop.updatedAt) fail('门店已有修改，请重试', 'CONFLICT')
+        const shop = mustFind(await tx.get('shops', selectedShopId), '店铺')
+        if (approvedShop && shop.updatedAt !== approvedShop.updatedAt) fail('店铺已有修改，请重试', 'CONFLICT')
       }
       await tx.put('tasks', { ...task, shopId: selectedShopId || task.shopId, status, outcome, publicReply,
         reviewedAt: now, reviewedBy: operator, updatedAt: now })
@@ -502,7 +502,7 @@ async function reviewTask(input, context) {
     if (input.outcome !== undefined || selectedShopId) fail('请在收录申请中设置收录结果')
     const resolution = status === 'done' ? required(input.resolution, 500, '处理说明') : text(input.resolution, 500, '处理说明')
     if (stagedShop) {
-      if (task.kind !== 'feedback' || task.shopId !== stagedShop.shop.id) fail('待办关联门店已变化，请重新打开', 'CONFLICT')
+      if (task.kind !== 'feedback' || task.shopId !== stagedShop.shop.id) fail('待办关联店铺已变化，请重新打开', 'CONFLICT')
       await checkShop(tx, stagedShop)
       await writeShop(tx, stagedShop, context)
     }
@@ -631,11 +631,11 @@ const operations = {
   },
   adminPoi: (input, { poiKey }) => poi(input, poiKey),
   async adminCacheMapCover(input, { repo, media, now }) {
-    const shop = await repo.get('shops', required(input.shopId, 80, '门店编号'))
-    if (!readyShop(shop)) fail('门店尚未发布', 'NOT_FOUND')
+    const shop = await repo.get('shops', required(input.shopId, 80, '店铺编号'))
+    if (!readyShop(shop)) fail('店铺尚未发布', 'NOT_FOUND')
     const image = await repo.get('images', shop.coverImageId)
     const id = mapCoverKey(image)
-    if (!id || image.thumbFileId !== input.sourceUrl) fail('门店封面已更换或来源不匹配', 'CONFLICT')
+    if (!id || image.thumbFileId !== input.sourceUrl) fail('店铺封面已更换或来源不匹配', 'CONFLICT')
     const existing = await repo.get('settings', id)
     if (existing?.fileId) return { fileId: existing.fileId }
     const fileId = await media.storeMapCover(input.base64, id)

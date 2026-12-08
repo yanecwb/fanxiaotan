@@ -249,10 +249,10 @@ function fillShop(shop: ShopSelection, record: ShopRecord) {
 
 function linkShop(shop: VisitShopChoice, record?: ShopRecord) {
   if (shops.value.some((item) => item.existing?.id === shop.id || (shop.poiId && item.point?.id === shop.poiId))) {
-    error.value = '这家门店已关联'
+    error.value = '这家店铺已关联'
     return
   }
-  if (shops.value.length >= 12) { error.value = '最多关联 12 家门店'; return }
+  if (shops.value.length >= 12) { error.value = '最多关联 12 家店铺'; return }
   const selection: ShopSelection = { key: shop.id, name: shop.name, address: shop.address, city: shop.city, existing: shop, photos: [] }
   if (record) fillShop(selection, record)
   shops.value.push(selection)
@@ -299,17 +299,17 @@ function shopInput(shop: ShopSelection): VisitShopInput {
 }
 async function selectPoint(point: Poi) {
   if (selectingShop.value) return
-  if (!point.city) { error.value = '请限定城市后重新选择该门店'; return }
+  if (!point.city) { error.value = '请限定城市后重新选择该店铺'; return }
   selectingShop.value = true
   error.value = ''
   try {
     const existing = await api<VisitShopChoice | null>('adminMatchPoi', { poiId: point.id, name: point.name, address: point.address, city: point.city })
     if (existing) { linkShop(existing); return }
     if (shops.value.some((item) => item.point?.id === point.id || item.existing?.poiId === point.id)) {
-      error.value = '这家门店已关联'
+      error.value = '这家店铺已关联'
       return
     }
-    if (shops.value.length >= 12) { error.value = '最多关联 12 家门店'; return }
+    if (shops.value.length >= 12) { error.value = '最多关联 12 家店铺'; return }
     const details = shopDetails({ category: point.category, phone: (point.phone || '').split(/[;,，、]/)[0] })
     shops.value.push({ key: point.id, name: point.name, address: point.address, city: point.city, point, photos: [], details, deals: shopDealsDraft() })
     editingShopKey.value = point.id
@@ -387,13 +387,13 @@ async function save(status: ContentStatus) {
   if (status === 'published') {
     if (!video.value.title.trim() || !hasCover.value) { error.value = '请填写视频标题并添加封面'; return }
     if ((!blogger.value && !addBlogger.value) || blogger.value?.status === 'archived') { error.value = '请选择可公开的博主'; return }
-    if (!shops.value.length) { error.value = '请关联至少一家门店'; return }
+    if (!shops.value.length) { error.value = '请关联至少一家店铺'; return }
     const unpublished = shops.value.find((shop) => shopStatus(shop, status) !== 'published')
     if (unpublished) { error.value = '请将「' + unpublished.name + '」的发布状态设为已发布'; return }
   }
   const missingPhoto = shops.value.find((shop) => shopStatus(shop, status) === 'published' && (status === 'published' || shopEdited(shop)) &&
     !(shop.details ? shop.photos.length : shop.existing?.hasCover))
-  if (missingPhoto) { error.value = '请为「' + missingPhoto.name + '」添加门店照片'; return }
+  if (missingPhoto) { error.value = '请为「' + missingPhoto.name + '」添加店铺照片'; return }
   if (addBlogger.value && (!newBlogger.value.name.trim() || !newBlogger.value.platform)) {
     error.value = '请填写新博主的昵称和主要平台，或先收起新增博主'
     return
@@ -515,7 +515,7 @@ async function loadRequestedShop(id: string) {
           </view>
 
           <view class="visit-section">
-            <view class="visit-heading"><text class="section-title">关联门店</text><AppButton v-if="!showShopSearch" size="small" variant="secondary" icon="plus" @click="showShopSearch = true">添加门店</AppButton></view>
+            <view class="visit-heading"><text class="section-title">关联店铺</text><AppButton v-if="!showShopSearch" size="small" variant="secondary" icon="plus" @click="showShopSearch = true">添加店铺</AppButton></view>
             <view v-for="(shop, index) in shops" :key="shop.key" class="visit-shop">
               <view class="visit-selection">
                 <view><text>{{ shop.name }}</text><text class="micro">{{ [shop.city, shop.address].filter(Boolean).join(' · ') }}</text></view>
@@ -523,10 +523,10 @@ async function loadRequestedShop(id: string) {
               </view>
               <AppButton size="small" variant="secondary" :disabled="saving || !!uploading"
                 :icon="editingShopKey === shop.key ? 'arrow-up' : 'arrow-down'" @click="toggleShopDetails(shop)">
-                {{ editingShopKey === shop.key ? '收起门店资料' : '编辑门店资料' }}
+                {{ editingShopKey === shop.key ? '收起店铺资料' : '编辑店铺资料' }}
               </AppButton>
               <view v-if="editingShopKey === shop.key" class="visit-shop-details">
-                <up-loading-icon v-if="shop.loading" text="正在读取门店资料" />
+                <up-loading-icon v-if="shop.loading" text="正在读取店铺资料" />
                 <template v-else-if="shop.loadError">
                   <up-alert type="error" :description="shop.loadError" show-icon />
                   <AppButton size="small" variant="secondary" @click="loadShopDetails(shop)">重试</AppButton>

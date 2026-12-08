@@ -91,7 +91,7 @@ function setOfferUploading(value: boolean) {
     </view>
 
     <view class="shop-form-section">
-      <text class="section-title">门店图片</text>
+      <text class="section-title">店铺图片</text>
       <text class="shop-form-hint">第一张为封面，发布前至少添加一张。</text>
       <view v-for="(photo, index) in photos" :key="photo.uploadId || photo.externalUrl" class="shop-form-photo">
         <up-image :src="photo.url" mode="aspectFill" width="196rpx" height="134rpx" radius="9rpx" />
@@ -132,7 +132,7 @@ function setOfferUploading(value: boolean) {
         @change="emit('field', 'verifyStatus', $event ? 'suspect' : 'pending')" /></view>
     </view>
     <view class="shop-form-section">
-      <text class="section-title">团购与平台门店（选填）</text>
+      <text class="section-title">团购与平台店铺（选填）</text>
       <OpsShopDeals :model-value="deals" :disabled="disabled || uploading"
         @update:model-value="emit('update:deals', $event)" @uploading="setOfferUploading" @error="emit('error', $event)" />
     </view>

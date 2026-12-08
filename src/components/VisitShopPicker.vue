@@ -18,7 +18,7 @@ const next = ref<number | null>(null)
 const loading = ref(false)
 const checked = ref(false)
 const error = ref('')
-const sources = [{ name: '已收录门店', map: false }, { name: '腾讯地图', map: true }]
+const sources = [{ name: '已收录店铺', map: false }, { name: '腾讯地图', map: true }]
 let serial = 0
 
 function reset() {

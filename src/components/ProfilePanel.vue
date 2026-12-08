@@ -23,7 +23,7 @@ const shortcuts = [
 ]
 const visitStats = [
   { label: '我的收藏', icon: '/static/collect_active2.png', url: '/pages/favorites/index' },
-  { label: '门店评论', icon: '/static/comments.png', url: '/pages/activity/index?kind=comments' },
+  { label: '店铺评论', icon: '/static/comments.png', url: '/pages/activity/index?kind=comments' },
   { label: '我的反馈', icon: '/static/feedback2.png', url: '/pages/activity/index?kind=feedback' },
   { label: '收录申请', icon: '/static/shop-application.png', url: '/pages/activity/index?kind=request' },
 ] as const
@@ -227,7 +227,7 @@ watch(() => props.active, (active) => { if (active && !error.value) void load() 
 .avatar-placeholder { width: 168rpx; height: 168rpx; border-radius: 50%; }
 .name-placeholder { width: 170rpx; height: 30rpx; border-radius: 15rpx; }
 .visits-card { margin-top: 22rpx; padding: 24rpx; border: 1px solid #EDE4DB; border-radius: 30rpx; background: var(--surface); }
-.profile-shortcuts { display: grid; grid-template-columns: repeat(3, 1fr); padding: 18rpx 12rpx; }
+.profile-shortcuts { display: grid; grid-template-columns: repeat(4, 1fr); padding: 27rpx 0; }
 .profile-shortcut { display: flex; flex-direction: column; align-items: center; gap: 10rpx; padding: 2rpx 0; color: #665450; font-size: 25rpx; }
 .shortcut-icon { display: grid; place-items: center; border-radius: 50%; }
 .shortcut-icon .shortcut-img { display: block; width: 100rpx; height: 100rpx; border-radius: 50%; box-shadow: 0 8rpx 18rpx rgba(67, 27, 32, .3); }

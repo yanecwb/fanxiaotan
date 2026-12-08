@@ -94,7 +94,7 @@ onPullDownRefresh(async () => {
           <view v-else class="favorite-cover favorite-cover-empty" aria-hidden="true"><up-icon name="photo" size="22" color="#9B7377" /></view>
           <view class="favorite-copy">
             <text class="favorite-name">{{ shop.name }}</text>
-            <text class="favorite-address">{{ shop.available ? shop.address : '门店暂不可查看' }}</text>
+            <text class="favorite-address">{{ shop.available ? shop.address : '店铺暂不可查看' }}</text>
           </view>
         </button>
         <button class="favorite-remove" :aria-label="'取消收藏' + shop.name" :disabled="!!removing || loading" @tap="removeFavorite(shop.id)">
@@ -102,7 +102,7 @@ onPullDownRefresh(async () => {
         </button>
       </view>
       <AppButton v-if="next !== null" variant="quiet" :loading="loading" :disabled="!!removing" @click="load(true)">{{ moreError ? '加载失败，重试' : '查看更多' }}</AppButton>
-      <EmptyState v-else-if="loaded && !shops.length && !error" title="暂无收藏店铺" description="在门店详情顶部点击收藏，方便下次再找。" />
+      <EmptyState v-else-if="loaded && !shops.length && !error" title="暂无收藏店铺" description="在店铺详情顶部点击收藏，方便下次再找。" />
     </view>
   </view>
 </template>
