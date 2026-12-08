@@ -1,4 +1,4 @@
-import type { TaskStatus } from '../../shared/domain'
+import type { TaskStatus } from '../../../../shared/domain'
 
 export const sections = [
   { key: 'shops', label: '店铺', create: '录入店铺', save: 'adminSaveShop' },

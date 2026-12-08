@@ -1,5 +1,6 @@
-import type { AdminChoice, ManagedShop, MiniProgramTarget, PhotoInput } from '../../shared/domain'
-import { errorMessage } from './api'
+import type { AdminChoice, ManagedShop, MiniProgramTarget, PhotoInput } from '../../../../shared/domain'
+import { errorMessage } from '../../../lib/api'
+import { isHttpsImageLink } from '../../../lib/image-source'
 import { publishOptions, type Section } from './operations'
 
 export interface Option { label: string; value: string }
@@ -13,11 +14,7 @@ export interface Field {
 
 const status: Field = { name: 'status', label: '发布状态', kind: 'select', options: publishOptions }
 const phone: Field = { name: 'phone', label: '联系电话' }
-export const platformOptions: Option[] = ['哔哩哔哩', '抖音'].map((label) => ({ label, value: label }))
-export const platformField: Field = { name: 'platform', label: '主要平台', kind: 'select', options: platformOptions }
-export function displayPlatform(value: unknown) {
-  return typeof value === 'string' && ['B站', 'B 站', 'bilibili'].includes(value) ? '哔哩哔哩' : value
-}
+export const biliPlatform = '哔哩哔哩'
 
 export function catalogFields(section: Section): Field[] {
   switch (section) {
@@ -27,7 +24,7 @@ export function catalogFields(section: Section): Field[] {
       { name: 'rating', label: '店铺评分（选填）', kind: 'digit', hint: '0–5 分，可填一位小数，如 4.5' }, status,
     ]
     case 'bloggers': return [
-      { name: 'name', label: '博主昵称' }, platformField, { name: 'bio', label: '简介', kind: 'multiline' },
+      { name: 'name', label: '博主昵称' }, { name: 'bio', label: '简介', kind: 'multiline' },
       { name: 'profile', label: '主页链接', hint: 'https://' },
       { name: 'status', label: '公开状态', kind: 'select', options: [{ label: '可发布', value: 'active' }, { label: '已撤回', value: 'archived' }] },
     ]
@@ -74,6 +71,15 @@ export function shopDealsDraft(shop?: Pick<ManagedShop, 'offers' | 'platformShop
   }
 }
 
+export function hasOfferPhoto(form: Record<string, unknown>) {
+  return [form.photoUploadId, form.photoLink, form.photoFileId].some((value) => typeof value === 'string' && value.trim())
+}
+
+export function shopDealPhotoError(draft: ShopDealsDraft | undefined) {
+  const missing = draft?.offers.find(({ changed, form }) => changed && !hasOfferPhoto(form))
+  return missing ? `请为「${missing.form.title || '新套餐'}」添加套餐图片` : ''
+}
+
 const offerInputFields = ['id', 'updatedAt', ...catalogFields('offers').map(({ name }) => name), 'photoUploadId', 'photoLink']
 
 export function shopDealChanges(draft: ShopDealsDraft | undefined) {
@@ -94,14 +100,16 @@ export function shopPhotoSaveError(failure: unknown, hasExternalPhotos: boolean)
     : message
 }
 
-export const offerTemplate = '店铺编号\t套餐名称\t现价\t原价\t目标AppID\t页面路径\t有效期'
+export const offerTemplate = '店铺编号\t套餐名称\t现价\t原价\t目标AppID\t页面路径\t有效期\t套餐图片链接'
 
 export function parseOfferBatch(source: string, shops: AdminChoice[]) {
   const lines = source.split(/\r?\n/).filter((line) => line.trim() && !line.startsWith('店铺编号\t'))
   return lines.map((line, index) => {
-    const [shopId, title, price, originalPrice = '', appId = '', path = '', expireAt = ''] = line.split('\t').map((value) => value.trim())
+    const [shopId, title, price, originalPrice = '', appId = '', path = '', expireAt = '', photoLink = ''] = line.split('\t').map((value) => value.trim())
     const shop = shops.find(({ id }) => id === shopId)
-    const error = !shop ? '店铺编号不存在' : !title ? '缺少套餐名称' : !price || !Number.isFinite(Number(price)) || Number(price) < 0 ? '现价格式有误' : ''
-    return { line: index + 1, label: error || shop?.name + ' · ' + title + ' · ¥' + price, error, value: { shopId, title, price, originalPrice, appId, path, expireAt, status: 'paused' } }
+    const error = !shop ? '店铺编号不存在' : !title ? '缺少套餐名称'
+      : !price || !Number.isFinite(Number(price)) || Number(price) < 0 ? '现价格式有误'
+        : !isHttpsImageLink(photoLink) ? '请填写有效的 HTTPS 套餐图片链接' : ''
+    return { line: index + 1, label: error || shop?.name + ' · ' + title + ' · ¥' + price, error, value: { shopId, title, price, originalPrice, appId, path, expireAt, photoLink, status: 'paused' } }
   })
 }

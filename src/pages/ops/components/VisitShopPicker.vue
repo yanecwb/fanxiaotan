@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import AppButton from './AppButton.vue'
-import AppSearch from './AppSearch.vue'
-import EmptyState from './EmptyState.vue'
-import type { PageResult, Poi, PoiSearchResult, VisitShopChoice } from '../../shared/domain'
-import { api, errorMessage } from '../lib/api'
+import AppButton from '../../../components/AppButton.vue'
+import AppSearch from '../../../components/AppSearch.vue'
+import EmptyState from '../../../components/EmptyState.vue'
+import type { PageResult, Poi, PoiSearchResult, VisitShopChoice } from '../../../../shared/domain'
+import { api, errorMessage } from '../../../lib/api'
 
 defineProps<{ existingOnly?: boolean }>()
 const emit = defineEmits<{ existing: [shop: VisitShopChoice]; newPoint: [point: Poi] }>()

@@ -1,12 +1,18 @@
 <script setup lang="ts">
-import { formatVideoCount, type Video } from "../../shared/domain";
+import { formatVideoCount, type Blogger, type Video } from "../../shared/domain";
 import CreatorAvatar from "./CreatorAvatar.vue";
 import VideoCover from "./VideoCover.vue";
 
-const props = defineProps<{ video: Video }>();
+const props = defineProps<{
+  video: Pick<Video, 'id' | 'title' | 'cover' | 'coverFileId' | 'visitDate' | 'stats'> & {
+    blogger?: Pick<Blogger, 'name' | 'avatar'> & { avatarFileId?: string }
+  }
+  editUrl?: string
+  status?: string
+}>();
 function open() {
   wx.navigateTo({
-    url: "/pages/video/index?id=" + encodeURIComponent(props.video.id),
+    url: props.editUrl || "/pages/video/index?id=" + encodeURIComponent(props.video.id),
   });
 }
 
@@ -16,34 +22,35 @@ function open() {
   <button class="video-card" @click="open">
     <view class="cover">
       <VideoCover :url="video.cover" :file-id="video.coverFileId" lazy />
-      <view class="play-mark"
+      <text v-if="status" class="catalog-card-status">{{ status }}</text>
+      <view v-if="!editUrl" class="play-mark"
         ><up-icon name="play-right-fill" color="#fff" size="24"
       /></view>
-      <view v-if="video.stats" class="video-stats">
+      <view v-if="video.stats || editUrl" class="video-stats">
         <view
-          v-if="video.stats.view != null"
+          v-if="video.stats?.view != null || editUrl"
           class="video-stat"
-          :aria-label="'播放 ' + video.stats.view"
+          :aria-label="video.stats?.view == null ? '暂无播放数据' : '播放 ' + video.stats.view"
         >
           <image class="stat-icon" src="/static/eye.png" mode="aspectFit" />
-          <text>{{ formatVideoCount(video.stats.view) }}</text>
+          <text>{{ video.stats?.view == null ? '—' : formatVideoCount(video.stats.view) }}</text>
         </view>
         <view
-          v-if="video.stats.like != null"
+          v-if="video.stats?.like != null || editUrl"
           class="video-stat"
-          :aria-label="'点赞 ' + video.stats.like"
+          :aria-label="video.stats?.like == null ? '暂无点赞数据' : '点赞 ' + video.stats.like"
         >
           <image class="stat-icon" src="/static/zan.png" mode="aspectFit" />
-          <text>{{ formatVideoCount(video.stats.like) }}</text>
+          <text>{{ video.stats?.like == null ? '—' : formatVideoCount(video.stats.like) }}</text>
         </view>
       </view>
-      <view style="position: absolute;  bottom: 6rpx; left: 6rpx;">
-        <CreatorAvatar :blogger="video.blogger" />
+      <view v-if="video.blogger" class="cover-avatar">
+        <CreatorAvatar :blogger="video.blogger" :file-id="video.blogger.avatarFileId" lazy />
       </view>
     </view>
     <view class="caption">
-      <view class="caption-by">
-          <text>{{ video.blogger.name }}</text>
+      <view v-if="video.blogger || video.visitDate" class="caption-by">
+          <text v-if="video.blogger" class="byline-name">{{ video.blogger.name }}</text>
           <text v-if="video.visitDate" class="visit-date">{{
             video.visitDate
           }}</text>
@@ -75,6 +82,7 @@ function open() {
   align-items: center;
   justify-content: center;
 }
+.cover-avatar { position: absolute; bottom: 6rpx; left: 6rpx; }
 .play-mark {
   position: absolute;
   border-radius: 50%;
@@ -101,11 +109,7 @@ function open() {
   overflow: hidden;
   font-size: 19rpx;
 }
-.caption-by :deep(.avatar) {
-  width: 33rpx;
-  height: 33rpx;
-  font-size: 17rpx;
-}
+.byline-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .visit-date {
   display: block;
   margin-top: 7rpx;

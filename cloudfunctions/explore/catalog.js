@@ -1,5 +1,6 @@
 const { randomInt } = require('node:crypto')
-const { fail, text, required, number, page, oneOf, idFor, nameKey, mustFind, chinaDate } = require('./validation')
+const { fail, text, required, number, page, oneOf, idFor, nameKey, mustFind } = require('./validation')
+const { videoCardDetails } = require('./bilibili')
 const { validOffer } = require('./operations')
 const { profileAvatarFileId } = require('./profiles')
 const { available, byId, cityKey, getCityOverview, group, readyBlogger, readyShop, related, shopGraph } = require('./public-catalog')
@@ -17,13 +18,9 @@ function publicBlogger({ id, name, platform, bio, avatarFileId }, urls) {
 function publicShop({ id, name, city, cityCode, category, address, lat, lng, avgPrice, verifyStatus }, cover = '') {
   return { id, name, city, cityCode, category, address, lat, lng, avgPrice, verifyStatus, photo: cover }
 }
-function publicVideo({ id, title, platform, summary, visitDate, bilibili, coverFileId }, urls, blogger) {
-  const stats = Object.fromEntries(['view', 'like'].flatMap((key) => {
-    const value = bilibili?.stats?.[key]
-    return Number.isSafeInteger(value) && value >= 0 ? [[key, value]] : []
-  }))
-  return { id, title, platform, summary, visitDate: chinaDate(bilibili?.publishedAt) || visitDate || '',
-    ...(Object.keys(stats).length ? { stats } : {}),
+function publicVideo(row, urls, blogger) {
+  const { id, title, platform, summary, coverFileId } = row
+  return { id, title, platform, summary, ...videoCardDetails(row),
     cover: urls[coverFileId] || '', coverFileId: isExternalImage(coverFileId) ? undefined : coverFileId, blogger }
 }
 

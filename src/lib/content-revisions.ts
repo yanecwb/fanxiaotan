@@ -1,4 +1,4 @@
-import type { Section } from './operations'
+import type { Section } from '../pages/ops/lib/operations'
 
 type ContentSection = Section | 'favorites' | 'profiles'
 

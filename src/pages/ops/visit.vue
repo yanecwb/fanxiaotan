@@ -4,16 +4,16 @@ import { onLoad } from '@dcloudio/uni-app'
 import AppButton from '../../components/AppButton.vue'
 import AppSearch from '../../components/AppSearch.vue'
 import EmptyState from '../../components/EmptyState.vue'
-import OpsField from '../../components/OpsField.vue'
-import OpsShopForm from '../../components/OpsShopForm.vue'
-import PhotoPicker from '../../components/PhotoPicker.vue'
-import VisitShopPicker from '../../components/VisitShopPicker.vue'
+import OpsField from './components/OpsField.vue'
+import OpsShopForm from './components/OpsShopForm.vue'
+import PhotoPicker from './components/PhotoPicker.vue'
+import VisitShopPicker from './components/VisitShopPicker.vue'
 import type { BiliVideoInfo, ContentStatus, ManagedShop, PageResult, PhotoInput, Poi, VerifyStatus, VisitBloggerChoice, VisitShopChoice } from '../../../shared/domain'
 import { chinaDate } from '../../../shared/domain'
 import { api, errorMessage } from '../../lib/api'
 import { markSectionsChanged } from '../../lib/content-revisions'
-import { uploadCover } from '../../lib/media'
-import { catalogFields, displayPlatform, platformField, shopAveragePriceError, shopDealChanges, shopDealsDraft, shopPhotoInputs, shopPhotoSaveError, type Field, type ShopDealsDraft } from '../../lib/operations-editor'
+import { uploadCover } from './lib/upload-media'
+import { biliPlatform, catalogFields, shopAveragePriceError, shopDealChanges, shopDealPhotoError, shopDealsDraft, shopPhotoInputs, shopPhotoSaveError, type ShopDealsDraft } from './lib/operations-editor'
 
 interface VideoForm {
   id?: string
@@ -70,8 +70,8 @@ type VisitShopInput = Partial<Poi> & Partial<Omit<ShopDetails, 'status'>> & Retu
   photos?: ReturnType<typeof shopPhotoInputs>
 }
 interface ExistingVideo { id: string; title: string }
-const emptyBlogger = () => ({ name: '', platform: '', profile: '', bio: '', avatarUploadId: '', avatarLink: '' })
-const video = ref<VideoForm>({ sourceUrl: '', platform: '', title: '', summary: '', coverUploadId: '' })
+const emptyBlogger = () => ({ name: '', platform: biliPlatform, profile: '', bio: '', avatarUploadId: '', avatarLink: '' })
+const video = ref<VideoForm>({ sourceUrl: '', platform: biliPlatform, title: '', summary: '', coverUploadId: '' })
 const blogger = ref<VisitBloggerChoice>()
 const newBlogger = ref(emptyBlogger())
 const addBlogger = ref(false)
@@ -96,17 +96,17 @@ const uploading = ref('')
 const saving = ref(false)
 const error = ref('')
 const sourceNotice = ref('')
+const originalLegacySource = ref('')
 let submitId = ''
 let entryId = ''
 
-const sourcePlatformField: Field = { ...platformField, label: '视频平台' }
 const videoFields = catalogFields('videos')
 const mainVideoFields = videoFields.filter((field) => ['title', 'summary'].includes(field.name))
 const extraVideoFields = videoFields.filter((field) => ['appId', 'path'].includes(field.name))
 const publicationDateField = videoFields.find((field) => field.name === 'visitDate')!
 const bloggerFields = catalogFields('bloggers').filter(({ name }) => name !== 'status')
 const loadingShops = computed(() => shops.value.some((shop) => shop.loading))
-const isBili = computed(() => video.value.platform === '哔哩哔哩')
+const keepingLegacySource = computed(() => !!originalLegacySource.value && video.value.sourceUrl.trim() === originalLegacySource.value)
 const formLabel = { fontWeight: '650', color: '#202b24' }
 const metadata = computed(() => video.value.bilibili)
 const sourcePublicationDate = computed(() => chinaDate(metadata.value?.publishedAt))
@@ -116,13 +116,13 @@ const videoStats = computed(() => Object.entries(statLabels).flatMap(([key, labe
   return typeof value === 'number' ? [{ label, value }] : []
 }))
 
-watch(() => [video.value.sourceUrl, video.value.platform], ([source, platform], [previousSource, previousPlatform]) => {
+watch(() => video.value.sourceUrl, (source, previousSource) => {
   duplicate.value = null
   sourceNotice.value = ''
   if (loading.value) return
   const info = metadata.value
-  if (platform === '哔哩哔哩' && (source === info?.sourceUrl || source === info?.bv)) return
-  if (previousSource.trim() && (source.trim() !== previousSource.trim() || platform !== previousPlatform)) video.value.visitDate = ''
+  if (source === info?.sourceUrl || source === info?.bv) return
+  if (previousSource.trim() && source.trim() !== previousSource.trim()) video.value.visitDate = ''
   if (info && video.value.title === info.title.slice(0, 150)) video.value.title = ''
   if (info && video.value.summary === info.summary.slice(0, 500)) video.value.summary = ''
   video.value.bilibili = undefined
@@ -141,14 +141,15 @@ function setBloggerField(name: string, value: string | boolean) { Object.assign(
 async function checkSource() {
   const source = video.value.sourceUrl.trim()
   if (!source || checking.value) return
-  const platform = video.value.platform
+  let currentSource = source
   checking.value = true
   sourceNotice.value = ''
   duplicate.value = null
   try {
-    if (isBili.value) {
+    if (!keepingLegacySource.value) {
       const result = await api<BiliVideoInfo>('adminBiliVideo', { source })
-      if (video.value.sourceUrl.trim() !== source || !isBili.value) return
+      if (video.value.sourceUrl.trim() !== source) return
+      currentSource = result.sourceUrl
       video.value.bilibili = result
       video.value.sourceUrl = result.sourceUrl
       if (!video.value.title) video.value.title = result.title.slice(0, 150)
@@ -159,21 +160,21 @@ async function checkSource() {
       }
     }
     await checkDuplicate()
-    if (isBili.value && metadata.value && !duplicate.value && !hasCover.value) await loadBiliCover(metadata.value)
+    if (!keepingLegacySource.value && metadata.value && !duplicate.value && !hasCover.value) await loadBiliCover(metadata.value)
   } catch (failure) {
-    if (video.value.sourceUrl.trim() !== source || video.value.platform !== platform) return
+    if (video.value.sourceUrl.trim() !== currentSource) return
     sourceNotice.value = errorMessage(failure)
-    if (isBili.value) await checkDuplicate(true)
+    await checkDuplicate(true)
   } finally { checking.value = false }
 }
 
 async function checkDuplicate(quiet = false) {
-  const { sourceUrl, id, platform } = video.value
+  const { sourceUrl, id } = video.value
   try {
     const found = await api<ExistingVideo | null>('adminFindVisit', { source: sourceUrl, id })
-    if (video.value.sourceUrl === sourceUrl && video.value.platform === platform) duplicate.value = found
+    if (video.value.sourceUrl === sourceUrl) duplicate.value = found
   } catch (failure) {
-    if (!quiet && video.value.sourceUrl === sourceUrl && video.value.platform === platform) sourceNotice.value = errorMessage(failure)
+    if (!quiet && video.value.sourceUrl === sourceUrl) sourceNotice.value = errorMessage(failure)
   }
 }
 
@@ -218,7 +219,6 @@ function chooseBlogger(person: VisitBloggerChoice) {
 function startBlogger() {
   blogger.value = undefined
   if (!newBlogger.value.name) newBlogger.value.name = metadata.value?.author || bloggerQuery.value
-  if (!newBlogger.value.platform) newBlogger.value.platform = video.value.platform
   if (!newBlogger.value.profile && metadata.value?.authorProfile) newBlogger.value.profile = metadata.value.authorProfile
   addBlogger.value = true
 }
@@ -365,7 +365,8 @@ async function load() {
   error.value = ''
   try {
     const { visitBlogger, visitShops, ...item } = await api<VideoForm>('adminRecord', { section: 'videos', id: entryId, includeVisitDetails: true })
-    video.value = { ...item, platform: String(displayPlatform(item.platform) || '') }
+    video.value = item
+    originalLegacySource.value = item.platform === biliPlatform ? '' : item.sourceUrl.trim()
     cover.value = item.coverUrl || ''
     if (visitBlogger) chooseBlogger(visitBlogger)
     shops.value = []
@@ -377,20 +378,20 @@ async function load() {
 async function save(status: ContentStatus) {
   if (saving.value || uploading.value || selectingShop.value || checking.value || loadingShops.value) return
   error.value = ''
-  if (!video.value.sourceUrl.trim() || !video.value.platform) { error.value = '请填写原视频链接或BV号，并选择平台'; return }
+  if (!video.value.sourceUrl.trim()) { error.value = '请填写B站视频链接或BV号'; return }
   const shopInputs = shops.value.map(shopInput)
   for (const [index, shop] of shops.value.entries()) {
     const input = shopInputs[index]
     if (status !== 'published' && input.id && !input.details && input.platformShop === undefined && !input.offerChanges?.length) continue
-    const priceError = shopAveragePriceError(shop.details ? shop.details.avgPrice : shop.existing?.avgPrice, shop.name)
-    if (priceError) {
-      error.value = priceError
+    const shopError = shopAveragePriceError(shop.details ? shop.details.avgPrice : shop.existing?.avgPrice, shop.name) || shopDealPhotoError(shop.deals)
+    if (shopError) {
+      error.value = shopError
       editingShopKey.value = shop.key
       void loadShopDetails(shop)
       return
     }
   }
-  if (status !== 'archived' && isBili.value && !duplicate.value && (!metadata.value || !hasCover.value)) {
+  if (status !== 'archived' && !keepingLegacySource.value && !duplicate.value && (!metadata.value || !hasCover.value)) {
     const source = video.value.sourceUrl
     await checkSource()
     if (video.value.sourceUrl !== source && metadata.value?.sourceUrl !== video.value.sourceUrl) return
@@ -406,8 +407,8 @@ async function save(status: ContentStatus) {
   const missingPhoto = shops.value.find((shop) => shopStatus(shop, status) === 'published' && (status === 'published' || shopEdited(shop)) &&
     !(shop.details ? shop.photos.length : shop.existing?.hasCover))
   if (missingPhoto) { error.value = '请为「' + missingPhoto.name + '」添加店铺照片'; return }
-  if (addBlogger.value && (!newBlogger.value.name.trim() || !newBlogger.value.platform)) {
-    error.value = '请填写新博主的昵称和主要平台，或先收起新增博主'
+  if (addBlogger.value && !newBlogger.value.name.trim()) {
+    error.value = '请填写新博主的昵称，或先收起新增博主'
     return
   }
   saving.value = true
@@ -415,7 +416,8 @@ async function save(status: ContentStatus) {
     const addedBlogger = addBlogger.value && !blogger.value
     const changedShops = shopInputs.some(({ updatedAt, id }) => updatedAt || !id) ||
       (status === 'published' && shops.value.some((shop) => shop.existing?.status === 'draft'))
-    await api('adminSaveVisit', { requestId: submitId, video: { ...video.value, status, visitDate: sourcePublicationDate.value || video.value.visitDate }, shops: shopInputs,
+    await api('adminSaveVisit', { requestId: submitId, video: { ...video.value, platform: keepingLegacySource.value ? video.value.platform : biliPlatform,
+      status, visitDate: sourcePublicationDate.value || video.value.visitDate }, shops: shopInputs,
       blogger: blogger.value ? { id: blogger.value.id } : addedBlogger ? newBlogger.value : null })
     markSectionsChanged('videos')
     if (addedBlogger) markSectionsChanged('bloggers')
@@ -458,12 +460,11 @@ async function loadRequestedShop(id: string) {
           <view class="visit-section">
             <text class="section-title">探店视频</text>
             <up-form :model="video" label-position="top" label-width="100%" :label-style="formLabel">
-              <OpsField :field="sourcePlatformField" :model-value="video.platform" @update:model-value="setVideoField('platform', $event)" />
-              <up-form-item label="原视频" prop="sourceUrl">
+              <up-form-item :label="keepingLegacySource ? '原视频' : 'B站视频'" prop="sourceUrl">
                 <view class="source-row">
-                  <up-input v-model="video.sourceUrl" class="source-input" clearable :placeholder="isBili ? '粘贴B站视频链接或BV号' : '粘贴原视频链接'"
+                  <up-input v-model="video.sourceUrl" class="source-input" clearable placeholder="粘贴B站视频链接或BV号"
                     confirm-type="search" :maxlength="1200" @confirm="checkSource" />
-                  <AppButton variant="secondary" size="small" :loading="checking" :disabled="checking || !video.sourceUrl.trim()" @click="checkSource">{{ isBili ? '读取资料' : '查重' }}</AppButton>
+                  <AppButton variant="secondary" size="small" :loading="checking" :disabled="checking || !video.sourceUrl.trim()" @click="checkSource">{{ keepingLegacySource ? '查重' : '读取资料' }}</AppButton>
                 </view>
               </up-form-item>
               <up-alert v-if="sourceNotice" type="warning" :description="sourceNotice" show-icon />
@@ -496,7 +497,7 @@ async function loadRequestedShop(id: string) {
           <view class="visit-section">
             <text class="section-title">博主</text>
             <view v-if="blogger" class="visit-selection">
-              <view><text>{{ blogger.name }}</text><text class="micro">{{ blogger.platform }}{{ blogger.status === 'archived' ? ' · 已撤回' : '' }}</text></view>
+              <view><text>{{ blogger.name }}</text><text v-if="blogger.status === 'archived'" class="micro">已撤回</text></view>
               <AppButton size="small" variant="quiet" @click="blogger = undefined">更换</AppButton>
             </view>
             <template v-else-if="addBlogger">
@@ -515,7 +516,7 @@ async function loadRequestedShop(id: string) {
               <AppSearch :model-value="bloggerQuery" placeholder="搜索已有博主" action-text="搜索"
                 @update:model-value="updateBloggerQuery" @submit="searchBloggers()" />
               <up-loading-icon v-if="bloggerLoading && !bloggers.length" text="正在搜索" class="visit-notice" />
-              <up-cell v-for="person in bloggers" :key="person.id" :title="person.name" :label="person.platform"
+              <up-cell v-for="person in bloggers" :key="person.id" :title="person.name"
                 :value="metadata?.authorProfile && person.profile === metadata.authorProfile ? '同一B站账号' : ''" is-link @click="chooseBlogger(person)" />
               <EmptyState v-if="bloggerSearched && !bloggers.length" compact title="没有匹配的博主" description="换个关键词，或点击「新增博主」。" />
               <view class="visit-actions">

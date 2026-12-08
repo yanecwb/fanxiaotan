@@ -6,3 +6,7 @@ export function retainSignedImageUrl(next = '', previous = '') {
   if (expiry && Number(expiry) * 1000 <= Date.now() + 60_000) return next
   return signed.test(next) && signed.test(previous) && next.split('?')[0] === previous.split('?')[0] ? previous : next
 }
+
+export function isHttpsImageLink(link: string) {
+  return link.length <= 1200 && /^https:\/\/[^/?#@\s\\]+(?:[/?#][^\s\\]*)?$/i.test(link)
+}

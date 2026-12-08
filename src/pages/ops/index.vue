@@ -3,20 +3,27 @@ import { computed, reactive, ref } from 'vue'
 import { onPullDownRefresh, onShow } from '@dcloudio/uni-app'
 import AppButton from '../../components/AppButton.vue'
 import AppSearch from '../../components/AppSearch.vue'
+import BloggerTile from '../../components/BloggerTile.vue'
+import CardSkeleton from '../../components/CardSkeleton.vue'
+import CardWaterfall from '../../components/CardWaterfall.vue'
 import EmptyState from '../../components/EmptyState.vue'
+import ShopCard from '../../components/ShopCard.vue'
+import VideoCard from '../../components/VideoCard.vue'
 import VideoCover from '../../components/VideoCover.vue'
 import type { FeedbackType, PageResult, ShopRequestOutcome, VerifyStatus } from '../../../shared/domain'
 import { feedbackLabels, shopRequestOutcomes, verificationLabels } from '../../../shared/domain'
 import { api, errorMessage } from '../../lib/api'
 import { sectionRevision } from '../../lib/content-revisions'
 import { retainSignedImageUrl } from '../../lib/image-source'
-import { commentStates, sections, taskStates, type Section } from '../../lib/operations'
+import { commentStates, publishOptions, sections, taskStates, type Section } from './lib/operations'
+import { completeOpsVideoCards, loadOpsVideoBloggers, type OpsVideoListFields } from './lib/ops-video-cards'
 
-interface Row {
-  id: string; name?: string; title?: string; city?: string; address?: string; status: string; verifyStatus?: VerifyStatus
-  platform?: string; body?: string; summary?: string; kind?: string; type?: FeedbackType; note?: string; price?: number
+interface Row extends OpsVideoListFields {
+  id: string; name?: string; title?: string; city?: string; status: string; verifyStatus?: VerifyStatus
+  body?: string; kind?: string; type?: FeedbackType; note?: string; price?: number
   outcome?: ShopRequestOutcome
-  thumbnail?: string; thumbnailFileId?: string
+  thumbnail?: string; thumbnailFileId?: string; photoFileId?: string
+  category?: string; avgPrice?: number
 }
 interface ListState {
   rows: Row[]
@@ -28,13 +35,20 @@ interface ListState {
 }
 
 const emptyList = (): ListState => ({ rows: [], cursor: 0, error: '', loading: false, revision: -1, pendingRevision: -1 })
+type FilterKey = 'status' | 'verifyStatus' | 'bloggerId'
+type FilterOption = { label: string; value: string }
+type FilterControl = { key: FilterKey; label: string; options: FilterOption[] }
+type ListSelection = Record<FilterKey, string> & { query: string; submitted: string }
 const section = ref<Section>('shops')
 const selections = reactive(Object.fromEntries(sections.map(({ key }) => [key, {
-  status: key === 'tasks' || key === 'comments' ? 'pending' : '', query: '', submitted: '',
-}])) as Record<Section, { status: string; query: string; submitted: string }>)
+  status: key === 'tasks' || key === 'comments' ? 'pending' : '', verifyStatus: '', bloggerId: '', query: '', submitted: '',
+}])) as Record<Section, ListSelection>)
 const lists = reactive(new Map<string, ListState>())
 const selection = computed(() => selections[section.value])
-const listKey = computed(() => JSON.stringify([section.value, selection.value.status, selection.value.submitted]))
+const listKey = computed(() => {
+  const { status, verifyStatus, bloggerId, submitted } = selection.value
+  return JSON.stringify([section.value, status, verifyStatus, bloggerId, submitted])
+})
 const list = computed(() => lists.get(listKey.value) ?? emptyList())
 const meituan = ref(false)
 const changing = ref(false)
@@ -42,18 +56,52 @@ let settingsLoaded = false
 let settingsRequest: Promise<void> | undefined
 let refreshRequest: Promise<void> | undefined
 const current = computed(() => sections.find(({ key }) => key === section.value)!)
-const filters = computed(() => section.value === 'tasks' ? taskStates : section.value === 'comments' ? commentStates : [])
+const statusTabs = computed(() => section.value === 'tasks' ? taskStates : section.value === 'comments' ? commentStates : [])
+const bloggerOptions = ref<FilterOption[]>([])
+let bloggerOptionsRevision = -1
+const publishFilter = filterControl('status', '全部发布状态', publishOptions)
+const verifyFilter = filterControl('verifyStatus', '全部核验状态', Object.entries(verificationLabels).map(([value, label]) => ({ value, label })))
+const availabilityFilter = (archived: boolean) => filterControl('status', '全部状态', [
+  { value: 'active', label: '可用' }, archived ? { value: 'archived', label: '已撤回' } : { value: 'paused', label: '停用' },
+])
+const bloggerStateFilter = availabilityFilter(true)
+const offerStateFilter = availabilityFilter(false)
+const filterControls = computed<FilterControl[]>(() => {
+  switch (section.value) {
+    case 'shops': return [publishFilter, verifyFilter]
+    case 'videos': return [publishFilter, filterControl('bloggerId', '全部博主', bloggerOptions.value)]
+    case 'bloggers': return [bloggerStateFilter]
+    case 'offers': return [offerStateFilter]
+    default: return []
+  }
+})
+const hasFilter = computed(() => Boolean(selection.value.submitted || selection.value.status || selection.value.verifyStatus || selection.value.bloggerId))
 const sectionIndex = computed(() => sections.findIndex(({ key }) => key === section.value))
 const sectionTabs = [...sections]
-const thumbnailIcons: Partial<Record<Section, string>> = { shops: 'photo', bloggers: 'account-fill', videos: 'play-right-fill' }
-const thumbnailIcon = computed(() => thumbnailIcons[section.value])
-const filterIndex = computed(() => filters.value.findIndex(({ key }) => key === selection.value.status))
+const cardSection = computed(() => section.value === 'shops' || section.value === 'bloggers' || section.value === 'videos')
+const filterIndex = computed(() => statusTabs.value.findIndex(({ key }) => key === selection.value.status))
 const activeTab = { color: '#73151D', fontWeight: '700' }
 const inactiveTab = { color: '#596759' }
 
+function filterControl(key: FilterKey, label: string, options: FilterOption[]): FilterControl {
+  return { key, label, options: [{ label, value: '' }, ...options] }
+}
+
+async function loadBloggerOptions() {
+  const revision = sectionRevision('bloggers')
+  if (bloggerOptionsRevision === revision) return
+  try {
+    const bloggers = await loadOpsVideoBloggers()
+    if (revision !== sectionRevision('bloggers')) return
+    bloggerOptions.value = Array.from(bloggers, ([value, { name: label }]) => ({ value, label }))
+      .sort((a, b) => a.label.localeCompare(b.label, 'zh-CN'))
+    bloggerOptionsRevision = revision
+  } catch { /* Keep the previous choices so the list stays usable. */ }
+}
+
 async function load(append = false, force = false) {
   const source = section.value
-  const { status, submitted } = selection.value
+  const { status, verifyStatus, bloggerId, submitted } = selection.value
   const key = listKey.value
   const revision = sectionRevision(source)
   if (!lists.has(key)) lists.set(key, emptyList())
@@ -65,14 +113,22 @@ async function load(append = false, force = false) {
   state.error = ''
   state.pendingRevision = revision
   try {
-    const result = await api<PageResult<Row>>('adminList', { section: source, status, query: submitted, cursor: append ? state.cursor : 0 })
+    const result = await api<PageResult<Row> & { appliedFilters?: { verifyStatus?: string; bloggerId?: string } }>('adminList', {
+      section: source, status, verifyStatus, bloggerId, query: submitted, cursor: append ? state.cursor : 0,
+    })
+    if (state.pendingRevision !== revision) return
+    if ((verifyStatus && result.appliedFilters?.verifyStatus !== verifyStatus) || (bloggerId && result.appliedFilters?.bloggerId !== bloggerId)) {
+      throw new Error('此筛选需要更新 explore 云函数')
+    }
+    if (source === 'videos') await completeOpsVideoCards(result.rows)
     if (state.pendingRevision !== revision) return
     const previousRows = new Map(state.rows.map((row) => [row.id, row]))
     const rows = result.rows.map((row) => {
       const previous = previousRows.get(row.id)
       if (previous?.thumbnail && row.thumbnailFileId && previous.thumbnailFileId === row.thumbnailFileId) {
-        return { ...row, thumbnail: retainSignedImageUrl(row.thumbnail, previous.thumbnail) }
+        row.thumbnail = retainSignedImageUrl(row.thumbnail, previous.thumbnail)
       }
+      if (row.blogger) row.blogger.avatar = retainSignedImageUrl(row.blogger.avatar, previous?.blogger?.avatar)
       return row
     })
     state.rows = append ? [...new Map([...state.rows, ...rows].map((row) => [row.id, row])).values()] : rows
@@ -97,30 +153,45 @@ function changeSection(next: Section) {
   section.value = next
   void load()
   void loadSettings()
+  if (next === 'videos') void loadBloggerOptions()
 }
-function changeStatus(next: string) { selection.value.status = next; void load() }
+function changeFilter(key: FilterKey, value: string) {
+  if (selection.value[key] === value) return
+  selection.value[key] = value
+  void load()
+}
 function submitSearch() { selection.value.submitted = selection.value.query.trim(); void load(false, true) }
-function openVisit(id = '') { wx.navigateTo({ url: '/pages/ops/visit' + (id ? '?id=' + encodeURIComponent(id) : '') }) }
+function visitUrl(id = '') { return '/pages/ops/visit' + (id ? '?id=' + encodeURIComponent(id) : '') }
+function openVisit() { wx.navigateTo({ url: visitUrl() }) }
 function open(id = '', batch = false) {
-  if (section.value === 'videos') { openVisit(id); return }
   wx.navigateTo({ url: '/pages/ops/editor?section=' + section.value + '&id=' + encodeURIComponent(id) + '&batch=' + Number(batch) })
 }
+function shopCard(row: Row) {
+  return { name: row.name || '未命名店铺', city: row.city || '', category: row.category, avgPrice: row.avgPrice,
+    photo: row.thumbnail, photoFileId: row.thumbnailFileId }
+}
+function videoCard(row: Row) {
+  return { id: row.id, title: row.title || '未命名视频', cover: row.thumbnail || '', coverFileId: row.thumbnailFileId,
+    visitDate: row.visitDate || '', stats: row.stats, blogger: row.blogger ?? undefined }
+}
 function description(row: Row) {
-  if (section.value === 'shops') return [row.city, row.address].filter(Boolean).join(' · ')
   if (section.value === 'tasks') {
     if (row.kind === 'request') return ['收录申请', row.city].filter(Boolean).join(' · ')
     const type = row.type ?? 'other'
     return type === 'other' && !row.note?.trim() ? '其他 · 无说明' : feedbackLabels[type]
   }
   if (section.value === 'offers') return '¥' + row.price
-  return row.body || row.summary || row.platform || ''
+  return row.body || ''
 }
 function statusLabel(row: Row) {
   if (section.value === 'shops' && row.status === 'published' && row.verifyStatus) return verificationLabels[row.verifyStatus]
   if (section.value === 'tasks' && row.kind === 'request' && row.status === 'done' && row.outcome) return shopRequestOutcomes[row.outcome]
   const common: Record<string, string> = { draft: '草稿', published: '已发布', archived: '已下架', active: '可用', paused: '停用' }
-  return filters.value.find(({ key }) => key === row.status)?.label || common[row.status] || ''
+  if (section.value === 'bloggers' && row.status === 'archived') return '已撤回'
+  return statusTabs.value.find(({ key }) => key === row.status)?.label || common[row.status] || ''
 }
+function offerPhoto(row: Row) { return row.thumbnail || (/^https:\/\//i.test(row.photoFileId || '') ? row.photoFileId : '') }
+function offerPhotoFile(row: Row) { return row.thumbnailFileId || (row.photoFileId?.startsWith('cloud://') ? row.photoFileId : '') }
 async function toggleMeituan(enabled: boolean) {
   if (settingsRequest || changing.value) return
   changing.value = true
@@ -141,6 +212,7 @@ function refresh() {
 }
 
 onShow(() => {
+  if (section.value === 'videos') void loadBloggerOptions()
   if (list.value.revision >= 0 && list.value.revision !== sectionRevision(section.value)) {
     wx.startPullDownRefresh({ fail: () => { void refresh() } })
     return
@@ -168,28 +240,57 @@ onPullDownRefresh(refresh)
         <text>美团团购</text><up-switch :model-value="meituan" :disabled="changing" active-color="#73151D" @change="toggleMeituan" />
         <AppButton size="small" variant="secondary" @click="open('', true)">批量导入</AppButton>
       </view>
-      <up-tabs v-if="filters.length" :list="filters" key-name="label" :current="filterIndex" :scrollable="false"
+      <up-tabs v-if="statusTabs.length" :list="statusTabs" key-name="label" :current="filterIndex" :scrollable="false"
         :active-style="activeTab" :inactive-style="inactiveTab" line-color="#73151D" :item-style="{ height: '70rpx' }"
-        @change="changeStatus($event.key)" />
-      <view style="margin-top: 24rpx;"><AppSearch v-model="selection.query" placeholder="在当前列表搜索" action-text="搜索" @submit="submitSearch" /></view>
+        @change="changeFilter('status', $event.key)" />
+      <view class="search-and-filters" :class="{ 'one-filter': filterControls.length === 1 }">
+        <view class="ops-search"><AppSearch v-model="selection.query" placeholder="在当前列表搜索" action-text="搜索" @submit="submitSearch" /></view>
+        <view v-if="filterControls.length" class="filter-row" aria-label="筛选记录">
+          <up-select v-for="filter in filterControls" :key="section + filter.key" :current="selection[filter.key]" :label="filter.label"
+            :options="filter.options" key-name="value" label-name="label" options-width="100%" show-options-label border
+            :overlay="false" active-color="#73151D" @update:current="changeFilter(filter.key, $event)" />
+        </view>
+      </view>
     </view>
     <view v-if="list.error" class="ops-state">
       <up-alert type="error" :description="list.error" show-icon />
       <AppButton variant="secondary" size="small" @click="load(false, true)">重试</AppButton>
     </view>
-    <view v-if="!list.error || list.rows.length" class="rows">
-      <view v-if="list.loading && !list.rows.length" class="rows-skeleton">
-        <up-skeleton loading :title="false" :rows="3" :rows-width="['94%', '68%', '86%']" />
+    <view v-if="!list.error || list.rows.length" class="rows" :class="{ 'card-rows': cardSection }">
+      <template v-if="list.loading && !list.rows.length">
+        <view v-if="section === 'bloggers'" class="blogger-grid" aria-label="正在加载博主">
+          <BloggerTile v-for="slot in 5" :key="slot" />
+        </view>
+        <CardSkeleton v-else-if="cardSection" />
+        <view v-else class="rows-skeleton">
+          <up-skeleton loading :title="false" :rows="3" :rows-width="['94%', '68%', '86%']" />
+        </view>
+      </template>
+      <EmptyState v-else-if="!list.rows.length" compact :title="hasFilter ? '没有匹配的记录' : '暂无记录'"
+        :description="hasFilter ? '可以更换关键词或筛选条件。' : undefined" />
+      <view v-else-if="section === 'bloggers'" class="blogger-grid">
+        <button v-for="row in list.rows" :key="row.id" class="blogger-grid-button" :aria-label="row.name || '未命名博主'" @click="open(row.id)">
+          <BloggerTile :blogger="{ name: row.name || '未命名博主', avatar: row.thumbnail }" :avatar-file-id="row.thumbnailFileId"
+            :status="row.status === 'archived' ? '已撤回' : undefined" lazy />
+        </button>
       </view>
-      <EmptyState v-else-if="!list.rows.length" compact :title="selection.submitted ? '没有匹配的记录' : '暂无记录'"
-        :description="selection.submitted ? '可以更换关键词或筛选条件。' : undefined" />
+      <CardWaterfall v-else-if="section === 'shops'" :items="list.rows">
+        <template #default="{ item }">
+          <ShopCard :shop="shopCard(item)" :status="statusLabel(item)" :warning="item.verifyStatus === 'suspect'" @select="open(item.id)" />
+        </template>
+      </CardWaterfall>
+      <CardWaterfall v-else-if="section === 'videos'" :items="list.rows">
+        <template #default="{ item }">
+          <VideoCard :video="videoCard(item)" :status="statusLabel(item)" :edit-url="visitUrl(item.id)" />
+        </template>
+      </CardWaterfall>
       <up-cell-group v-else :border="false">
         <up-cell v-for="(row, index) in list.rows" :key="row.id" :title="row.name || row.title || '店铺评论'" :label="description(row)"
           :title-style="{ fontWeight: '650' }" :border="index < list.rows.length - 1" is-link @click="open(row.id)">
-          <template v-if="thumbnailIcon" #icon>
-            <view class="row-thumbnail" :class="{ 'row-avatar': section === 'bloggers' }">
-              <VideoCover :url="row.thumbnail" :file-id="row.thumbnailFileId" lazy>
-                <template #fallback><up-icon :name="thumbnailIcon" size="18" color="#96686C" /></template>
+          <template v-if="section === 'offers'" #icon>
+            <view class="offer-thumbnail">
+              <VideoCover :url="offerPhoto(row)" :file-id="offerPhotoFile(row)" lazy>
+                <template #fallback><text class="offer-thumbnail-empty">暂无图片</text></template>
               </VideoCover>
             </view>
           </template>
@@ -211,14 +312,19 @@ onPullDownRefresh(refresh)
 .ops-intro-title, .ops-intro-subtitle { display: block; }
 .ops-intro-title { font-size: 39rpx; line-height: 1.24; font-weight: 750; color: var(--brand); }
 .ops-intro-subtitle { margin-top: 7rpx; font-size: 24rpx; color: var(--muted); }
-.ops-nav, .ops-section, .rows { border: 1px solid var(--line); border-radius: 22rpx; background: var(--surface); }
-.ops-nav, .rows { overflow: hidden; }
+.ops-nav, .ops-section, .rows:not(.card-rows) { border: 1px solid var(--line); border-radius: 22rpx; background: var(--surface); }
+.ops-nav, .rows:not(.card-rows) { overflow: hidden; }
 .ops-section { margin-top: 14rpx; padding: 20rpx; }
 .ops-heading, .platform { display: flex; align-items: center; justify-content: space-between; gap: 12rpx; margin-bottom: 15rpx; }
 .platform { padding: 14rpx; border: 1px solid var(--line); border-radius: 16rpx; }
+.search-and-filters { display: flex; flex-direction: column; gap: 14rpx; margin-top: 24rpx; }
+.search-and-filters.one-filter { flex-direction: row; align-items: center; gap: 12rpx; }
+.ops-search { flex: 1; min-width: 0; }
+.filter-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12rpx; }
+.one-filter .filter-row { order: -1; flex: 0 0 184rpx; grid-template-columns: minmax(0, 1fr); }
+.offer-thumbnail { position: relative; flex: none; width: 112rpx; height: 90rpx; margin-right: 10rpx; overflow: hidden; border-radius: 12rpx; background: var(--brand-soft); }
+.offer-thumbnail-empty { color: var(--muted); font-size: 20rpx; }
 .rows { margin-top: 14rpx; }
 .rows-skeleton { padding: 24rpx 30rpx; }
-.row-thumbnail { position: relative; flex: none; width: 94rpx; height: 76rpx; overflow: hidden; border-radius: 12rpx; background: var(--brand-soft); }
-.row-thumbnail.row-avatar { width: 76rpx; border-radius: 50%; }
 .ops-state { display: grid; gap: 16rpx; margin-top: 16rpx; }
 </style>

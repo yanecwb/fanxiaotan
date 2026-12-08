@@ -6,16 +6,16 @@ import { chinaDate, feedbackLabels, shopRequestOutcomes } from '../../../shared/
 import AppButton from '../../components/AppButton.vue'
 import AppSearch from '../../components/AppSearch.vue'
 import EmptyState from '../../components/EmptyState.vue'
-import OpsField from '../../components/OpsField.vue'
-import OpsOfferForm from '../../components/OpsOfferForm.vue'
-import OpsShopForm from '../../components/OpsShopForm.vue'
-import PhotoPicker from '../../components/PhotoPicker.vue'
-import VisitShopPicker from '../../components/VisitShopPicker.vue'
+import OpsField from './components/OpsField.vue'
+import OpsOfferForm from './components/OpsOfferForm.vue'
+import OpsShopForm from './components/OpsShopForm.vue'
+import PhotoPicker from './components/PhotoPicker.vue'
+import VisitShopPicker from './components/VisitShopPicker.vue'
 import { api, errorMessage } from '../../lib/api'
 import { markSectionsChanged, sectionRevision } from '../../lib/content-revisions'
-import { sections, type Section } from '../../lib/operations'
-import { catalogFields, displayPlatform, offerDefaults, offerTemplate, parseOfferBatch, shopAveragePriceError, shopDealChanges, shopDealsDraft, shopPhotoInputs, shopPhotoSaveError } from '../../lib/operations-editor'
-import { uploadCover } from '../../lib/media'
+import { sections, type Section } from './lib/operations'
+import { biliPlatform, catalogFields, hasOfferPhoto, offerDefaults, offerTemplate, parseOfferBatch, shopAveragePriceError, shopDealChanges, shopDealPhotoError, shopDealsDraft, shopPhotoInputs, shopPhotoSaveError } from './lib/operations-editor'
+import { uploadCover } from './lib/upload-media'
 
 const section = ref<Section>('shops')
 const id = ref('')
@@ -81,7 +81,7 @@ async function load(preserveRequestReply = false) {
     ])
     const defaults: Partial<Record<Section, object>> = {
       shops: { name: request?.name, city: request?.city, status: 'published', verifyStatus: 'pending' },
-      bloggers: { status: 'active' },
+      bloggers: { status: 'active', platform: biliPlatform },
       offers: offerDefaults,
     }
     shops.value = shopsForImport
@@ -103,7 +103,6 @@ async function load(preserveRequestReply = false) {
       offerShop.value = existing?.shop as VisitShopChoice | undefined
       showOfferShopSearch.value = !offerShop.value
     }
-    if (section.value === 'bloggers' && form.value.platform) form.value.platform = displayPlatform(form.value.platform)
     if (section.value === 'shops' || task.value?.kind === 'feedback') {
       deals.value = shopDealsDraft({ offers, platformShop } as Pick<ManagedShop, 'offers' | 'platformShop'>)
       poiKeyword.value = String(form.value.name || '')
@@ -264,11 +263,15 @@ async function save(statusOverride?: string, outcome?: ShopRequestOutcome) {
     return
   }
   if (updatingShop) {
-    error.value = shopAveragePriceError(form.value.avgPrice)
+    error.value = shopAveragePriceError(form.value.avgPrice) || shopDealPhotoError(deals.value)
     if (error.value) return
   }
   if (section.value === 'offers' && !batch.value && !form.value.shopId) {
     error.value = '请搜索并选择实际店铺'
+    return
+  }
+  if (section.value === 'offers' && !batch.value && !hasOfferPhoto(form.value)) {
+    error.value = '请添加套餐图片'
     return
   }
   if (task.value?.kind === 'request' && statusOverride === 'done') {
@@ -334,7 +337,7 @@ onShow(() => {
     <template v-else>
       <view v-if="batch" class="editor-card">
         <text class="section-title">导入套餐</text>
-        <text class="helper">粘贴表格内容，导入的套餐初始为停用。</text>
+        <text class="helper">每个套餐须填写 HTTPS 图片链接。导入后初始为停用。</text>
         <AppButton variant="secondary" size="small" @click="copyText(offerTemplate)">复制模板表头</AppButton>
         <up-textarea v-model="batchInput" class="editor-spaced" :maxlength="-1" height="114" placeholder="在这里粘贴表格单元格" />
         <up-cell v-for="shop in shops" :key="shop.id" :title="shop.name" value="复制编号" clickable @click="copyText(shop.id)" />

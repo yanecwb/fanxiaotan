@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { errorMessage } from '../lib/api'
+import { errorMessage } from '../../../lib/api'
 import ImageLinkButton from './ImageLinkButton.vue'
 
 interface SelectedImage { url?: string; path?: string; tempFilePath?: string }

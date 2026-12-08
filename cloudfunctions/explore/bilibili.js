@@ -1,5 +1,5 @@
 const https = require('node:https')
-const { fail, text, url } = require('./validation')
+const { chinaDate, fail, text, url } = require('./validation')
 
 const platform = '哔哩哔哩'
 const bvPattern = /^BV[0-9A-Za-z]{10}$/
@@ -124,4 +124,12 @@ function normalizedSource(input) {
   return { sourceUrl, key: bv ? 'bilibili:' + bv : douyin ? 'douyin:' + douyin : parsed.origin + parsed.pathname + parsed.search, bv, douyin }
 }
 
-module.exports = { platform, parseSource, normalizedSource, resolveSource, videoInfo, readCover, snapshot }
+function videoCardDetails({ visitDate, bilibili }) {
+  const stats = Object.fromEntries(['view', 'like'].flatMap((key) => {
+    const value = bilibili?.stats?.[key]
+    return Number.isSafeInteger(value) && value >= 0 ? [[key, value]] : []
+  }))
+  return { visitDate: chinaDate(bilibili?.publishedAt) || visitDate || '', ...(Object.keys(stats).length ? { stats } : {}) }
+}
+
+module.exports = { platform, parseSource, normalizedSource, resolveSource, videoInfo, readCover, snapshot, videoCardDetails }

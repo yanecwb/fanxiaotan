@@ -103,16 +103,16 @@ function fixture() {
 
 const photo = (name) => ({ uploadId: 'shop-' + name, thumbUploadId: 'thumb-' + name })
 const shopFields = { city: '成都', cityCode: '510100', name: '巷口面馆', address: '中心路 1 号', lat: 30.65, lng: 104.06, avgPrice: 28, status: 'published', photos: [photo('cover'), photo('inside')] }
-const bloggerFields = { name: '食记', platform: '抖音', status: 'active' }
+const bloggerFields = { name: '食记', status: 'active' }
 
 async function published(context) {
   const first = await operations.adminSaveShop(shopFields, context)
   const second = await operations.adminSaveShop({ ...shopFields, name: '巷口面馆东店', address: '建设路 2 号', lng: 104.09, photos: [photo('branch')] }, context)
   const author = await operations.adminSaveBlogger(bloggerFields, context)
   const nextAuthor = await operations.adminSaveBlogger({ ...bloggerFields, name: '饭点' }, context)
-  const videoFields = { title: '两家店一起吃', bloggerId: author.id, platform: 'B 站', sourceUrl: 'https://example.com/video', coverUploadId: 'video-cover', shopIds: [first.id, second.id, first.id], status: 'published' }
+  const videoFields = { title: '两家店一起吃', bloggerId: author.id, sourceUrl: 'BV1FanXao001', coverUploadId: 'video-cover', shopIds: [first.id, second.id, first.id], status: 'published' }
   const firstVideo = await operations.adminSaveVideo(videoFields, context)
-  const secondVideo = await operations.adminSaveVideo({ ...videoFields, sourceUrl: 'https://example.com/second-video', bloggerId: nextAuthor.id, title: '巷口面馆试吃', shopIds: [first.id] }, context)
+  const secondVideo = await operations.adminSaveVideo({ ...videoFields, sourceUrl: 'BV1FanXao002', bloggerId: nextAuthor.id, title: '巷口面馆试吃', shopIds: [first.id] }, context)
   return { first, second, author, nextAuthor, firstVideo, secondVideo }
 }
 
@@ -138,7 +138,7 @@ test('录入店铺必须填写人均消费，已有无价格店铺仍能推荐�
   assert.equal((await recommendations()).avgPrice, undefined)
   const visit = {
     requestId: 'price-required', blogger: { id: author.id },
-    video: { title: '面馆探店', platform: '抖音', sourceUrl: 'https://example.com/visit-price', coverUploadId: 'video-cover', status: 'published' },
+    video: { title: '面馆探店', sourceUrl: 'BV1FanXao003', coverUploadId: 'video-cover', status: 'published' },
     shops: [{ id: first.id }],
   }
   await assert.rejects(operations.adminSaveVisit(visit, context), /请填写「巷口面馆」的人均消费/)
@@ -198,7 +198,7 @@ test('探店草稿同步更新已有店铺，保留未编辑的照片并检查�
   const original = await operations.adminRecord({ section: 'shops', id }, context)
   context.now = '2026-11-24T02:00:00.000Z'
   const visit = {
-    requestId: 'shop-details', video: { status: 'draft', platform: '抖音', sourceUrl: 'https://example.com/visit-one' },
+    requestId: 'shop-details', video: { status: 'draft', sourceUrl: 'BV1FanXao004' },
     shops: [{ id, updatedAt: original.updatedAt, details: {
       category: '面馆', phone: '028-12345678', hours: '18:00–02:00', avgPrice: '36', rating: '4.2', checks: [true, true, true, false], verifyStatus: 'suspect',
     } }],
@@ -211,10 +211,10 @@ test('探店草稿同步更新已有店铺，保留未编辑的照片并检查�
   assert.equal(updated.status, 'published')
   assert.equal(updated.rating, 4.2)
   assert.deepEqual(updated.photos, original.photos)
-  await assert.rejects(operations.adminSaveVisit({ ...visit, requestId: 'stale', video: { ...visit.video, sourceUrl: 'https://example.com/visit-two' } }, context), /已有新修改/)
+  await assert.rejects(operations.adminSaveVisit({ ...visit, requestId: 'stale', video: { ...visit.video, sourceUrl: 'BV1FanXao005' } }, context), /已有新修改/)
 
   const { photos } = await operations.adminRecord({ section: 'shops', id }, context)
-  await operations.adminSaveVisit({ ...visit, requestId: 'draft-and-reorder', video: { ...visit.video, sourceUrl: 'https://example.com/visit-three' },
+  await operations.adminSaveVisit({ ...visit, requestId: 'draft-and-reorder', video: { ...visit.video, sourceUrl: 'BV1FanXao006' },
     shops: [{ id, updatedAt: updated.updatedAt, details: { status: 'draft' }, photos: [...photos].reverse() }] }, context)
   const draft = await operations.adminRecord({ section: 'shops', id }, context)
   assert.equal(draft.status, 'draft')
@@ -243,6 +243,29 @@ test('B站短链接与BV号共用视频标识，解析返回公开资料', async
     stats: { view: 1234, danmaku: 3, reply: 0, favorite: 15, coin: 1, share: 2, like: 100 },
   })
   assert.equal(normalizedSource(sourceUrl + '/?share=1').key, normalizedSource(bv).key)
+})
+
+test('新增探店统一使用B站，历史探店可保留原链接或改用BV号', async () => {
+  const context = fixture()
+  const { repo } = context
+  const legacyUrl = 'https://www.douyin.com/video/1234567890'
+  await assert.rejects(operations.adminSaveVisit({ requestId: 'new-douyin', video: { status: 'draft', sourceUrl: legacyUrl }, shops: [] }, context), /B站视频链接或BV号/)
+  await assert.rejects(operations.adminSaveBlogger({ ...bloggerFields, platform: '抖音' }, context), /哔哩哔哩/)
+  const { id } = await operations.adminSaveBlogger(bloggerFields, context)
+  assert.equal((await repo.get('bloggers', id)).platform, '哔哩哔哩')
+
+  const old = { id: 'old-video', status: 'draft', platform: '抖音', sourceUrl: legacyUrl, updatedAt: context.now }
+  await repo.put('videos', old)
+  await operations.adminSaveVideo({ ...old, title: '修改标题', shopIds: [] }, context)
+  const saved = await repo.get('videos', old.id)
+  assert.equal(saved.sourceUrl, legacyUrl)
+  assert.equal(saved.platform, '抖音')
+
+  await operations.adminSaveVideo({ ...saved, sourceUrl: 'BV1FanXao007', shopIds: [] }, context)
+  const converted = await repo.get('videos', old.id)
+  assert.equal(converted.platform, '哔哩哔哩')
+  assert.equal(converted.sourceUrl, 'https://www.bilibili.com/video/BV1FanXao007')
+  assert.equal((await operations.adminFindVisit({ source: 'BV1FanXao007' }, context)).id, old.id)
 })
 
 test('自动导入的B站封面和来源快照随视频保存，编辑时保留同一BV的快照', async () => {
@@ -299,17 +322,22 @@ test('视频两侧关系独立，博主和店铺筛选去重', async () => {
   assert.equal(videoDetail.aid, undefined)
 })
 
-test('运营列表批量返回店铺封面、博主头像和视频封面', async () => {
+test('运营列表批量返回卡片图片、视频日期和博主资料', async () => {
   const context = fixture()
   const { first, second, author, firstVideo } = await published(context)
   const avatar = 'https://images.example/blogger.jpg'
   const { id: bloggerId } = await operations.adminSaveBlogger({ ...bloggerFields, name: '有头像的博主', avatarLink: avatar }, context)
+  const storedVideo = await context.repo.get('videos', firstVideo.id)
+  await context.repo.put('videos', { ...storedVideo, bloggerId,
+    bilibili: { publishedAt: '2023-11-14T22:13:20Z', stats: { view: 8750, like: 0, coin: 50 } } })
   const list = context.repo.list
   const urls = context.media.urls
   const imageReads = []
+  const authorReads = []
   const signedPages = []
   context.repo.list = (table, filter, options) => {
     if (table === 'images') imageReads.push(filter)
+    if (table === 'bloggers' && filter?.ids) authorReads.push(filter)
     return list(table, filter, options)
   }
   context.media.urls = (ids) => { signedPages.push(ids); return urls(ids) }
@@ -326,11 +354,41 @@ test('运营列表批量返回店铺封面、博主头像和视频封面', async
   assert.equal(withAvatar.thumbnailFileId, undefined)
   assert.equal(bloggers.rows.find(({ id }) => id === author.id).thumbnail, undefined)
 
-  context.media.urls = async () => ({})
+  const beforeVideos = signedPages.length
   const videos = await operations.adminList({ section: 'videos' }, context)
   const video = videos.rows.find(({ id }) => id === firstVideo.id)
-  assert.equal(video.thumbnail, '')
+  assert.equal(authorReads.length, 1)
+  assert.equal(signedPages.length, beforeVideos + 1)
+  assert.ok(signedPages.at(-1).includes(avatar))
+  assert.equal(video.thumbnail, 'https://images.example/video-cover')
   assert.equal(video.thumbnailFileId, 'cloud://video-cover')
+  assert.deepEqual(video.blogger, { name: '有头像的博主', avatar, avatarFileId: undefined })
+  assert.equal(video.visitDate, '2023-11-15')
+  assert.deepEqual(video.stats, { view: 8750, like: 0 })
+  assert.equal(video.bilibili, undefined)
+
+  context.media.urls = async () => ({})
+  const missingImage = (await operations.adminList({ section: 'videos' }, context)).rows.find(({ id }) => id === firstVideo.id)
+  assert.equal(missingImage.thumbnail, '')
+  assert.equal(missingImage.thumbnailFileId, 'cloud://video-cover')
+})
+
+test('运营查询叠加筛选和关键词，在分页前按核验状态和博主过滤', async () => {
+  const context = fixture()
+  const { first, second, author, nextAuthor, firstVideo } = await published(context)
+  const shop = await context.repo.get('shops', second.id)
+  await context.repo.put('shops', { ...shop, verifyStatus: 'suspect' })
+  const shops = await operations.adminList({ section: 'shops', status: 'published', verifyStatus: 'suspect', query: '巷口' }, context)
+  assert.deepEqual(shops.rows.map(({ id }) => id), [second.id])
+  assert.deepEqual(shops.appliedFilters, { verifyStatus: 'suspect' })
+  const videos = await operations.adminList({ section: 'videos', status: 'published', bloggerId: author.id }, context)
+  assert.deepEqual(videos.rows.map(({ id }) => id), [firstVideo.id])
+  assert.deepEqual(videos.appliedFilters, { bloggerId: author.id })
+  const empty = await operations.adminList({ section: 'videos', status: 'draft', bloggerId: nextAuthor.id }, context)
+  assert.deepEqual(empty.rows, [])
+  assert.deepEqual(empty.appliedFilters, { bloggerId: nextAuthor.id })
+  const pending = await operations.adminList({ section: 'shops', verifyStatus: 'pending' }, context)
+  assert.deepEqual(pending.rows.map(({ id }) => id), [first.id])
 })
 
 test('已发布的 R2 店铺封面可同步到云存储并供地图读取', async () => {
@@ -383,7 +441,7 @@ test('外链图片支持发布、回显和编辑，并可与云存储店铺照�
   const shop = await operations.adminSaveShop({ ...shopFields, status: 'draft', photos: [{ externalUrl }, uploadedPhoto] }, context)
   const visit = await operations.adminSaveVisit({
     requestId: 'external-images',
-    video: { status: 'published', sourceUrl: 'https://example.com/visit', platform: '抖音', title: '探店', coverLink },
+    video: { status: 'published', sourceUrl: 'BV1FanXao008', title: '探店', coverLink },
     blogger: { ...bloggerFields, avatarLink },
     shops: [{ id: shop.id }],
   }, context)
@@ -419,8 +477,8 @@ test('地图按多位博主取店铺并集，重复店铺只计一次', async ()
   const { first, second, author, nextAuthor } = await published(context)
   const outside = await operations.adminSaveShop({ ...shopFields, name: '另一家店', lng: 104.12, photos: [photo('outside')] }, context)
   const outsideAuthor = await operations.adminSaveBlogger({ ...bloggerFields, name: '第三位博主' }, context)
-  await operations.adminSaveVideo({ title: '另一家店试吃', bloggerId: outsideAuthor.id, platform: 'B 站',
-    sourceUrl: 'https://example.com/outside-video', coverUploadId: 'video-cover', shopIds: [outside.id], status: 'published' }, context)
+  await operations.adminSaveVideo({ title: '另一家店试吃', bloggerId: outsideAuthor.id,
+    sourceUrl: 'BV1FanXao009', coverUploadId: 'video-cover', shopIds: [outside.id], status: 'published' }, context)
 
   const bloggerIds = [author.id, nextAuthor.id]
   const cities = await catalog.getMap({ layer: 'cities', bloggerIds }, context)
@@ -589,7 +647,7 @@ test('待办处理与店铺复核原子更新，团购展示遵守平台开关',
   assert.equal((await context.repo.get('tasks', feedback.id)).status, 'pending')
   await operations.adminReviewTask({ id: feedback.id, status: 'done', resolution: '复核', shopUpdate: fields }, context)
   assert.equal((await catalog.getShopDetail({ id: shop.id }, context)).address, '中心路 2 号')
-  await operations.adminSaveOffer({ shopId: shop.id, title: '午市套餐', price: 20, appId: 'wx0123456789abcdef', path: 'pages/order', status: 'active' }, context)
+  await operations.adminSaveOffer({ shopId: shop.id, title: '午市套餐', price: 20, appId: 'wx0123456789abcdef', path: 'pages/order', status: 'active', photoUploadId: 'offer-lunch' }, context)
   assert.equal((await catalog.getShopDetail({ id: shop.id }, context)).offers.length, 0)
   await operations.adminSetMeituan({ enabled: true }, context)
   assert.equal((await catalog.getShopDetail({ id: shop.id }, context)).offers.length, 1)
@@ -605,7 +663,7 @@ test('完成反馈时共用店铺保存，可换点位、修改图片和团购�
   const appId = 'wx2c348cf579062e56'
   const shopUpdate = { ...original, phone: '028-12345678', rating: 4.2, address: '更正后的地址', lat: 30.66,
     poiId: 'occupied-review-point', photos: [photo('corrected')], platformShop: { appId, path: 'pages/store' },
-    offerChanges: [{ appId, path: 'pages/deal', title: '午市套餐', price: 39, status: 'active' }],
+    offerChanges: [{ appId, path: 'pages/deal', title: '午市套餐', price: 39, status: 'active', photoUploadId: 'offer-lunch' }],
   }
   const review = { id, status: 'done', updatedAt: context.now, resolution: '已核对店铺资料', shopUpdate }
   context.now = '2026-11-24T02:00:00.000Z'
@@ -630,7 +688,7 @@ test('录入店铺和探店不产生待办，其他反馈需要填写说明', as
   const context = fixture()
   const { first } = await published(context)
   await operations.adminSaveVisit({ requestId: 'draft-without-task',
-    video: { sourceUrl: 'https://example.com/draft-without-task', platform: '抖音', status: 'draft' }, shops: [{ id: first.id }],
+    video: { sourceUrl: 'BV1FanXao010', status: 'draft' }, shops: [{ id: first.id }],
   }, context)
   assert.equal(await context.repo.total('tasks'), 0)
 
@@ -702,8 +760,8 @@ test('收录申请关联店铺后继续处理中，公开店铺核验通过后�
   assert.equal(progress.reply, undefined)
   await assert.rejects(operations.adminReviewTask({ id, status: 'done', outcome: 'accepted', shopId, publicReply: '已收录' }, working), /已发布的探店视频/)
 
-  await operations.adminSaveVideo({ title: '早饭探店', platform: 'B站', bloggerId: author.id, shopIds: [shopId],
-    sourceUrl: 'https://example.com/baozi', coverUploadId: 'video-baozi', status: 'published' }, working)
+  await operations.adminSaveVideo({ title: '早饭探店', bloggerId: author.id, shopIds: [shopId],
+    sourceUrl: 'BV1FanXao011', coverUploadId: 'video-baozi', status: 'published' }, working)
   const decision = { id, status: 'done', outcome: 'accepted', shopId, publicReply: '已核对并收录这家店铺' }
   await assert.rejects(operations.adminReviewTask({ ...decision, updatedAt: context.now }, working), { code: 'CONFLICT' })
   await operations.adminReviewTask({ ...decision, updatedAt: working.now }, working)
@@ -794,22 +852,25 @@ test('店铺收藏按账号隔离，重复保存不产生新记录，下架店�
   assert.equal((await list()).rows.length, 2)
 })
 
-test('套餐图片可选，支持上传、外链和移除，并随店铺详情返回', async () => {
+test('套餐图片必填，支持上传与外链，列表返回套餐缩略图', async () => {
   const context = fixture()
   const { first } = await published(context)
   await operations.adminSetMeituan({ enabled: true }, context)
   const fields = { shopId: first.id, title: '午市套餐', price: 20, appId: 'wx2c348cf579062e56', path: 'pages/order', status: 'active' }
-  const { id } = await operations.adminSaveOffer(fields, context)
+  await assert.rejects(operations.adminSaveOffer(fields, context), /添加套餐图片/)
+  const { id } = await operations.adminSaveOffer({ ...fields, photoUploadId: 'offer-cover' }, context)
   const readOffer = async () => (await catalog.getShopDetail({ id: first.id }, context)).offers[0]
   assert.equal((await readOffer()).originalPrice, undefined)
-  assert.equal((await readOffer()).photo, undefined)
+  assert.equal((await readOffer()).photoFileId, 'cloud://offer-cover')
 
   const edit = { ...fields, id, updatedAt: context.now }
   await assert.rejects(operations.adminSaveOffer({ ...edit, photoUploadId: 'shop-cover' }, context), /图片不可用/)
-  await operations.adminSaveOffer({ ...edit, photoUploadId: 'offer-cover' }, context)
   const record = await operations.adminRecord({ section: 'offers', id }, context)
   assert.equal(record.shop.name, shopFields.name)
   assert.equal(record.photo, 'https://images.example/offer-cover')
+  const list = await operations.adminList({ section: 'offers', status: 'active' }, context)
+  assert.equal(list.rows[0].thumbnail, record.photo)
+  assert.equal(list.rows[0].thumbnailFileId, 'cloud://offer-cover')
   assert.equal((await readOffer()).photoFileId, 'cloud://offer-cover')
   assert.equal((await readOffer()).photoUploadId, undefined)
   await operations.adminSaveOffer({ ...edit, price: 18 }, context)
@@ -820,15 +881,19 @@ test('套餐图片可选，支持上传、外链和移除，并随店铺详情�
   assert.equal((await readOffer()).photo, photoLink)
   assert.equal((await readOffer()).photoFileId, undefined)
   assert.equal((await readOffer()).originalPrice, 30)
-  await operations.adminSaveOffer({ ...edit, photoUploadId: '', photoLink: '' }, context)
-  assert.equal((await readOffer()).photo, undefined)
-  assert.equal((await readOffer()).originalPrice, undefined)
+  await assert.rejects(operations.adminSaveOffer({ ...edit, photoUploadId: '', photoLink: '' }, context), /添加套餐图片/)
+  assert.equal((await readOffer()).photo, photoLink)
+  await assert.rejects(operations.adminImportOffers({ rows: [fields] }, context), /套餐图片链接/)
+  await operations.adminImportOffers({ rows: [{ ...fields, photoLink }] }, context)
+  const imported = await operations.adminList({ section: 'offers', status: 'paused' }, context)
+  assert.equal(imported.rows[0].thumbnail, photoLink)
 })
 
 test('店铺能同时录入多个套餐和平台店铺，也能单独清除平台入口', async () => {
   const context = fixture()
   const platformShop = { appId: 'wx2c348cf579062e56', path: 'pages/store?id=123' }
-  const offer = { ...platformShop, path: 'pages/order', title: '午市套餐', price: 28, status: 'active' }
+  const offer = { ...platformShop, path: 'pages/order', title: '午市套餐', price: 28, status: 'active', photoUploadId: 'offer-lunch' }
+  await assert.rejects(operations.adminSaveShop({ ...shopFields, offerChanges: [{ ...offer, photoUploadId: '' }] }, context), /添加套餐图片/)
   const { id } = await operations.adminSaveShop({ ...shopFields, platformShop,
     offerChanges: [offer, { ...offer, title: '双人套餐', price: '56', photoUploadId: 'offer-dinner' }],
   }, context)
@@ -839,7 +904,7 @@ test('店铺能同时录入多个套餐和平台店铺，也能单独清除平�
   assert.equal(saved.offers.find(({ title }) => title === '双人套餐').photo, 'https://images.example/offer-dinner')
 
   const { id: author } = await operations.adminSaveBlogger(bloggerFields, context)
-  await operations.adminSaveVideo({ title: '巷口食记', bloggerId: author, platform: '抖音', sourceUrl: 'https://example.com/shop-deals',
+  await operations.adminSaveVideo({ title: '巷口食记', bloggerId: author, sourceUrl: 'BV1FanXao012',
     coverUploadId: 'video-cover', shopIds: [id], status: 'published',
   }, context)
   const detail = () => catalog.getShopDetail({ id }, context)
@@ -858,10 +923,10 @@ test('录入探店和单独录入使用相同套餐校验，视频关联摘要�
   const context = fixture()
   const existing = await operations.adminSaveShop({ ...shopFields, poiId: 'existing-deals-shop' }, context)
   const platformShop = { appId: 'wx2c348cf579062e56', path: 'pages/store' }
-  const offer = { ...platformShop, path: 'pages/order', title: '午市套餐', price: 28, status: 'active' }
+  const offer = { ...platformShop, path: 'pages/order', title: '午市套餐', price: 28, status: 'active', photoUploadId: 'offer-lunch' }
   const visit = {
     requestId: 'visit-with-deals',
-    video: { title: '面馆探店', platform: '抖音', sourceUrl: 'https://example.com/visit-with-deals', coverUploadId: 'video-cover', status: 'published' },
+    video: { title: '面馆探店', sourceUrl: 'BV1FanXao013', coverUploadId: 'video-cover', status: 'published' },
     blogger: bloggerFields,
     shops: [
       { id: existing.id, updatedAt: context.now, platformShop, offerChanges: [offer] },

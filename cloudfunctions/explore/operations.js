@@ -145,11 +145,11 @@ async function openShopRequest(repo, id) {
 }
 
 function mainPlatform(value, previous) {
-  const platform = required(value, 40, '来源平台')
+  const platform = text(value, 40, '来源平台')
   if (['哔哩哔哩', 'B站', 'B 站', 'bilibili'].includes(platform)) return bili.platform
-  if (platform === '抖音') return platform
-  if (platform === previous?.platform) return platform
-  fail('主要平台请选择哔哩哔哩或抖音')
+  if (!platform) return previous?.platform || bili.platform
+  if (platform === previous?.platform) return previous.platform
+  fail('博主来源请选择哔哩哔哩')
 }
 
 function profileKey(profile) {
@@ -215,7 +215,11 @@ async function duplicateVideo(repo, source, exclude) {
 async function prepareVideo(input, { repo, media, operator, now }) {
   const previous = input.id ? mustFind(await repo.get('videos', input.id), '视频') : null
   const status = oneOf(input.status, contentStates, '发布状态')
-  const source = bili.normalizedSource(input.sourceUrl)
+  const previousSource = previous && bili.normalizedSource(previous.sourceUrl)
+  const rawSource = required(input.sourceUrl, 1200, '原视频链接或BV号')
+  const source = rawSource === previousSource?.sourceUrl
+    ? previousSource
+    : bili.normalizedSource(await bili.resolveSource(rawSource))
   const title = status === 'draft' ? text(input.title, 150, '视频标题') : required(input.title, 150, '视频标题')
   const appId = text(input.appId, 40, '目标 AppID')
   const path = text(input.path, 1000, '目标页面路径')
@@ -226,7 +230,6 @@ async function prepareVideo(input, { repo, media, operator, now }) {
   const cover = await imageAsset({ media, operator }, input.coverUploadId, input.coverLink, 'video', previous?.coverUploadId)
   if (status === 'published' && !cover) fail('发布前请添加视频封面')
   if (cover?.sourceBv && cover.sourceBv !== source.bv) fail('视频链接已更换，请重新读取视频封面')
-  const previousSource = previous && bili.normalizedSource(previous.sourceUrl)
   if (previousSource?.key !== source.key && await duplicateVideo(repo, source, previous?.id)) {
     fail('该视频已录入，请打开原记录继续编辑', 'CONFLICT')
   }
@@ -235,7 +238,7 @@ async function prepareVideo(input, { repo, media, operator, now }) {
   const visitDate = chinaDate(bilibili?.publishedAt) || day(input.visitDate ?? previousDate, '视频发布日期')
   const video = {
     id: previous?.id || randomUUID(), title, summary: text(input.summary, 500, '视频简介'), status, bloggerId: input.bloggerId || '',
-    platform: source.bv ? bili.platform : required(input.platform, 40, '视频平台'), sourceUrl: source.sourceUrl, appId, path, visitDate,
+    platform: source.bv ? bili.platform : previous?.platform, sourceUrl: source.sourceUrl, appId, path, visitDate,
     coverUploadId: cover?.id || '', coverFileId: cover?.fileId || '', coverBv: cover?.sourceBv || '', updatedAt: now,
     bilibili,
     publishedAt: status === 'published' ? (previous?.status === status ? previous.publishedAt || now : now) : '',
@@ -305,7 +308,7 @@ async function matchShop(input, { repo }) {
 }
 
 async function findVideo(input, { repo }) {
-  const source = bili.normalizedSource(input.source)
+  const source = bili.normalizedSource(bili.parseSource(input.source)?.short ? await bili.resolveSource(input.source) : input.source)
   const found = await duplicateVideo(repo, source, text(input.id, 128, '视频编号'))
   return found ? { id: found.id, title: found.title || '未命名视频', status: found.status } : null
 }
@@ -415,6 +418,7 @@ async function prepareOffer(input, context, shopId) {
     item.photoFileId = previous.photoFileId
     item.photoUploadId = previous.photoUploadId
   }
+  if (!item.photoFileId) fail('请为「' + item.title + '」添加套餐图片')
   return { item, input }
 }
 
@@ -450,7 +454,12 @@ async function saveOffer(input, context) {
 
 async function importOffers(input, { repo, operator, now }) {
   if (!Array.isArray(input.rows) || input.rows.length < 1 || input.rows.length > 20) fail('每批请提交 1–20 个套餐')
-  const entries = input.rows.map((row) => offerFields({ ...row, id: idFor('offer', row.shopId, row.title), status: 'paused' }, now))
+  const entries = input.rows.map((row) => {
+    const item = offerFields({ ...row, id: idFor('offer', row.shopId, row.title), status: 'paused' }, now)
+    const photoFileId = imageLink(row.photoLink)
+    if (!photoFileId) fail('请为「' + item.title + '」填写套餐图片链接')
+    return { ...item, photoFileId, photoUploadId: '' }
+  })
   await repo.transaction(async (tx) => {
     for (const shopId of new Set(entries.map(({ shopId }) => shopId))) mustFind(await tx.get('shops', shopId), '店铺')
     for (const item of entries) {
@@ -528,29 +537,44 @@ async function adminList(input, { repo, media }) {
   const section = oneOf(input.section, Object.keys(statuses), '管理模块')
   const paging = page(input)
   const status = input.status ? oneOf(input.status, statuses[section], '状态') : undefined
-  const filter = status ? { match: { status } } : {}
+  const appliedFilters = {}
+  if (section === 'shops' && input.verifyStatus) {
+    appliedFilters.verifyStatus = oneOf(input.verifyStatus, ['pending', 'verified', 'suspect'], '核验状态')
+  }
+  if (section === 'videos' && input.bloggerId) appliedFilters.bloggerId = required(input.bloggerId, 128, '博主编号')
+  const filter = { match: { ...(status ? { status } : {}), ...appliedFilters } }
   const query = text(input.query, 60, '查询词')
   const field = { shops: 'name', bloggers: 'name', videos: 'title', offers: 'title', tasks: 'name', comments: 'body' }[section]
   if (query) filter.like = { [field]: query }
   const rows = await repo.list(section, filter, { ...paging, limit: paging.limit + 1, sort: section === 'tasks' || section === 'comments' ? createdOrder : undefined })
   const items = rows.slice(0, paging.limit)
   const next = rows.length > paging.limit ? paging.offset + paging.limit : null
-  if (!items.length || !['shops', 'bloggers', 'videos'].includes(section)) return { rows: items, next }
+  if (!items.length || !['shops', 'bloggers', 'videos', 'offers'].includes(section)) return { rows: items, next, appliedFilters }
 
   const covers = section === 'shops' ? byId(await related(repo, 'images', '_id', items.map(({ coverImageId }) => coverImageId))) : null
+  const bloggers = section === 'videos' ? byId(await related(repo, 'bloggers', '_id', items.map(({ bloggerId }) => bloggerId))) : null
   const fileIds = items.map((row) => {
     if (section === 'bloggers') return row.avatarFileId
     if (section === 'videos') return row.coverFileId
+    if (section === 'offers') return row.photoFileId
     const cover = covers.get(row.coverImageId)
     return cover?.thumbFileId || cover?.fileId
   })
-  const urls = await media.urls(fileIds)
+  const urls = await media.urls(bloggers ? fileIds.concat(Array.from(bloggers.values(), ({ avatarFileId }) => avatarFileId)) : fileIds)
   return {
     rows: items.map((row, index) => {
       const fileId = fileIds[index]
-      return fileId ? { ...row, thumbnail: urls[fileId] || '', thumbnailFileId: isExternalImage(fileId) ? undefined : fileId } : row
+      const thumbnail = fileId ? { thumbnail: urls[fileId] || '', thumbnailFileId: isExternalImage(fileId) ? undefined : fileId } : {}
+      if (!bloggers) return { ...row, ...thumbnail }
+      const author = bloggers.get(row.bloggerId)
+      const blogger = author ? {
+        name: author.name, avatar: urls[author.avatarFileId] || '',
+        avatarFileId: isExternalImage(author.avatarFileId) ? undefined : author.avatarFileId,
+      } : null
+      const { bilibili, ...record } = row
+      return { ...record, ...thumbnail, ...bili.videoCardDetails({ visitDate: row.visitDate, bilibili }), blogger }
     }),
-    next,
+    next, appliedFilters,
   }
 }
 

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import AppButton from './AppButton.vue'
+import AppButton from '../../../components/AppButton.vue'
+import { isHttpsImageLink } from '../../../lib/image-source'
 
 const props = defineProps<{ disabled?: boolean; currentLink?: string }>()
 const emit = defineEmits<{ select: [link: string]; error: [message: string] }>()
@@ -24,7 +25,7 @@ function updateDraft(event: Event) {
 function applyLink() {
   if (props.disabled || !editing.value) return
   const link = draft.value.trim()
-  if (link.length > 1200 || !/^https:\/\/[^/?#@\s\\]+(?:[/?#][^\s\\]*)?$/i.test(link)) {
+  if (!isHttpsImageLink(link)) {
     validationError.value = '请输入有效的 HTTPS 图片链接'
     return
   }

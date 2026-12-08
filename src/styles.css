@@ -23,6 +23,10 @@ button::after { border: 0; }
 .avatar { position: relative; display: flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 50rpx; height: 50rpx; border-radius: 50%; color: var(--muted); background: var(--line); font-size: 30rpx; font-weight: 650; overflow: hidden; }
 .avatar image { position: absolute; top: 0; left: 0; width: 100%; height: 100%; }
 .avatar .avatar-pending { opacity: 0; }
+.blogger-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 20rpx;}
+.blogger-grid-button { display: block; width: 100%; height: 146rpx; padding: 0; border-radius: 21rpx; background: transparent; color: var(--ink); line-height: 1.3; }
+.catalog-card-status { position: absolute; top: 10rpx; left: 10rpx; padding: 4rpx 11rpx; border-radius: 100rpx; background: var(--surface); color: var(--brand); font-size: 19rpx; font-weight: 650; line-height: 1.3; }
+.catalog-card-status.warning { color: var(--orange); }
 .skeleton { background-color: var(--line); animation: skeleton-pulse 1.4s ease-in-out infinite; }
 @keyframes skeleton-pulse { 50% { opacity: 0.6; } }
 @media (prefers-reduced-motion: reduce) { .skeleton { animation: none; } }

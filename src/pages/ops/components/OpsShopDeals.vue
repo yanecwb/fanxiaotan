@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import type { MiniProgramTarget } from '../../shared/domain'
+import type { MiniProgramTarget } from '../../../../shared/domain'
 import { groupBuyAppId, offerDefaults, type Field, type ShopDealsDraft } from '../lib/operations-editor'
-import AppButton from './AppButton.vue'
+import AppButton from '../../../components/AppButton.vue'
 import OpsField from './OpsField.vue'
 import OpsOfferForm from './OpsOfferForm.vue'
 

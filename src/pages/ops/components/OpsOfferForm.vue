@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { errorMessage } from '../lib/api'
-import { uploadCover } from '../lib/media'
-import { catalogFields } from '../lib/operations-editor'
+import { errorMessage } from '../../../lib/api'
+import { uploadCover } from '../lib/upload-media'
+import { catalogFields, hasOfferPhoto } from '../lib/operations-editor'
 import OpsField from './OpsField.vue'
 import PhotoPicker from './PhotoPicker.vue'
-import VideoCover from './VideoCover.vue'
+import VideoCover from '../../../components/VideoCover.vue'
 
 const props = defineProps<{ form: Record<string, unknown>; disabled?: boolean }>()
 const emit = defineEmits<{
@@ -16,7 +16,7 @@ const emit = defineEmits<{
 const fields = catalogFields('offers')
 const labelStyle = { fontWeight: '650', color: '#202b24' }
 const uploading = ref(false)
-const hasPhoto = computed(() => Boolean(props.form.photoUploadId || props.form.photoLink || props.form.photoFileId))
+const hasPhoto = computed(() => hasOfferPhoto(props.form))
 
 function setPhoto(url: string, uploadId = '', fileId = '') {
   emit('update:form', { ...props.form, photo: url, photoUploadId: uploadId, photoLink: uploadId ? '' : url, photoFileId: fileId })
@@ -42,7 +42,7 @@ async function upload(paths: string[]) {
       <OpsField v-for="field in fields" :key="field.name" :field="field" :model-value="form[field.name]"
         @update:model-value="emit('update:form', { ...form, [field.name]: $event })" />
     </up-form>
-    <text class="offer-photo-label">套餐图片（选填）</text>
+    <text class="offer-photo-label">套餐图片（必填）</text>
     <view class="offer-photo-actions">
       <template v-if="hasPhoto">
         <view class="offer-photo-preview">

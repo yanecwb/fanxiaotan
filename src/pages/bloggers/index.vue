@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import { onLoad, onUnload } from '@dcloudio/uni-app'
 import type { Blogger } from '../../../shared/domain'
-import CreatorAvatar from '../../components/CreatorAvatar.vue'
+import BloggerTile from '../../components/BloggerTile.vue'
 import EmptyState from '../../components/EmptyState.vue'
 import RefreshStatus from '../../components/RefreshStatus.vue'
 import { applyLocalBloggerOrder, getBloggerDirectory, HOME_BLOGGER_COUNT, loadBloggerDirectory, saveLocalBloggerOrder } from '../../lib/blogger-directory'
@@ -164,17 +164,14 @@ onUnload(cancelDrag)
 
     <scroll-view id="blogger-scroll" class="directory-scroll" scroll-y enhanced :scroll-top="scrollTarget"
       :show-scrollbar="false" @scroll="onScroll">
-      <view v-if="loading && !bloggers.length" class="directory-grid" aria-label="正在加载博主">
-        <view v-for="slot in HOME_BLOGGER_COUNT" :key="slot" class="directory-cell">
-          <view class="directory-avatar-skeleton skeleton" /><view class="directory-name-skeleton skeleton" />
-        </view>
+      <view v-if="loading && !bloggers.length" class="blogger-grid directory-grid" aria-label="正在加载博主">
+        <BloggerTile v-for="slot in HOME_BLOGGER_COUNT" :key="slot" />
       </view>
-      <view v-else-if="bloggers.length" id="blogger-grid" class="directory-grid">
-        <button v-for="(blogger, index) in bloggers" :key="blogger.id" class="directory-cell"
+      <view v-else-if="bloggers.length" id="blogger-grid" class="blogger-grid directory-grid">
+        <button v-for="(blogger, index) in bloggers" :key="blogger.id" class="blogger-grid-button"
           :class="{ 'home-cell': homeIds.has(blogger.id), 'source-cell': drag?.blogger.id === blogger.id, 'drop-cell': drag?.targetIndex === index }"
           :aria-label="blogger.name" @click="selectBlogger(blogger)" @longpress="startDrag(blogger, index, $event)">
-          <CreatorAvatar :blogger="blogger" />
-          <text class="directory-name">{{ blogger.name }}</text>
+          <BloggerTile :blogger="blogger" />
         </button>
       </view>
       <view v-else-if="failed" class="state">
@@ -183,9 +180,8 @@ onUnload(cancelDrag)
       <EmptyState v-else title="暂无已收录博主" />
     </scroll-view>
 
-    <view v-if="drag" class="directory-cell drag-preview" :style="{ left: drag.x + 'px', top: drag.y + 'px' }">
-      <CreatorAvatar :blogger="drag.blogger" />
-      <text class="directory-name">{{ drag.blogger.name }}</text>
+    <view v-if="drag" class="drag-preview" :style="{ left: drag.x + 'px', top: drag.y + 'px' }">
+      <BloggerTile :blogger="drag.blogger" />
     </view>
   </view>
 </template>
@@ -195,15 +191,10 @@ onUnload(cancelDrag)
 .directory-guide { display: flex; flex: none; justify-content: space-between; align-items: center; gap: 12rpx; min-height: 64rpx; padding: 20rpx 24rpx 10rpx; color: var(--muted); font-size: 23rpx; }
 .home-note { flex-shrink: 0; padding: 5rpx 13rpx; border-radius: 99rpx; background: var(--brand-soft); color: var(--brand); font-size: 22rpx; }
 .directory-scroll { flex: 1; height: 0; min-height: 0; }
-.directory-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); margin: 0 24rpx; }
-.directory-cell { display: flex; flex-direction: column; align-items: center; justify-content: center; width: 100%; height: 146rpx; padding: 0 5rpx; border-radius: 21rpx; box-sizing: border-box; background: transparent; color: var(--ink); line-height: 1.3; }
-.directory-cell :deep(.avatar) { width: 88rpx; height: 88rpx; }
-.directory-name { display: block; width: 100%; margin-top: 9rpx; color: inherit; font-size: 22rpx; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.directory-grid { margin: 0 24rpx; }
 .home-cell { color: var(--brand); }
 .drop-cell { box-shadow: inset 0 0 0 2rpx #B4777F; background: var(--brand-soft); }
-.source-cell :deep(.avatar), .source-cell .directory-name { opacity: .35; }
-.drag-preview { position: fixed; z-index: 2; width: 126rpx; height: 134rpx; pointer-events: none; transform: translate(-50%, -48%); background: var(--surface); color: var(--brand); box-shadow: 0 10rpx 30rpx rgba(115, 21, 29, .20); }
-.directory-avatar-skeleton { width: 88rpx; height: 88rpx; border-radius: 50%; }
-.directory-name-skeleton { width: 62%; height: 14rpx; margin: 13rpx 0 3rpx; border-radius: 7rpx; }
+.source-cell :deep(.blogger-tile) { opacity: .35; }
+.drag-preview { position: fixed; z-index: 2; width: 126rpx; pointer-events: none; transform: translate(-50%, -48%); border-radius: 21rpx; background: var(--surface); color: var(--brand); box-shadow: 0 10rpx 30rpx rgba(115, 21, 29, .20); }
 .directory-retry { display: inline-block; background: transparent; color: var(--brand); font-size: 26rpx; }
 </style>
