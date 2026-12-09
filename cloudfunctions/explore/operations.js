@@ -647,6 +647,13 @@ const operations = {
     if (input.bv && !source) fail('B站视频编号无效')
     return media.importVideoCover(await bili.readCover(input.url), operator, source)
   },
+  async adminReadBiliCover({ url }) {
+    const image = await bili.readCover(url)
+    // Base64 plus the response envelope must fit the mini program's 1 MB limit.
+    if (image.length > 700 * 1024) fail('B站封面体积过大，请从相册添加')
+    const extension = image[0] === 0xff ? 'jpg' : image[0] === 0x89 ? 'png' : 'webp'
+    return { base64: image.toString('base64'), extension }
+  },
   async adminSettings(_, { repo }) { return { meituan: (await repo.get('settings', 'app'))?.meituan === true } },
   async adminSetMeituan(input, { repo, operator, now }) {
     return repo.transaction(async (tx) => {
@@ -669,7 +676,11 @@ const operations = {
     await repo.put('settings', { id, fileId, updatedAt: now })
     return { fileId }
   },
-  adminPrepareUpload: (input, { media, operator }) => media.prepare(input, operator),
+  adminPrepareUpload(input, { media, operator }) {
+    const sourceBv = input.sourceBv ? bili.parseSource(input.sourceBv)?.bv : ''
+    if (input.sourceBv && (input.kind !== 'video' || !sourceBv)) fail('B站视频编号无效')
+    return media.prepare({ ...input, sourceBv }, operator)
+  },
   adminCompleteUpload: ({ id }, { media, operator }) => media.complete(id, operator),
 }
 

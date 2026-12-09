@@ -1,18 +1,19 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { verificationChecks, type PhotoInput } from '../../../../shared/domain'
+import { verificationChecks } from '../../../../shared/domain'
 import { errorMessage } from '../../../lib/api'
-import { uploadShopPhoto } from '../lib/upload-media'
+import { prepareShopPhoto, type ShopPhotoDraft } from '../lib/upload-media'
 import { catalogFields, type ShopDealsDraft } from '../lib/operations-editor'
 import AppButton from '../../../components/AppButton.vue'
 import OpsField from './OpsField.vue'
 import OpsShopDeals from './OpsShopDeals.vue'
 import PhotoPicker from './PhotoPicker.vue'
+import PhotoSizeBadge from './PhotoSizeBadge.vue'
 
 const props = defineProps<{
   form: Record<string, unknown>
   checks: boolean[]
-  photos: PhotoInput[]
+  photos: ShopPhotoDraft[]
   deals: ShopDealsDraft
   embedded?: boolean
   disabled?: boolean
@@ -20,7 +21,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   field: [name: string, value: string | boolean]
   'update:checks': [value: boolean[]]
-  'update:photos': [value: PhotoInput[]]
+  'update:photos': [value: ShopPhotoDraft[]]
   'update:deals': [value: ShopDealsDraft]
   uploading: [active: boolean]
   error: [message: string]
@@ -60,7 +61,7 @@ function addPhotoLink(link: string) {
   emit('update:photos', [...props.photos, { url: link, externalUrl: link }])
 }
 
-async function uploadPhotos(paths: string[]) {
+async function preparePhotos(paths: string[]) {
   if (props.disabled || uploading.value || props.photos.length >= 9 || !paths.length) return
   photoUploading.value = true
   emit('uploading', true)
@@ -68,7 +69,7 @@ async function uploadPhotos(paths: string[]) {
   try {
     const photos = [...props.photos]
     for (const path of paths.slice(0, 9 - photos.length)) {
-      photos.push(await uploadShopPhoto(path))
+      photos.push(await prepareShopPhoto(path))
       emit('update:photos', [...photos])
     }
   } catch (failure) { emit('error', errorMessage(failure)) }
@@ -93,8 +94,11 @@ function setOfferUploading(value: boolean) {
     <view class="shop-form-section">
       <text class="section-title">店铺图片</text>
       <text class="shop-form-hint">第一张为封面，发布前至少添加一张。</text>
-      <view v-for="(photo, index) in photos" :key="photo.uploadId || photo.externalUrl" class="shop-form-photo">
-        <up-image :src="photo.url" mode="aspectFill" width="196rpx" height="134rpx" radius="9rpx" />
+      <view v-for="(photo, index) in photos" :key="photo.uploadId || photo.url" class="shop-form-photo">
+        <view style="position: relative; flex: none;">
+          <up-image :src="photo.url" mode="aspectFill" width="196rpx" height="134rpx" radius="9rpx" />
+          <PhotoSizeBadge v-if="'local' in photo" :bytes="photo.local.full.bytes" />
+        </view>
         <view class="shop-photo-info">
           <text class="micro">{{ index === 0 ? '封面' : '第 ' + (index + 1) + ' 张' }}</text>
           <view class="shop-photo-actions">
@@ -115,7 +119,7 @@ function setOfferUploading(value: boolean) {
         </view>
       </view>
       <PhotoPicker :remaining="9 - photos.length" label="相册或拍照" :disabled="disabled || uploading" :loading="photoUploading"
-        @select="uploadPhotos" @link="addPhotoLink" @error="emit('error', $event)" />
+        @select="preparePhotos" @link="addPhotoLink" @error="emit('error', $event)" />
     </view>
 
     <view class="shop-form-section">

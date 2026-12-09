@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { errorMessage } from '../../../lib/api'
-import { uploadCover } from '../lib/upload-media'
+import type { PreparedImage } from '../../../lib/media'
+import { prepareCover } from '../lib/upload-media'
 import { catalogFields, hasOfferPhoto } from '../lib/operations-editor'
 import OpsField from './OpsField.vue'
 import PhotoPicker from './PhotoPicker.vue'
+import PhotoSizeBadge from './PhotoSizeBadge.vue'
 import VideoCover from '../../../components/VideoCover.vue'
 
-const props = defineProps<{ form: Record<string, unknown>; disabled?: boolean }>()
+const props = defineProps<{ form: Record<string, unknown> & { pendingPhoto?: PreparedImage }; disabled?: boolean }>()
 const emit = defineEmits<{
   'update:form': [form: Record<string, unknown>]
   uploading: [active: boolean]
@@ -18,19 +20,19 @@ const labelStyle = { fontWeight: '650', color: '#202b24' }
 const uploading = ref(false)
 const hasPhoto = computed(() => hasOfferPhoto(props.form))
 
-function setPhoto(url: string, uploadId = '', fileId = '') {
-  emit('update:form', { ...props.form, photo: url, photoUploadId: uploadId, photoLink: uploadId ? '' : url, photoFileId: fileId })
+function setPhoto(url: string, pendingPhoto?: PreparedImage) {
+  emit('update:form', { ...props.form, photo: url, photoUploadId: '', photoLink: pendingPhoto ? '' : url, photoFileId: '', pendingPhoto })
   emit('error', '')
 }
 
-async function upload(paths: string[]) {
+async function preparePhoto(paths: string[]) {
   if (props.disabled || uploading.value || !paths.length) return
   uploading.value = true
   emit('uploading', true)
   emit('error', '')
   try {
-    const image = await uploadCover(paths[0], 'offer')
-    setPhoto(image.url, image.id, image.fileId)
+    const image = await prepareCover(paths[0], 'offer')
+    setPhoto(image.path, image)
   } catch (failure) { emit('error', errorMessage(failure)) }
   finally { uploading.value = false; emit('uploading', false) }
 }
@@ -47,13 +49,14 @@ async function upload(paths: string[]) {
       <template v-if="hasPhoto">
         <view class="offer-photo-preview">
           <VideoCover :url="String(form.photo || '')" :file-id="form.photoLink ? '' : String(form.photoFileId || '')" />
+          <PhotoSizeBadge v-if="form.pendingPhoto" :bytes="form.pendingPhoto.bytes" />
         </view>
         <button class="offer-photo-remove" :disabled="disabled || uploading" aria-label="移除套餐图片" @click="setPhoto('')">
           <image src="/static/del.png" mode="aspectFit" />
         </button>
       </template>
       <PhotoPicker v-else :remaining="1" label="相册或拍照" :loading="uploading" :disabled="disabled || uploading"
-        @select="upload" @link="setPhoto($event)" @error="emit('error', $event)" />
+        @select="preparePhoto" @link="setPhoto($event)" @error="emit('error', $event)" />
     </view>
   </view>
 </template>

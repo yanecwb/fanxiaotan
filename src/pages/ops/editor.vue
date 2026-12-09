@@ -10,12 +10,14 @@ import OpsField from './components/OpsField.vue'
 import OpsOfferForm from './components/OpsOfferForm.vue'
 import OpsShopForm from './components/OpsShopForm.vue'
 import PhotoPicker from './components/PhotoPicker.vue'
+import PhotoSizeBadge from './components/PhotoSizeBadge.vue'
 import VisitShopPicker from './components/VisitShopPicker.vue'
 import { api, errorMessage } from '../../lib/api'
 import { markSectionsChanged, sectionRevision } from '../../lib/content-revisions'
 import { sections, type Section } from './lib/operations'
-import { biliPlatform, catalogFields, hasOfferPhoto, offerDefaults, offerTemplate, parseOfferBatch, shopAveragePriceError, shopDealChanges, shopDealPhotoError, shopDealsDraft, shopPhotoInputs, shopPhotoSaveError } from './lib/operations-editor'
-import { uploadCover } from './lib/upload-media'
+import { biliPlatform, catalogFields, offerDefaults, offerFormError, offerSubmitFields, offerTemplate, parseOfferBatch, shopAveragePriceError, shopDealChanges, shopDealError, shopDealsDraft, shopPhotoSaveError } from './lib/operations-editor'
+import type { PreparedImage } from '../../lib/media'
+import { prepareCover, uploadCover, uploadShopPhotos, type ShopPhotoDraft } from './lib/upload-media'
 
 const section = ref<Section>('shops')
 const id = ref('')
@@ -30,11 +32,12 @@ const requestShop = ref<Pick<VisitShopChoice, 'id' | 'name' | 'address' | 'city'
 const showRequestShopSearch = ref(false)
 const requestReply = ref('')
 let taskRevision = -1
-const photos = ref<PhotoInput[]>([])
+const photos = ref<ShopPhotoDraft[]>([])
 const deals = ref(shopDealsDraft())
 const offerShop = ref<VisitShopChoice>()
 const showOfferShopSearch = ref(true)
 const preview = ref('')
+const pendingAvatar = ref<PreparedImage>()
 const uploading = ref(false)
 const error = ref('')
 const busy = ref(false)
@@ -111,6 +114,7 @@ async function load(preserveRequestReply = false) {
     }
     photos.value = Array.isArray(existingPhotos) ? existingPhotos : []
     preview.value = String(existing?.avatar || '')
+    pendingAvatar.value = undefined
     const savedChecks = form.value.checks
     checks.value = Array.from({ length: 4 }, (_, index) => Array.isArray(savedChecks) && savedChecks[index] === true)
     applyReview.value = false
@@ -142,22 +146,23 @@ function chooseShopCity(event: { detail: { value: string[]; code?: string[] } })
   const code = event.detail.code?.[1] || event.detail.code?.[0]
   form.value.cityCode = code && code.slice(2, 4) !== '90' ? code.slice(0, 4) + '00' : code || ''
 }
-async function upload(paths: string[]) {
+async function prepareAvatar(paths: string[]) {
   if (busy.value || uploading.value || !paths.length) return
   uploading.value = true
   error.value = ''
   try {
-    const result = await uploadCover(paths[0], 'avatar')
-    setImage(result.url, result.id)
+    const image = await prepareCover(paths[0], 'avatar')
+    setImage(image.path, image)
   } catch (failure) {
     const message = errorMessage(failure)
     if (!String((failure as { errMsg?: string })?.errMsg || message).includes('cancel')) error.value = message
   } finally { uploading.value = false }
 }
 
-function setImage(url: string, uploadId = '') {
-  form.value.avatarUploadId = uploadId
-  form.value.avatarLink = uploadId ? '' : url
+function setImage(url: string, image?: PreparedImage) {
+  pendingAvatar.value = image
+  form.value.avatarUploadId = ''
+  form.value.avatarLink = image ? '' : url
   preview.value = url
   error.value = ''
 }
@@ -258,32 +263,34 @@ function openRequestedVisit() {
 async function save(statusOverride?: string, outcome?: ShopRequestOutcome) {
   if (busy.value || uploading.value || (showShopEditor.value && looking.value)) return
   const updatingShop = section.value === 'shops' || (statusOverride === 'done' && showShopReview.value)
+  const status = statusOverride ?? form.value.status
   if (updatingShop && (!hasMapPoint.value || !form.value.city)) {
     error.value = '请先选择店铺和所在城市'
     return
   }
   if (updatingShop) {
-    error.value = shopAveragePriceError(form.value.avgPrice) || shopDealPhotoError(deals.value)
+    error.value = shopAveragePriceError(form.value.avgPrice) || shopDealError(deals.value)
+      || (form.value.status === 'published' && !photos.value.length ? '发布店铺前请添加至少一张图片' : '')
     if (error.value) return
   }
   if (section.value === 'offers' && !batch.value && !form.value.shopId) {
     error.value = '请搜索并选择实际店铺'
     return
   }
-  if (section.value === 'offers' && !batch.value && !hasOfferPhoto(form.value)) {
-    error.value = '请添加套餐图片'
-    return
+  if (section.value === 'offers' && !batch.value) {
+    error.value = offerFormError(form.value)
+    if (error.value) return
   }
+  if (section.value === 'bloggers' && !String(form.value.name ?? '').trim()) { error.value = '请填写博主昵称'; return }
   if (task.value?.kind === 'request' && statusOverride === 'done') {
     if (!requestReply.value.trim()) { error.value = '请填写给申请人的处理结果'; return }
     if (outcome === 'accepted' && !requestShop.value) { error.value = '请先关联实际店铺'; return }
   }
   busy.value = true
   error.value = ''
-  const status = statusOverride ?? form.value.status
-  const offerEdits = updatingShop ? shopDealChanges(deals.value) : {}
-  const shopFields = updatingShop ? { checks: checks.value, photos: shopPhotoInputs(photos.value), ...offerEdits } : {}
   try {
+    const offerEdits = updatingShop ? await shopDealChanges(deals.value) : {}
+    const shopFields = updatingShop ? { checks: checks.value, photos: await uploadShopPhotos(photos.value), ...offerEdits } : {}
     if (batch.value) {
       if (!parsedOffers.value.length || parsedOffers.value.length > 20 || parsedOffers.value.some(({ error }) => error)) throw new Error('请核对 1–20 条导入记录')
       await api('adminImportOffers', { rows: parsedOffers.value.map(({ value }) => value) })
@@ -297,8 +304,12 @@ async function save(statusOverride?: string, outcome?: ShopRequestOutcome) {
         if (shopUpdate) markSectionsChanged('shops')
       }
     } else {
+      const fields = section.value === 'offers' ? await offerSubmitFields(form.value) : { ...form.value }
+      if (section.value === 'bloggers' && pendingAvatar.value) {
+        fields.avatarUploadId = (await uploadCover(pendingAvatar.value, 'avatar')).id
+      }
       await api(action.value.save, {
-        ...form.value, ...shopFields, status,
+        ...fields, ...shopFields, status,
         ...(section.value === 'shops' && requestId.value ? { inclusionRequestId: requestId.value } : {}),
       })
     }
@@ -456,10 +467,13 @@ onShow(() => {
       <view v-if="section === 'bloggers'" class="editor-card">
         <text class="section-title">博主头像</text>
         <view class="inline-actions editor-spaced">
-          <up-image v-if="preview" :src="preview" mode="aspectFill" width="190rpx" height="130rpx" radius="14rpx" />
+          <view v-if="preview" style="position: relative; flex: none;">
+            <up-image :src="preview" mode="aspectFill" width="190rpx" height="130rpx" radius="14rpx" />
+            <PhotoSizeBadge v-if="pendingAvatar" :bytes="pendingAvatar.bytes" />
+          </view>
           <PhotoPicker :remaining="1" label="相册或拍照" :loading="uploading" :disabled="busy"
-            :current-link="String(form.avatarLink || '')" @select="upload" @link="setImage($event)" @error="error = $event" />
-          <AppButton v-if="form.avatarUploadId || form.avatarLink" variant="quiet" size="small"
+            :current-link="String(form.avatarLink || '')" @select="prepareAvatar" @link="setImage($event)" @error="error = $event" />
+          <AppButton v-if="preview || form.avatarUploadId || form.avatarLink" variant="quiet" size="small"
             :disabled="busy || uploading" @click="setImage('')">移除头像</AppButton>
         </view>
       </view>

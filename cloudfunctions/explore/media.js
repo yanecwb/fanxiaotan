@@ -146,14 +146,15 @@ function createMedia(storage, repo, requestImage = get, signOrigin = () => '') {
       await repo.put('uploads', { id, kind: 'video', operator, fileId: fileID, sourceBv, status: 'ready', updatedAt: new Date().toISOString() })
       return { id, fileId: fileID, url: (await this.urls([fileID]))[fileID] || '' }
     },
-    async prepare({ kind, extension }, operator) {
+    async prepare({ kind, extension, sourceBv }, operator) {
       oneOf(kind, kinds, '图片用途')
       oneOf(extension, ['jpg', 'png', 'webp'], '图片格式')
       const id = randomUUID()
       const path = 'fanxao-media/' + kind + '/' + id + '.' + extension
       const { data } = await storage.getUploadMetadata({ cloudPath: path })
       if (!data?.fileId) fail('云存储暂时无法准备上传', 'UNAVAILABLE')
-      await repo.put('uploads', { id, kind, operator, fileId: data.fileId, status: 'pending', updatedAt: new Date().toISOString() })
+      await repo.put('uploads', { id, kind, operator, fileId: data.fileId, status: 'pending', updatedAt: new Date().toISOString(),
+        ...(sourceBv ? { sourceBv } : {}) })
       return { id, path, fileId: data.fileId }
     },
     async complete(id, operator) {

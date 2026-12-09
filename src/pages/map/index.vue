@@ -23,6 +23,7 @@ import { loadCityOverview } from '../../lib/map-overview'
 import { userPosition } from '../../lib/user-location'
 import { retainSignedImageUrl } from '../../lib/image-source'
 
+const fontLoaded = ref(false)
 const national = { lat: 34, lng: 110, zoom: 4 }
 const shopPinFocusZoom = 16
 const imageRefreshInterval = 10 * 60 * 1000
@@ -582,6 +583,12 @@ onLoad((query) => {
     },
     fail: () => { if (pageActive && !locationRequest) locate() },
   })
+  wx.loadFontFace({
+    family: 'shanhaixia-riyanhuow',
+    source: 'url("https://cloud1-d5ghf8a8if918ca0b.storage.tcloudbase.com/ShanHaiXiaRiYanHuoW-2.ttf?sign=13346f54390deb28c492824c2912eec2&t=1796811019")',
+    success: () => { fontLoaded.value = true },
+  })
+  
 })
 onShow(() => {
   syncWindowLayout()
@@ -633,7 +640,7 @@ onUnload(() => {
           mode="aspectFit" aria-hidden="true" />
         <view class="wordmark-copy">
           <text class="wordmark-title">饭小探</text>
-          <text class="wordmark-tagline">用脚步，发现美味！</text>
+          <text class="wordmark-tagline" :style="{ fontFamily: fontLoaded ? 'shanhaixia-riyanhuow' : 'cursive' }">用脚步，发现美味！</text>
         </view>
       </button>
       <view class="header-search-area">
@@ -738,7 +745,7 @@ onUnload(() => {
 .brand-pin { flex: none; width: 146rpx; height: 100%; transform: scale(1.3); transform-origin: right 80%; }
 .wordmark-copy { white-space: nowrap; }
 .wordmark-title { display: block; font-size: 50rpx; font-weight: 900; letter-spacing: 1rpx; }
-.wordmark-tagline { display: block; margin-top: 3rpx; font-size: 34rpx; font-weight: 650; font-family: cursive; }
+.wordmark-tagline { display: block; margin-top: 3rpx; font-size: 34rpx; font-weight: 650; }
 .header-search-area { position: relative; flex: none; width: calc(100% - 142rpx); }
 .header-search-results { position: absolute; top: calc(100% + 8rpx); right: 0; left: 0; }
 .header-search { display: flex; align-items: center; gap: 12rpx; height: var(--explore-search-height); padding: 0 20rpx; border-radius: 999px; background: #fffefa; box-sizing: border-box; box-shadow: 0 4rpx 14rpx #60418524; }

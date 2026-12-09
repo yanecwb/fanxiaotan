@@ -7,13 +7,15 @@ import EmptyState from '../../components/EmptyState.vue'
 import OpsField from './components/OpsField.vue'
 import OpsShopForm from './components/OpsShopForm.vue'
 import PhotoPicker from './components/PhotoPicker.vue'
+import PhotoSizeBadge from './components/PhotoSizeBadge.vue'
 import VisitShopPicker from './components/VisitShopPicker.vue'
 import type { BiliVideoInfo, ContentStatus, ManagedShop, PageResult, PhotoInput, Poi, VerifyStatus, VisitBloggerChoice, VisitShopChoice } from '../../../shared/domain'
 import { chinaDate } from '../../../shared/domain'
 import { api, errorMessage } from '../../lib/api'
 import { markSectionsChanged } from '../../lib/content-revisions'
-import { uploadCover } from './lib/upload-media'
-import { biliPlatform, catalogFields, shopAveragePriceError, shopDealChanges, shopDealPhotoError, shopDealsDraft, shopPhotoInputs, shopPhotoSaveError, type ShopDealsDraft } from './lib/operations-editor'
+import type { PreparedImage } from '../../lib/media'
+import { prepareBiliCover, prepareCover, uploadCover, uploadShopPhotos, type ShopPhotoDraft } from './lib/upload-media'
+import { biliPlatform, catalogFields, shopAveragePriceError, shopDealChanges, shopDealError, shopDealsDraft, shopPhotoSaveError, type ShopDealsDraft } from './lib/operations-editor'
 
 interface VideoForm {
   id?: string
@@ -54,7 +56,7 @@ interface ShopSelection {
   city?: string
   existing?: VisitShopChoice
   point?: Poi
-  photos: PhotoInput[]
+  photos: ShopPhotoDraft[]
   details?: ShopDetails
   deals?: ShopDealsDraft
   updatedAt?: string
@@ -62,12 +64,12 @@ interface ShopSelection {
   loading?: boolean
   loadError?: string
 }
-type VisitShopInput = Partial<Poi> & Partial<Omit<ShopDetails, 'status'>> & ReturnType<typeof shopDealChanges> & {
+type VisitShopInput = Partial<Poi> & Partial<Omit<ShopDetails, 'status'>> & Awaited<ReturnType<typeof shopDealChanges>> & {
   poiId?: string
   updatedAt?: string
   details?: Omit<ShopDetails, 'status'> & { status?: ContentStatus }
   status?: ContentStatus
-  photos?: ReturnType<typeof shopPhotoInputs>
+  photos?: Awaited<ReturnType<typeof uploadShopPhotos>>
 }
 interface ExistingVideo { id: string; title: string }
 const emptyBlogger = () => ({ name: '', platform: biliPlatform, profile: '', bio: '', avatarUploadId: '', avatarLink: '' })
@@ -87,7 +89,9 @@ const showShopSearch = ref(true)
 const selectingShop = ref(false)
 const cover = ref('')
 const avatar = ref('')
-const hasCover = computed(() => Boolean(video.value.coverUploadId || video.value.coverLink))
+const pendingCover = ref<PreparedImage>()
+const pendingAvatar = ref<PreparedImage>()
+const hasCover = computed(() => Boolean(pendingCover.value || video.value.coverUploadId || video.value.coverLink))
 const duplicate = ref<ExistingVideo | null>(null)
 const showMore = ref(false)
 const checking = ref(false)
@@ -129,6 +133,7 @@ watch(() => video.value.sourceUrl, (source, previousSource) => {
   if (video.value.coverBv) {
     video.value.coverBv = ''
     video.value.coverUploadId = ''
+    pendingCover.value = undefined
     cover.value = ''
   }
 }, { flush: 'sync' })
@@ -234,7 +239,7 @@ function shopDetails(source: Partial<ManagedShop> = {}): ShopDetails {
 }
 
 function shopSnapshot(shop: ShopSelection) {
-  return JSON.stringify([shop.details, shopPhotoInputs(shop.photos)])
+  return JSON.stringify([shop.details, shop.photos.map((photo) => photo.uploadId || photo.externalUrl || photo.url)])
 }
 
 function fillShop(shop: ShopSelection, record: ShopRecord) {
@@ -286,14 +291,14 @@ function shopStatus(shop: ShopSelection, visitStatus: ContentStatus): ContentSta
   return existing === 'draft' && visitStatus === 'published' ? 'published' : existing
 }
 
-function shopInput(shop: ShopSelection): VisitShopInput {
-  const dealChanges = shopDealChanges(shop.deals)
+async function shopInput(shop: ShopSelection): Promise<VisitShopInput> {
+  const dealChanges = await shopDealChanges(shop.deals)
   if (!shop.details || !shopEdited(shop)) {
     return { id: shop.existing?.id, ...(Object.keys(dealChanges).length ? { updatedAt: shop.updatedAt, ...dealChanges } : {}) }
   }
   const { status, ...fields } = shop.details
   const details = { ...fields, status: status === 'follow' ? undefined : status }
-  const photos = shopPhotoInputs(shop.photos)
+  const photos = await uploadShopPhotos(shop.photos)
   if (shop.existing) return { id: shop.existing.id, updatedAt: shop.updatedAt, details, photos, ...dealChanges }
   return { ...shop.point, id: undefined, poiId: shop.point?.id, ...details, photos, ...dealChanges }
 }
@@ -318,30 +323,32 @@ async function selectPoint(point: Poi) {
   finally { selectingShop.value = false }
 }
 
-async function upload(role: 'video' | 'avatar', paths: string[]) {
-  if (uploading.value || !paths.length) return
+async function prepareSelectedImage(role: 'video' | 'avatar', paths: string[]) {
+  if (saving.value || uploading.value || !paths.length) return
   uploading.value = role
   error.value = ''
   try {
-    const image = await uploadCover(paths[0], role)
-    if (role === 'video') setCover(image.url, image.id)
-    else setAvatar(image.url, image.id)
+    const image = await prepareCover(paths[0], role)
+    if (role === 'video') setCover(image.path, image)
+    else setAvatar(image.path, image)
   } catch (failure) {
     if (!String((failure as { errMsg?: string })?.errMsg || '').includes('cancel')) error.value = errorMessage(failure)
   } finally { uploading.value = '' }
 }
 
-function setCover(url: string, uploadId = '') {
-  video.value.coverUploadId = uploadId
-  video.value.coverLink = uploadId ? '' : url
+function setCover(url: string, image?: PreparedImage) {
+  pendingCover.value = image
+  video.value.coverUploadId = ''
+  video.value.coverLink = image ? '' : url
   video.value.coverBv = ''
   cover.value = url
   error.value = ''
 }
 
-function setAvatar(url: string, uploadId = '') {
-  newBlogger.value.avatarUploadId = uploadId
-  newBlogger.value.avatarLink = uploadId ? '' : url
+function setAvatar(url: string, image?: PreparedImage) {
+  pendingAvatar.value = image
+  newBlogger.value.avatarUploadId = ''
+  newBlogger.value.avatarLink = image ? '' : url
   avatar.value = url
   error.value = ''
 }
@@ -351,9 +358,9 @@ async function loadBiliCover(info: BiliVideoInfo) {
   if (!info.coverUrl) { sourceNotice.value = 'B站未提供封面，请添加封面'; return }
   uploading.value = 'video'
   try {
-    const image = await api<{ id: string; url: string }>('adminBiliCover', { bv: info.bv, url: info.coverUrl })
+    const image = await prepareBiliCover(info.coverUrl)
     if (metadata.value !== info) return
-    setCover(image.url || info.coverUrl, image.id)
+    setCover(image.path, image)
     video.value.coverBv = info.bv
   } catch (failure) {
     if (metadata.value === info) sourceNotice.value = errorMessage(failure)
@@ -376,14 +383,13 @@ async function load() {
 }
 
 async function save(status: ContentStatus) {
-  if (saving.value || uploading.value || selectingShop.value || checking.value || loadingShops.value) return
+  if (loading.value || saving.value || uploading.value || selectingShop.value || checking.value || loadingShops.value) return
   error.value = ''
   if (!video.value.sourceUrl.trim()) { error.value = '请填写B站视频链接或BV号'; return }
-  const shopInputs = shops.value.map(shopInput)
-  for (const [index, shop] of shops.value.entries()) {
-    const input = shopInputs[index]
-    if (status !== 'published' && input.id && !input.details && input.platformShop === undefined && !input.offerChanges?.length) continue
-    const shopError = shopAveragePriceError(shop.details ? shop.details.avgPrice : shop.existing?.avgPrice, shop.name) || shopDealPhotoError(shop.deals)
+  for (const shop of shops.value) {
+    const editing = shopEdited(shop) || shop.deals?.platformShopChanged || shop.deals?.offers.some((offer) => offer.changed)
+    if (status !== 'published' && shop.existing && !editing) continue
+    const shopError = shopAveragePriceError(shop.details ? shop.details.avgPrice : shop.existing?.avgPrice, shop.name) || shopDealError(shop.deals)
     if (shopError) {
       error.value = shopError
       editingShopKey.value = shop.key
@@ -414,18 +420,24 @@ async function save(status: ContentStatus) {
   saving.value = true
   try {
     const addedBlogger = addBlogger.value && !blogger.value
+    const shopInputs: VisitShopInput[] = []
+    for (const shop of shops.value) shopInputs.push(await shopInput(shop))
+    const coverUploadId = pendingCover.value
+      ? (await uploadCover(pendingCover.value, 'video', video.value.coverBv)).id : video.value.coverUploadId
+    const bloggerInput = addedBlogger ? { ...newBlogger.value } : null
+    if (bloggerInput && pendingAvatar.value) bloggerInput.avatarUploadId = (await uploadCover(pendingAvatar.value, 'avatar')).id
     const changedShops = shopInputs.some(({ updatedAt, id }) => updatedAt || !id) ||
       (status === 'published' && shops.value.some((shop) => shop.existing?.status === 'draft'))
-    await api('adminSaveVisit', { requestId: submitId, video: { ...video.value, platform: keepingLegacySource.value ? video.value.platform : biliPlatform,
+    await api('adminSaveVisit', { requestId: submitId, video: { ...video.value, coverUploadId, platform: keepingLegacySource.value ? video.value.platform : biliPlatform,
       status, visitDate: sourcePublicationDate.value || video.value.visitDate }, shops: shopInputs,
-      blogger: blogger.value ? { id: blogger.value.id } : addedBlogger ? newBlogger.value : null })
+      blogger: blogger.value ? { id: blogger.value.id } : bloggerInput })
     markSectionsChanged('videos')
     if (addedBlogger) markSectionsChanged('bloggers')
     if (changedShops) markSectionsChanged('shops')
     if (shopInputs.some((shop) => shop.offerChanges?.length)) markSectionsChanged('offers')
     wx.navigateBack()
   } catch (failure) {
-    error.value = shopPhotoSaveError(failure, shopInputs.some((shop) => shop.photos?.some((photo) => photo.externalUrl)))
+    error.value = shopPhotoSaveError(failure, shops.value.some((shop) => shop.photos.some((photo) => photo.externalUrl)))
     if (error.value.includes('该视频已录入')) await checkDuplicate(true)
   } finally { saving.value = false }
 }
@@ -477,10 +489,13 @@ async function loadRequestedShop(id: string) {
               <OpsField v-for="field in mainVideoFields" :key="field.name" :field="field"
                 :model-value="video[field.name as keyof VideoForm]" @update:model-value="setVideoField(field.name, $event)" />
               <view class="visit-actions media-actions">
-                <up-image v-if="cover" :src="cover" mode="aspectFill" width="190rpx" height="130rpx" radius="14rpx" />
-                <PhotoPicker :remaining="1" :label="cover ? '更换封面' : '上传封面'" :disabled="!!uploading || checking || saving"
+                <view v-if="cover" style="position: relative; flex: none;">
+                  <up-image :src="cover" mode="aspectFill" width="190rpx" height="130rpx" radius="14rpx" />
+                  <PhotoSizeBadge v-if="pendingCover" :bytes="pendingCover.bytes" />
+                </view>
+                <PhotoPicker :remaining="1" :label="cover ? '更换封面' : '选择封面'" :disabled="!!uploading || checking || saving"
                   :loading="uploading === 'video'" :current-link="video.coverLink"
-                  @select="upload('video', $event)" @link="setCover($event)" @error="error = $event" />
+                  @select="prepareSelectedImage('video', $event)" @link="setCover($event)" @error="error = $event" />
               </view>
               <AppButton size="small" variant="quiet" :icon="showMore ? 'arrow-up' : 'arrow-down'" @click="showMore = !showMore">{{ showMore ? '收起更多设置' : '更多设置' }}</AppButton>
               <template v-if="showMore">
@@ -506,9 +521,12 @@ async function loadRequestedShop(id: string) {
                   :model-value="newBlogger[field.name as keyof typeof newBlogger]" @update:model-value="setBloggerField(field.name, $event)" />
               </up-form>
               <view class="visit-actions media-actions">
-                <up-avatar v-if="avatar" :src="avatar" :size="46" />
-                <PhotoPicker :remaining="1" label="上传头像" :disabled="!!uploading || saving" :loading="uploading === 'avatar'"
-                  :current-link="newBlogger.avatarLink" @select="upload('avatar', $event)" @link="setAvatar($event)" @error="error = $event" />
+                <view v-if="avatar" style="position: relative; flex: none;">
+                  <up-avatar :src="avatar" :size="46" />
+                  <PhotoSizeBadge v-if="pendingAvatar" :bytes="pendingAvatar.bytes" />
+                </view>
+                <PhotoPicker :remaining="1" label="选择头像" :disabled="!!uploading || saving" :loading="uploading === 'avatar'"
+                  :current-link="newBlogger.avatarLink" @select="prepareSelectedImage('avatar', $event)" @link="setAvatar($event)" @error="error = $event" />
                 <AppButton variant="secondary" size="small" @click="addBlogger = false">选择已有博主</AppButton>
               </view>
             </template>

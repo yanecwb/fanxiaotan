@@ -1,7 +1,9 @@
-import type { AdminChoice, ManagedShop, MiniProgramTarget, PhotoInput } from '../../../../shared/domain'
+import type { AdminChoice, ManagedShop, MiniProgramTarget } from '../../../../shared/domain'
 import { errorMessage } from '../../../lib/api'
 import { isHttpsImageLink } from '../../../lib/image-source'
 import { publishOptions, type Section } from './operations'
+import { uploadCover } from './upload-media'
+import type { PreparedImage } from '../../../lib/media'
 
 export interface Option { label: string; value: string }
 export interface Field {
@@ -50,10 +52,6 @@ export function shopAveragePriceError(value: unknown, shopName?: string) {
   return !Number.isFinite(price) || price < 0 || price > 100000 ? label + '须在 0–100000 元之间' : ''
 }
 
-export function shopPhotoInputs(photos: PhotoInput[]) {
-  return photos.map(({ uploadId, thumbUploadId, externalUrl }) => externalUrl ? { externalUrl } : { uploadId, thumbUploadId })
-}
-
 export const groupBuyAppId = 'wx2c348cf579062e56'
 export const offerDefaults = { appId: groupBuyAppId, status: 'active' } as const
 
@@ -72,21 +70,49 @@ export function shopDealsDraft(shop?: Pick<ManagedShop, 'offers' | 'platformShop
 }
 
 export function hasOfferPhoto(form: Record<string, unknown>) {
-  return [form.photoUploadId, form.photoLink, form.photoFileId].some((value) => typeof value === 'string' && value.trim())
+  return Boolean(form.pendingPhoto) || [form.photoUploadId, form.photoLink, form.photoFileId].some((value) => typeof value === 'string' && value.trim())
 }
 
-export function shopDealPhotoError(draft: ShopDealsDraft | undefined) {
-  const missing = draft?.offers.find(({ changed, form }) => changed && !hasOfferPhoto(form))
-  return missing ? `请为「${missing.form.title || '新套餐'}」添加套餐图片` : ''
+export function offerFormError(form: Record<string, unknown>) {
+  const title = String(form.title ?? '').trim()
+  if (!title || title.length > 100) return '请填写 100 字以内的套餐名称'
+  const price = String(form.price ?? '').trim()
+  if (!price || !Number.isFinite(Number(price)) || Number(price) < 0 || Number(price) > 100000) return '套餐现价须在 0–100000 元之间'
+  if (!hasOfferPhoto(form)) return `请为「${title}」添加套餐图片`
+  if (form.status === 'active' && (!/^wx[a-f0-9]{16}$/i.test(String(form.appId ?? '').trim()) ||
+    !String(form.path ?? '').trim() || (form.expireAt && Date.parse(String(form.expireAt) + 'T23:59:59+08:00') <= Date.now()))) {
+    return `请检查「${title}」的跳转信息和有效期`
+  }
+  return ''
+}
+
+export function shopDealError(draft: ShopDealsDraft | undefined) {
+  const changed = draft?.offers.filter((offer) => offer.changed) ?? []
+  if (changed.length > 20) return '一次最多保存 20 个套餐变更'
+  for (const { form } of changed) {
+    const error = offerFormError(form)
+    if (error) return error
+  }
+  return ''
 }
 
 const offerInputFields = ['id', 'updatedAt', ...catalogFields('offers').map(({ name }) => name), 'photoUploadId', 'photoLink']
 
-export function shopDealChanges(draft: ShopDealsDraft | undefined) {
+export async function offerSubmitFields(form: Record<string, unknown>) {
+  const { pendingPhoto, photo: _preview, ...fields } = form
+  if (!pendingPhoto) return fields
+  const photo = await uploadCover(pendingPhoto as PreparedImage, 'offer')
+  return { ...fields, photoUploadId: photo.id, photoLink: '' }
+}
+
+export async function shopDealChanges(draft: ShopDealsDraft | undefined) {
   if (!draft) return {}
-  const offers = draft.offers.filter(({ changed }) => changed).map(({ form }) =>
-    Object.fromEntries(offerInputFields.filter((field) => Object.hasOwn(form, field)).map((field) => [field, form[field]])),
-  )
+  const offers: Record<string, unknown>[] = []
+  for (const { changed, form } of draft.offers) {
+    if (!changed) continue
+    const fields = await offerSubmitFields(form)
+    offers.push(Object.fromEntries(offerInputFields.filter((field) => Object.hasOwn(fields, field)).map((field) => [field, fields[field]])))
+  }
   return {
     ...(offers.length ? { offerChanges: offers } : {}),
     ...(draft.platformShopChanged ? { platformShop: draft.platformShop } : {}),

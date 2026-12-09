@@ -26,8 +26,8 @@ function onError(failure: unknown) {
 <template>
   <view v-if="remaining > 0" class="photo-picker">
     <up-upload :max-count="remaining" :multiple="remaining > 1" accept="media" :media-type="['image']"
-      :capture="['album', 'camera']" :size-type="['compressed']" :disabled="disabled || loading" :auto-upload="false"
-      :file-list="[]" :preview-full-image="false" :deletable="false" upload-icon="camera" :upload-text="loading ? '上传中…' : label"
+      :capture="['album', 'camera']" :size-type="['original']" :disabled="disabled || loading" :auto-upload="false"
+      :file-list="[]" :preview-full-image="false" :deletable="false" upload-icon="camera" :upload-text="loading ? '压缩中…' : label"
       :width="'190rpx'" :height="'130rpx'" @after-read="onRead" @error="onError" />
     <ImageLinkButton :disabled="disabled || loading" :current-link="currentLink"
       @select="emit('link', $event)" @error="emit('error', $event)" />
