@@ -2,7 +2,7 @@
 import { computed, ref, shallowRef, watch } from 'vue'
 import { onHide, onLoad, onShow, onUnload } from '@dcloudio/uni-app'
 import type { Blogger, Bounds, CityOutline, CityPoint, MapData, Shop, ShopPoint } from '../../../shared/domain'
-import type { Camera } from '../../../shared/map-layout'
+import type { CameraRequest } from '../../../shared/map-layout'
 import { shopDetailZoom } from '../../../shared/map-layout'
 import AppTabBar from '../../components/AppTabBar.vue'
 import CardSkeleton from '../../components/CardSkeleton.vue'
@@ -28,12 +28,12 @@ const shopPinFocusZoom = 16
 const imageRefreshInterval = 10 * 60 * 1000
 const maxSelectedBloggers = 3
 const headerLayout = { brandHeight: 110, searchGap: 8, searchHeight: 86 }
-const camera = ref<Camera>({ ...national })
+const camera = ref<CameraRequest>({ ...national })
 const scale = ref(national.zoom)
 const cityFocus = shallowRef<{ city: CityPoint; outline: CityOutline | null }>()
 const cityOutlines = new Map<string, CityOutline>()
 const cityOutlineLoading = ref(false)
-let cityRequest = 0
+let cameraIntent = 0
 const summary = shallowRef<MapData>()
 const nearby = shallowRef<ShopPoint[]>([])
 const selectedBloggers = ref<Blogger[]>([])
@@ -302,14 +302,17 @@ function refreshMap() {
   return loadMap()
 }
 
-function regionChanged(zoom: number, bounds: Bounds) {
+function regionChanged(zoom?: number, bounds?: Bounds) {
   const previous = mapQuery()?.key
-  const zoomingOut = zoom < scale.value
   viewportMoving = false
+  if (zoom === undefined || !bounds) {
+    selectedPinId.value = undefined
+    return
+  }
+  const zoomingOut = zoom < scale.value
   scale.value = zoom
   viewport = bounds
   if (zoomingOut && zoom < shopDetailZoom) {
-    cancelCityRequest()
     cityFocus.value = undefined
   }
   if (selectedPinId.value !== undefined) {
@@ -326,18 +329,18 @@ function regionChanged(zoom: number, bounds: Bounds) {
   if (current) viewportTimer = setTimeout(() => { void loadMap() }, 240)
 }
 
-function cancelCityRequest() {
-  ++cityRequest
+function invalidateCameraIntent() {
+  ++cameraIntent
   cityOutlineLoading.value = false
 }
 
 function regionStarted() {
-  cancelCityRequest()
+  invalidateCameraIntent()
   resetMapRequest()
   viewportMoving = true
 }
 
-function move(view: Camera, pinId?: number) {
+function move(view: CameraRequest, pinId?: number) {
   regionStarted()
   camera.value = { ...view }
   error.value = ''
@@ -345,7 +348,7 @@ function move(view: Camera, pinId?: number) {
 }
 
 async function openCity(city: CityPoint) {
-  const request = ++cityRequest
+  const request = ++cameraIntent
   const key = city.cityCode || city.name
   let outline = cityOutlines.get(key) || null
   cityOutlineLoading.value = !outline
@@ -355,7 +358,7 @@ async function openCity(city: CityPoint) {
       if (outline) cityOutlines.set(key, outline)
     } catch { /* The known shop coordinates still provide a useful viewport. */ }
   }
-  if (!pageActive || request !== cityRequest) return
+  if (!pageActive || request !== cameraIntent) return
   const shops = city.shopBounds || { north: city.lat, south: city.lat, east: city.lng, west: city.lng }
   const area = outline?.bounds
   const fit = area ? {
@@ -381,8 +384,7 @@ function focusStorePin(id: number) {
   if (cityLayer.value || selectedPinId.value === id) return
   const shop = locationGroups.value.get(id)?.[0]
   if (!shop) return
-  const targetZoom = cityFocus.value?.outline?.rings.length ? Math.min(scale.value + 6, shopPinFocusZoom) : shopPinFocusZoom
-  move({ lat: shop.lat, lng: shop.lng, zoom: Math.max(scale.value, targetZoom) }, id)
+  move({ lat: shop.lat, lng: shop.lng, zoom: shopPinFocusZoom, focusShop: true }, id)
 }
 function pickStoreCard(id: number) {
   if (cityLayer.value) return
@@ -421,7 +423,7 @@ async function openOperations() {
   finally { openingOperations = false }
 }
 function applyBloggerSelection(next: Blogger[]) {
-  cancelCityRequest()
+  invalidateCameraIntent()
   resetMapRequest()
   selectedBloggers.value = next
   summary.value = undefined
@@ -496,16 +498,15 @@ function useNationalRecommendations() {
   void loadRecommendations()
 }
 
-function locate(recenter: boolean) {
+function locate(recenterIntent?: number) {
   if (!pageActive || locationPending) return
   locationPending = true
-  if (recenter) cancelCityRequest()
   const request = ++locationRequest
   wx.getLocation({ type: 'gcj02', success: async ({ latitude, longitude }) => {
     if (request !== locationRequest) return
     locationPending = false
     userPosition.value = { lat: latitude, lng: longitude }
-    if (recenter) {
+    if (recenterIntent === cameraIntent) {
       cityFocus.value = undefined
       move({ lat: latitude, lng: longitude, zoom: 14 })
     }
@@ -519,7 +520,7 @@ function locate(recenter: boolean) {
     if (request !== locationRequest) return
     locationPending = false
     useNationalRecommendations()
-    if (!recenter) return
+    if (recenterIntent !== cameraIntent) return
     const { errno, errMsg } = failure as { errno?: number; errMsg: string }
     if (errno === 112 || errMsg.includes('api scope is not declared in the privacy agreement')) {
       wx.showModal({
@@ -537,12 +538,15 @@ function locate(recenter: boolean) {
 
 function locateFromMap() {
   if (locationPending || locationSettingsPending) return
+  invalidateCameraIntent()
+  const intent = cameraIntent
   locationSettingsPending = true
   wx.getSetting({
     success: ({ authSetting }) => {
-      if (!pageActive || authSetting['scope.userLocation'] !== false) {
+      if (!pageActive || intent !== cameraIntent) { locationSettingsPending = false; return }
+      if (authSetting['scope.userLocation'] !== false) {
         locationSettingsPending = false
-        locate(true)
+        locate(intent)
         return
       }
       useNationalRecommendations()
@@ -551,16 +555,16 @@ function locateFromMap() {
         content: '开启后可查看你与店铺的直线距离，并推荐附近店铺。',
         confirmText: '去设置',
         success: ({ confirm }) => {
-          if (!confirm || !pageActive) { locationSettingsPending = false; return }
+          if (!confirm || !pageActive || intent !== cameraIntent) { locationSettingsPending = false; return }
           wx.openSetting({
-            success: ({ authSetting: updated }) => { if (updated['scope.userLocation']) locate(true) },
+            success: ({ authSetting: updated }) => { if (updated['scope.userLocation'] && intent === cameraIntent) locate(intent) },
             complete: () => { locationSettingsPending = false },
           })
         },
         fail: () => { locationSettingsPending = false },
       })
     },
-    fail: () => { locationSettingsPending = false; locate(true) },
+    fail: () => { locationSettingsPending = false; if (intent === cameraIntent) locate(intent) },
   })
 }
 
@@ -574,9 +578,9 @@ onLoad((query) => {
     success: ({ authSetting }) => {
       if (!pageActive || locationRequest) return
       if (authSetting['scope.userLocation'] === false) useNationalRecommendations()
-      else locate(false)
+      else locate()
     },
-    fail: () => { if (pageActive && !locationRequest) locate(false) },
+    fail: () => { if (pageActive && !locationRequest) locate() },
   })
 })
 onShow(() => {
@@ -603,7 +607,7 @@ onUnload(() => {
   wx.offWindowResize(syncWindowLayout)
   cancelWindowLayout()
   pageActive = false
-  cancelCityRequest()
+  invalidateCameraIntent()
   resetMapRequest()
   ++creatorRequest
   ++recommendationRequest
@@ -650,7 +654,7 @@ onUnload(() => {
       <MapSurface :camera="camera" :pins="pins" :size="mapSize" :min-zoom="national.zoom" :show-national="!cityLayer" :show-location="!!userPosition"
         :outline="cityFocus?.outline?.rings" :user-position="userPosition" :loading="showMapLoading && !error"
         @city-pick="pickCityMarker" @shop-pin-pick="focusStorePin" @shop-card-pick="pickStoreCard"
-        @region-start="regionStarted" @region="regionChanged"
+        @interaction="invalidateCameraIntent" @region-start="regionStarted" @region="regionChanged"
         @national="returnToNational" @locate="locateFromMap" />
       <cover-view v-if="error" class="map-error" @click="refreshMap()">{{ error }} · 重试</cover-view>
     </view>

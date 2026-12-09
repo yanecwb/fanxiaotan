@@ -127,7 +127,7 @@ watch(() => props.active, (active) => { if (active && !error.value) void load() 
             <button v-else-if="myProfile" class="avatar-picker" open-type="chooseAvatar" aria-label="更换头像"
               :disabled="!!saving" @chooseavatar="chooseAvatar" @longpress="resetAvatar">
               <UserAvatar :src="avatarPreview || myProfile.avatar" />
-              <text v-if="saving === 'avatar'" class="avatar-saving">保存中</text>
+              <text v-if="saving === 'avatar'" class="avatar-saving">保存中...</text>
             </button>
             <UserAvatar v-else />
           </view>
@@ -144,12 +144,24 @@ watch(() => props.active, (active) => { if (active && !error.value) void load() 
                   :disabled="!!saving" @focus="editingNickname = true" @input="changeNickname" />
                 <view v-if="editingNickname" class="nickname-actions">
                   <button class="nickname-cancel" :disabled="!!saving" @click="closeNickname">取消</button>
-                  <button class="nickname-save" form-type="submit" :disabled="!!saving">{{ saving === 'nickname' ? '保存中' : '保存' }}</button>
+                  <button class="nickname-save" form-type="submit" :disabled="!!saving">{{ saving === 'nickname' ? '保存中...' : '保存' }}</button>
                 </view>
               </view>
             </form>
             <text v-if="saveError" class="save-error">{{ saveError }}</text>
           </view>
+        </view>
+      </view>
+
+      <view class="visits-card">
+        <!-- <text class="profile-section-title">我的记录</text> -->
+        <view class="visits-stats">
+          <button v-for="item in visitStats" :key="item.label" class="visit-stat visit-entry" @tap="openActivity(item.url)">
+            <view class="visit-entry-icon">
+              <image :src="item.icon" mode="aspectFit" class="visit-entry-img"  />
+            </view>
+            <text class="count-label">{{ item.label }}</text>
+          </button>
         </view>
       </view>
 
@@ -173,18 +185,6 @@ watch(() => props.active, (active) => { if (active && !error.value) void load() 
             </view>
             <text>{{ item.label }}</text>
           </view>
-        </view>
-      </view>
-
-      <view class="visits-card">
-        <text class="profile-section-title">我的记录</text>
-        <view class="visits-stats">
-          <button v-for="item in visitStats" :key="item.label" class="visit-stat visit-entry" @tap="openActivity(item.url)">
-            <view class="visit-entry-icon">
-              <image :src="item.icon" mode="aspectFit" class="visit-entry-img"  />
-            </view>
-            <text class="count-label">{{ item.label }}</text>
-          </button>
         </view>
       </view>
 
@@ -216,38 +216,37 @@ watch(() => props.active, (active) => { if (active && !error.value) void load() 
 .count-label { color: #73635F; font-size: 24rpx; line-height: 1.35; white-space: nowrap; }
 .identity-copy { flex: 1; min-width: 0; }
 .nickname-row { display: flex; align-items: center; gap: 12rpx; min-height: 56rpx; box-sizing: border-box; }
-.nickname-row.editing { padding: 4rpx 6rpx 4rpx 12rpx; border-radius: 14rpx; background: #F7EFEB; }
+.nickname-row.editing { padding: 4rpx 6rpx 4rpx 12rpx; border-radius: 14rpx; }
 .profile-nickname { flex: 1; min-width: 0; height: 56rpx; color: var(--ink); font-size: 40rpx; font-weight: 780; }
 .nickname-placeholder { color: var(--ink); }
 .nickname-actions { display: flex; flex: none; gap: 8rpx; }
 .nickname-actions button { min-height: 45rpx; box-sizing: border-box; padding: 0 15rpx; border-radius: 22rpx; font-size: 23rpx; line-height: 45rpx; white-space: nowrap; }
-.nickname-cancel { background: transparent; color: var(--muted); }
-.nickname-save { background: var(--brand); color: #fffefa; }
-.nickname-save[disabled] { background: #E8C9CB; color: var(--brand); }
+.nickname-cancel, .nickname-save { background: transparent; color: var(--muted); }
+.nickname-save[disabled] { color: var(--brand); }
 .save-error { display: block; margin-top: 10rpx; color: #8C4C52; font-size: 25rpx; }
 .profile-error { display: flex; flex-wrap: wrap; align-items: center; gap: 12rpx; font-size: 25rpx; color: #8C4C52; }
 .profile-retry { min-height: 46rpx; padding: 0 17rpx; border-radius: 24rpx; background: var(--brand-soft); color: var(--brand); font-size: 24rpx; }
-.avatar-placeholder { width: 168rpx; height: 168rpx; border-radius: 50%; }
+.avatar-placeholder { width: 158rpx; height: 158rpx; border-radius: 50%; }
 .name-placeholder { width: 170rpx; height: 30rpx; border-radius: 15rpx; }
 .visits-card { margin-top: 22rpx; padding: 24rpx; border: 1px solid #EDE4DB; border-radius: 30rpx; background: var(--surface); }
 .profile-shortcuts { display: grid; grid-template-columns: repeat(4, 1fr); padding-top: 27rpx; }
 .profile-shortcut { display: flex; flex-direction: column; align-items: center; gap: 10rpx; padding: 2rpx 0; color: #665450; font-size: 25rpx; }
 .shortcut-icon { display: grid; place-items: center; border-radius: 50%; }
-.shortcut-icon .shortcut-img { display: block; width: 100rpx; height: 100rpx; border-radius: 50%; box-shadow: 0 8rpx 18rpx rgba(67, 27, 32, .3); }
+.shortcut-icon .shortcut-img { display: block; width: 90rpx; height: 90rpx; border-radius: 50%; box-shadow: 0 8rpx 18rpx rgba(67, 27, 32, .3); }
 .shortcut-icon.wine { background: var(--brand); }
 .shortcut-icon.rose { background: #F0D9DA; }
 .shortcut-icon.amber { background: #F3E0C8; }
 .profile-section-header { display: flex; align-items: center; justify-content: space-between; }
 .profile-section-title { display: flex; align-items: center; color: var(--ink); font-size: 32rpx; line-height: 1.25; font-weight: 760; }
 .check-in-button { min-height: 46rpx; padding: 0 24rpx; border-radius: 50rpx; background: var(--brand); color: #fffefa; font-size: 22rpx; }
-.check-in-gift { width: 32rpx; height: 32rpx; margin-left: 10rpx; animation: check-in-gift-shake 2.5s ease-in-out infinite; }
+.check-in-gift { width: 32rpx; height: 32rpx; margin-left: 6rpx; animation: check-in-gift-shake 2.5s ease-in-out infinite; }
 @keyframes check-in-gift-shake {
   0%, 20%, 100% { transform: none; }
   4%, 12% { transform: translateX(-3rpx) rotate(-12deg); }
   8%, 16% { transform: translateX(3rpx) rotate(12deg); }
 }
 @media (prefers-reduced-motion: reduce) { .check-in-gift { animation: none; } }
-.visits-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4rpx; padding-top: 27rpx; }
+.visits-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4rpx; }
 .visit-stat .count-label { font-size: 22rpx; }
 .privacy-row { display: flex; align-items: center; align-self: center; margin-top: auto; color: var(--brand); font-size: 25rpx; }
 .privacy-row text { flex: 1; }

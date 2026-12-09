@@ -2,15 +2,15 @@
 import { computed, getCurrentInstance, nextTick, onBeforeUnmount, onMounted, reactive, shallowRef, watch } from 'vue'
 import type { Bounds } from '../../shared/domain'
 import { distanceInMeters, formatDistance, type GeoPoint } from '../../shared/geo-distance'
-import { cameraFrame, cameraStops, fitMapBounds, placeCovers, projectMapPoint, shopDetailZoom, viewportCamera, zoomCameraAt, type Anchor, type Camera, type CoverPlacement } from '../../shared/map-layout'
+import { cameraFrame, cameraStops, fitMapBounds, placeCovers, projectMapPoint, shopDetailZoom, viewportCamera, zoomCameraAt, type Anchor, type Camera, type CameraRequest, type CoverPlacement } from '../../shared/map-layout'
 import { cardGap, cardHeight, cardWidth, downloadMapCover, pinHeight, pinWidth, shopCardAction, type ShopMapCard } from '../lib/map-cover'
 
 export interface Pin { id: number; title: string; lat: number; lng: number; city?: boolean; selected?: boolean; card?: ShopMapCard }
 type ShopPin = Pin & { card: ShopMapCard }
 
-const props = defineProps<{ pins: Pin[]; camera: Camera; size: { width: number; height: number }; minZoom: number; showNational: boolean; showLocation: boolean;
+const props = defineProps<{ pins: Pin[]; camera: CameraRequest; size: { width: number; height: number }; minZoom: number; showNational: boolean; showLocation: boolean;
   outline?: { latitude: number; longitude: number }[][]; userPosition?: GeoPoint | null; loading?: boolean }>()
-const emit = defineEmits<{ cityPick: [id: number]; shopPinPick: [id: number]; shopCardPick: [id: number]; regionStart: []; region: [zoom: number, bounds: Bounds]; national: []; locate: [] }>()
+const emit = defineEmits<{ cityPick: [id: number]; shopPinPick: [id: number]; shopCardPick: [id: number]; interaction: []; regionStart: []; region: [] | [zoom: number, bounds: Bounds]; national: []; locate: [] }>()
 const instance = getCurrentInstance()?.proxy as { $scope?: WechatMiniprogram.Component.TrivialInstance } | undefined
 const cardZoom = shallowRef(props.camera.zoom)
 const maxZoom = 20
@@ -30,12 +30,15 @@ const nativeCamera = platform === 'ios' || platform === 'android'
 type Corner = { latitude: number; longitude: number }
 type NativeRegion = { northeast?: Corner; southwest?: Corner }
 type Viewport = { zoom: number; bounds: Bounds; center?: Corner }
-type CameraMove = { target: Camera; following?: Camera; native: boolean }
+type CameraMove = { target: Camera; following?: Camera }
 let map: WechatMiniprogram.MapContext
 let disposed = false
 let moving = false
+let gestureBegan = false
 let viewport: Viewport | undefined
 let cameraMove: CameraMove | undefined
+let commandRevision = 0
+let readingCamera = false
 let nextMapActionAt = 0
 let pinTimer: ReturnType<typeof setTimeout> | undefined
 let viewRevision = 0
@@ -185,6 +188,22 @@ function observedCamera(view: Viewport): Camera {
   return center ? { lat: center.latitude, lng: center.longitude, zoom: view.zoom } : viewportCamera(view.bounds, view.zoom)
 }
 
+function readNativeViewport(): Promise<Viewport | undefined> {
+  return new Promise((resolve) => {
+    let scale: number | undefined
+    let bounds: NativeRegion | undefined
+    const timeout = setTimeout(fail, 450)
+    function fail() { clearTimeout(timeout); resolve(undefined) }
+    function complete() {
+      if (scale === undefined || !bounds) return
+      clearTimeout(timeout)
+      resolve(normalizedViewport(scale, bounds))
+    }
+    map.getScale({ success(result) { scale = result.scale; complete() }, fail })
+    map.getRegion({ success(result) { bounds = result; complete() }, fail })
+  })
+}
+
 function stopRegionRead() {
   ++viewRevision
   if (viewTimer) clearTimeout(viewTimer)
@@ -218,31 +237,21 @@ function finishViewport(next: Viewport, force = false) {
 function scheduleRegion(delay = 70, attempt = 0) {
   stopRegionRead()
   const revision = viewRevision
-  let receivedReply = false
-  function received(next?: Viewport) {
-    if (receivedReply || revision !== viewRevision) return
-    receivedReply = true
+  viewTimer = setTimeout(async () => {
+    if (!map || revision !== viewRevision) return
+    const next = await readNativeViewport()
+    if (revision !== viewRevision) return
     if (next && finishViewport(next)) return
-    if (cameraMove?.native) {
-      applyCamera(cameraMove.target, cameraMove.following, false)
-    } else if (attempt < 2) {
+    if (attempt < 2) {
       scheduleRegion(120, attempt + 1)
+    } else if (next) {
+      finishViewport(next, true)
     } else {
-      if (!next && cameraMove?.following) { applyCamera(cameraMove.following, undefined, false); return }
-      const lastView = next ?? viewport
-      if (lastView) { finishViewport(lastView, true); return }
       cameraMove = undefined
       moving = false
       schedulePins()
+      emit('region')
     }
-  }
-  viewTimer = setTimeout(() => {
-    if (!map || revision !== viewRevision) return
-    viewTimer = setTimeout(() => received(), 220)
-    map.getScale({ fail: () => received(), success: ({ scale }) => {
-      if (revision !== viewRevision) return
-      map.getRegion({ fail: () => received(), success: (region) => received(normalizedViewport(scale, region)) })
-    } })
   }, delay)
 }
 
@@ -268,7 +277,7 @@ async function writeCamera(move: CameraMove) {
 function applyCamera(target: Camera, following?: Camera, allowNative = true) {
   stopRegionRead()
   const points = allowNative && nativeCamera && viewport ? cameraFrame(viewport.bounds, viewport.zoom, target) : undefined
-  const move = { target, following, native: Boolean(points) }
+  const move = { target, following }
   cameraMove = move
   if (points) {
     scheduleRegion(550)
@@ -280,44 +289,82 @@ function applyCamera(target: Camera, following?: Camera, allowNative = true) {
   void writeCamera(move)
 }
 
-function animateCamera(camera: Camera, anchor?: GeoPoint) {
-  const target = camera.fit ? fitMapBounds(camera.fit, props.size, props.minZoom, camera.zoom, viewport) : camera
-  if (target.zoom < shopDetailZoom) updateCardZoom(target.zoom)
-  if (!map) { displayedCamera.value = target; return }
+function cancelCameraCommand() {
+  ++commandRevision
+  readingCamera = false
+  cameraMove = undefined
+  stopRegionRead()
+}
+
+async function moveFromNativeView(plan: (view: Viewport, from: Camera) => Camera[]) {
+  if (!map || disposed) return
+  cancelCameraCommand()
+  const revision = commandRevision
+  readingCamera = true
   moving = true
   freezePins()
-  const from = viewport ? observedCamera(viewport) : displayedCamera.value
-  const [first, following] = anchor ? [zoomCameraAt(from, anchor, target.zoom)] : cameraStops(from, target)
+  let view = await readNativeViewport()
+  if (revision !== commandRevision) return
+  if (!view) view = await readNativeViewport()
+  if (revision !== commandRevision) return
+  readingCamera = false
+  if (!view) { scheduleRegion(); return }
+  viewport = view
+  const [first, following] = plan(view, observedCamera(view))
+  if (!first) { finishViewport(view); return }
+  if (first.zoom < shopDetailZoom) updateCardZoom(first.zoom)
   applyCamera(first, following)
 }
 
+function animateCamera(camera: CameraRequest) {
+  void moveFromNativeView((view, from) => {
+    let target: Camera = camera
+    if (camera.fit) target = fitMapBounds(camera.fit, props.size, props.minZoom, camera.zoom, view)
+    if (camera.focusShop) {
+      const zoom = props.outline?.length ? Math.min(from.zoom + 6, camera.zoom) : camera.zoom
+      target = { lat: camera.lat, lng: camera.lng, zoom: Math.max(from.zoom, zoom) }
+    }
+    return cameraStops(from, target)
+  })
+}
+
 function zoomBy(step: -1 | 1, anchor?: GeoPoint) {
-  if (!map) return false
-  const current = cameraMove?.following ?? cameraMove?.target ?? (viewport ? observedCamera(viewport) : displayedCamera.value)
-  const zoom = Math.max(props.minZoom, Math.min(maxZoom, current.zoom + step))
-  if (zoom === current.zoom) return false
-  if (!moving) emit('regionStart')
-  animateCamera({ lat: current.lat, lng: current.lng, zoom }, anchor)
-  return true
+  emit('regionStart')
+  void moveFromNativeView((_view, from) => {
+    const zoom = Math.max(props.minZoom, Math.min(maxZoom, from.zoom + step))
+    if (zoom === from.zoom) return []
+    return [anchor ? zoomCameraAt(from, anchor, zoom) : { ...from, zoom }]
+  })
 }
 
 function handleMapAction(action: 'national' | 'locate' | 'zoomIn' | 'zoomOut') {
   const now = Date.now()
   if (now < nextMapActionAt) return
   if (action === 'zoomIn' || action === 'zoomOut') {
-    if (!zoomBy(action === 'zoomIn' ? 1 : -1)) return
+    zoomBy(action === 'zoomIn' ? 1 : -1)
   } else if (action === 'national') {
     emit('national')
   } else {
+    interruptCamera()
     emit('locate')
   }
   nextMapActionAt = now + mapActionCooldownMs
 }
 
+function interruptCamera() {
+  if (!cameraMove && !readingCamera) return
+  cancelCameraCommand()
+  scheduleRegion()
+}
+
+function onMapTouch() {
+  emit('interaction')
+  interruptCamera()
+}
+
 function startGesture() {
-  stopRegionRead()
-  cameraMove = undefined
-  if (!moving) emit('regionStart')
+  cancelCameraCommand()
+  emit('regionStart')
   moving = true
   freezePins()
 }
@@ -329,14 +376,21 @@ function region(event: { type: string; causedBy?: string; detail?: {
   const type = detail?.type || event.type
   const cause = detail?.causedBy || event.causedBy
   const gesture = cause === 'gesture' || cause === 'drag' || cause === 'scale'
-  if (type === 'begin' && (gesture || !cause && !cameraMove)) startGesture()
+  if (type === 'begin' && (gesture || !cause && !cameraMove && !readingCamera)) {
+    gestureBegan = true
+    startGesture()
+  }
   // A gesture can end with an update event. Use its viewport or read the current one.
   if (type !== 'end') return
-  if (typeof detail?.scale === 'number' && Number.isFinite(detail.scale)) updateCardZoom(detail.scale)
-  if (gesture && (!moving || cameraMove)) startGesture()
+  if (gesture && !gestureBegan && (!moving || cameraMove || readingCamera)) startGesture()
+  gestureBegan = false
+  if (readingCamera) return
   const next = normalizedViewport(detail?.scale, detail?.region, detail?.centerLocation)
   if (next) finishViewport(next)
-  else if (!cameraMove) scheduleRegion()
+  else if (!cameraMove) {
+    if (typeof detail?.scale === 'number' && Number.isFinite(detail.scale)) updateCardZoom(detail.scale)
+    scheduleRegion()
+  }
 }
 
 function pickMarker({ detail: { markerId } }: { detail: { markerId: number } }) {
@@ -344,7 +398,7 @@ function pickMarker({ detail: { markerId } }: { detail: { markerId: number } }) 
   if (!pin) return
   if (pin.city) emit('cityPick', markerId)
   else if (canShowShopCard(pin) && (pin.selected || cardPlacements.value[markerId])) {
-    if (!moving) zoomBy(1, pin)
+    if (!readingCamera && !cameraMove) zoomBy(1, pin)
   } else if (pin.card && !pin.selected) emit('shopPinPick', markerId)
 }
 function pickLabel({ detail: { markerId } }: { detail: { markerId: number } }) {
@@ -363,9 +417,8 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   disposed = true
-  cameraMove = undefined
+  cancelCameraCommand()
   freezePins()
-  stopRegionRead()
 })
 watch(() => props.camera, (camera) => animateCamera(camera), { flush: 'post' })
 watch([() => props.pins, () => props.size], () => schedulePins(), { flush: 'post' })
@@ -376,7 +429,7 @@ watch([() => props.pins, () => props.size], () => schedulePins(), { flush: 'post
     <map id="native-explore-map" class="map-surface" :latitude="displayedCamera.lat" :longitude="displayedCamera.lng" :scale="displayedCamera.zoom"
       :min-scale="minZoom" :show-location="showLocation"
       :markers="markers" :polygons="cityPolygons" :enable-poi="true" :enable-rotate="false" :enable-overlooking="false"
-      @markertap="pickMarker" @labeltap="pickLabel" @callouttap="pickShopCard" @regionchange="region">
+      @touchstart="onMapTouch" @markertap="pickMarker" @labeltap="pickLabel" @callouttap="pickShopCard" @regionchange="region">
       <cover-view slot="callout">
         <cover-view v-for="item in shopCards" :key="item.id" :marker-id="item.id">
           <cover-view class="shop-callout" :style="shopCardStyle">
