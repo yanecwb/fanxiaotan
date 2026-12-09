@@ -381,7 +381,7 @@ function focusStorePin(id: number) {
   if (cityLayer.value || selectedPinId.value === id) return
   const shop = locationGroups.value.get(id)?.[0]
   if (!shop) return
-  const targetZoom = cityFocus.value?.outline?.rings.length ? Math.min(scale.value + 2, shopPinFocusZoom) : shopPinFocusZoom
+  const targetZoom = cityFocus.value?.outline?.rings.length ? Math.min(scale.value + 6, shopPinFocusZoom) : shopPinFocusZoom
   move({ lat: shop.lat, lng: shop.lng, zoom: Math.max(scale.value, targetZoom) }, id)
 }
 function pickStoreCard(id: number) {

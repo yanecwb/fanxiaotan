@@ -109,7 +109,7 @@ function openPrivacy() {
 }
 
 function checkIn() {
-  wx.showToast({ title: '签到成功', icon: 'success' })
+  wx.showToast({ title: '敬请期待！', icon: 'none' })
 }
 
 watch(() => props.active, (active) => { if (active && !error.value) void load() }, { immediate: true })
@@ -155,7 +155,10 @@ watch(() => props.active, (active) => { if (active && !error.value) void load() 
 
       <view class="visits-card">
         <view class="profile-section-header">
-          <text class="profile-section-title">干饭工具</text>
+          <view class="profile-section-title">
+            干饭工具
+            <up-icon name="info-circle" size="16" color="#999" @click="checkIn"/>
+         </view>
           <button class="check-in-button" @click="checkIn">
             <view style="display: flex; align-items: center;">
               <text>签到</text>
@@ -235,7 +238,7 @@ watch(() => props.active, (active) => { if (active && !error.value) void load() 
 .shortcut-icon.rose { background: #F0D9DA; }
 .shortcut-icon.amber { background: #F3E0C8; }
 .profile-section-header { display: flex; align-items: center; justify-content: space-between; }
-.profile-section-title { display: block; color: var(--ink); font-size: 32rpx; line-height: 1.25; font-weight: 760; }
+.profile-section-title { display: flex; align-items: center; color: var(--ink); font-size: 32rpx; line-height: 1.25; font-weight: 760; }
 .check-in-button { min-height: 46rpx; padding: 0 24rpx; border-radius: 50rpx; background: var(--brand); color: #fffefa; font-size: 22rpx; }
 .check-in-gift { width: 32rpx; height: 32rpx; margin-left: 10rpx; animation: check-in-gift-shake 2.5s ease-in-out infinite; }
 @keyframes check-in-gift-shake {

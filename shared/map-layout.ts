@@ -30,6 +30,16 @@ export function viewportCamera(bounds: Bounds, zoom: number): Camera {
   }
 }
 
+export function zoomCameraAt(current: Camera, anchor: Pick<Camera, 'lat' | 'lng'>, zoom: number): Camera {
+  const ratio = 2 ** (current.zoom - zoom)
+  const anchorLatitude = mercatorLatitude(anchor.lat)
+  return {
+    lat: geographicLatitude(anchorLatitude + (mercatorLatitude(current.lat) - anchorLatitude) * ratio),
+    lng: anchor.lng + (current.lng - anchor.lng) * ratio,
+    zoom,
+  }
+}
+
 export function fitMapBounds(bounds: Bounds, size: { width: number; height: number }, minZoom: number, maxZoom: number,
   current?: { zoom: number; bounds: Bounds }): Camera {
   const width = bounds.east - bounds.west

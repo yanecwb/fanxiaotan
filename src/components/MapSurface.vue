@@ -2,7 +2,7 @@
 import { computed, getCurrentInstance, nextTick, onBeforeUnmount, onMounted, reactive, shallowRef, watch } from 'vue'
 import type { Bounds } from '../../shared/domain'
 import { distanceInMeters, formatDistance, type GeoPoint } from '../../shared/geo-distance'
-import { cameraFrame, cameraStops, fitMapBounds, placeCovers, projectMapPoint, shopDetailZoom, viewportCamera, type Anchor, type Camera, type CoverPlacement } from '../../shared/map-layout'
+import { cameraFrame, cameraStops, fitMapBounds, placeCovers, projectMapPoint, shopDetailZoom, viewportCamera, zoomCameraAt, type Anchor, type Camera, type CoverPlacement } from '../../shared/map-layout'
 import { cardGap, cardHeight, cardWidth, downloadMapCover, pinHeight, pinWidth, shopCardAction, type ShopMapCard } from '../lib/map-cover'
 
 export interface Pin { id: number; title: string; lat: number; lng: number; city?: boolean; selected?: boolean; card?: ShopMapCard }
@@ -280,24 +280,24 @@ function applyCamera(target: Camera, following?: Camera, allowNative = true) {
   void writeCamera(move)
 }
 
-function animateCamera(camera: Camera) {
+function animateCamera(camera: Camera, anchor?: GeoPoint) {
   const target = camera.fit ? fitMapBounds(camera.fit, props.size, props.minZoom, camera.zoom, viewport) : camera
   if (target.zoom < shopDetailZoom) updateCardZoom(target.zoom)
   if (!map) { displayedCamera.value = target; return }
   moving = true
   freezePins()
   const from = viewport ? observedCamera(viewport) : displayedCamera.value
-  const [first, following] = cameraStops(from, target)
+  const [first, following] = anchor ? [zoomCameraAt(from, anchor, target.zoom)] : cameraStops(from, target)
   applyCamera(first, following)
 }
 
-function zoomBy(step: -1 | 1) {
+function zoomBy(step: -1 | 1, anchor?: GeoPoint) {
   if (!map) return false
   const current = cameraMove?.following ?? cameraMove?.target ?? (viewport ? observedCamera(viewport) : displayedCamera.value)
   const zoom = Math.max(props.minZoom, Math.min(maxZoom, current.zoom + step))
   if (zoom === current.zoom) return false
   if (!moving) emit('regionStart')
-  animateCamera({ lat: current.lat, lng: current.lng, zoom })
+  animateCamera({ lat: current.lat, lng: current.lng, zoom }, anchor)
   return true
 }
 
@@ -341,8 +341,11 @@ function region(event: { type: string; causedBy?: string; detail?: {
 
 function pickMarker({ detail: { markerId } }: { detail: { markerId: number } }) {
   const pin = renderedPins.value.find(({ id }) => id === markerId)
-  if (pin?.city) emit('cityPick', markerId)
-  else if (pin?.card && !pin.selected && (!showShopCards.value || !cardPlacements.value[markerId])) emit('shopPinPick', markerId)
+  if (!pin) return
+  if (pin.city) emit('cityPick', markerId)
+  else if (canShowShopCard(pin) && (pin.selected || cardPlacements.value[markerId])) {
+    if (!moving) zoomBy(1, pin)
+  } else if (pin.card && !pin.selected) emit('shopPinPick', markerId)
 }
 function pickLabel({ detail: { markerId } }: { detail: { markerId: number } }) {
   const pin = renderedPins.value.find(({ id }) => id === markerId)
@@ -364,7 +367,7 @@ onBeforeUnmount(() => {
   freezePins()
   stopRegionRead()
 })
-watch(() => props.camera, animateCamera, { flush: 'post' })
+watch(() => props.camera, (camera) => animateCamera(camera), { flush: 'post' })
 watch([() => props.pins, () => props.size], () => schedulePins(), { flush: 'post' })
 </script>
 
