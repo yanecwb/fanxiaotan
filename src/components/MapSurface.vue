@@ -10,7 +10,7 @@ type ShopPin = Pin & { card: ShopMapCard }
 
 const props = defineProps<{ pins: Pin[]; camera: Camera; size: { width: number; height: number }; minZoom: number; showNational: boolean; showLocation: boolean;
   outline?: { latitude: number; longitude: number }[][]; userPosition?: GeoPoint | null; loading?: boolean }>()
-const emit = defineEmits<{ pick: [id: number, opensDetails: boolean]; regionStart: []; region: [zoom: number, bounds: Bounds]; national: []; locate: [] }>()
+const emit = defineEmits<{ cityPick: [id: number]; shopPinPick: [id: number]; shopCardPick: [id: number]; regionStart: []; region: [zoom: number, bounds: Bounds]; national: []; locate: [] }>()
 const instance = getCurrentInstance()?.proxy as { $scope?: WechatMiniprogram.Component.TrivialInstance } | undefined
 const cardZoom = shallowRef(props.camera.zoom)
 const maxZoom = 20
@@ -41,9 +41,9 @@ let pinTimer: ReturnType<typeof setTimeout> | undefined
 let viewRevision = 0
 let viewTimer: ReturnType<typeof setTimeout> | undefined
 
-function pinIcon(pin: Pin) { return pin.selected ? '/static/pin-selected.png' : '/static/pin.png' }
-
-function hasShopCard(pin: Pin): pin is ShopPin { return pin.card !== undefined }
+function canShowShopCard(pin: Pin): pin is ShopPin {
+  return pin.card !== undefined && (showShopCards.value || Boolean(pin.selected && props.outline?.length))
+}
 
 function coverKey({ photo, photoFileId }: ShopMapCard) { return photoFileId || photo || '' }
 
@@ -83,7 +83,7 @@ function pinLabel(pin: Pin) {
     content: pin.title, color: '#ffffff', fontSize: 10, padding: 4, borderRadius: 6,
     bgColor: '#73151D', anchorX: -20, anchorY: -27,
   }
-  if (!showShopCards.value || !pin.card || !pin.selected) return
+  if (!pin.selected || !canShowShopCard(pin)) return
   const { name, address, shopCount } = pin.card
   return {
     content: [shortLine(name), shortLine(address), shopCardAction(shopCount)].filter(Boolean).join('\n'),
@@ -93,10 +93,10 @@ function pinLabel(pin: Pin) {
 }
 
 const markers = computed(() => renderedPins.value.map((pin) => {
-  const placement = showShopCards.value ? cardPlacements.value[pin.id] : undefined
+  const placement = canShowShopCard(pin) ? cardPlacements.value[pin.id] : undefined
   return {
     id: pin.id, latitude: pin.lat, longitude: pin.lng,
-    iconPath: pinIcon(pin), width: pin.city ? 16 : pinWidth, height: pin.city ? 16 : pinHeight,
+    iconPath: pin.selected ? '/static/pin-selected.png' : '/static/pin.png', width: pin.city ? 16 : pinWidth, height: pin.city ? 16 : pinHeight,
     anchor: { x: 0.5, y: 1 },
     zIndex: pin.selected ? 1000 : 1,
     customCallout: placement ? {
@@ -107,8 +107,8 @@ const markers = computed(() => renderedPins.value.map((pin) => {
   }
 }))
 
-const shopCards = computed(() => renderedPins.value.filter(hasShopCard).flatMap(({ id, lat, lng, card }) => {
-  if (!showShopCards.value || !cardPlacements.value[id]) return []
+const shopCards = computed(() => renderedPins.value.filter(canShowShopCard).flatMap(({ id, lat, lng, card }) => {
+  if (!cardPlacements.value[id]) return []
   const { userPosition } = props
   const distance = userPosition === undefined ? '' : formatDistance(userPosition ? distanceInMeters(userPosition, { lat, lng }) : 0)
   return [{ id, card, photo: coverSource(card), distance }]
@@ -123,7 +123,7 @@ function freezePins() {
 
 function updateCardZoom(zoom: number) {
   cardZoom.value = zoom
-  if (!showShopCards.value && Object.keys(cardPlacements.value).length) cardPlacements.value = {}
+  if (!showShopCards.value && !props.outline?.length && Object.keys(cardPlacements.value).length) cardPlacements.value = {}
 }
 
 function schedulePins() {
@@ -134,7 +134,7 @@ function schedulePins() {
 function layoutCards() {
   const nextPins = props.pins
   const view = viewport
-  if (!view || !showShopCards.value || !nextPins.some(hasShopCard)) {
+  if (!view || !nextPins.some(canShowShopCard)) {
     renderedPins.value = nextPins
     if (Object.keys(cardPlacements.value).length) cardPlacements.value = {}
     return
@@ -155,7 +155,7 @@ function layoutCards() {
     const { x, y } = point
     if (x < -pinWidth || x > width + pinWidth || y < 0 || y > height + pinHeight) continue
     exclusions.push({ left: x - pinWidth / 2, top: y - pinHeight, right: x + pinWidth / 2, bottom: y })
-    if (hasShopCard(pin)) {
+    if (canShowShopCard(pin)) {
       candidates.set(pin.id, pin)
       points.push({ id: pin.id, selected: pin.selected, x, y })
     }
@@ -339,10 +339,19 @@ function region(event: { type: string; causedBy?: string; detail?: {
   else if (!cameraMove) scheduleRegion()
 }
 
-function pick(event: { detail: { markerId: number } }) {
-  const { markerId: id } = event.detail
-  const pin = renderedPins.value.find((item) => item.id === id)
-  if (pin) emit('pick', id, Boolean(cardPlacements.value[id] || pin.selected))
+function pickMarker({ detail: { markerId } }: { detail: { markerId: number } }) {
+  const pin = renderedPins.value.find(({ id }) => id === markerId)
+  if (pin?.city) emit('cityPick', markerId)
+  else if (pin?.card && !pin.selected && (!showShopCards.value || !cardPlacements.value[markerId])) emit('shopPinPick', markerId)
+}
+function pickLabel({ detail: { markerId } }: { detail: { markerId: number } }) {
+  const pin = renderedPins.value.find(({ id }) => id === markerId)
+  if (pin?.city) emit('cityPick', markerId)
+  else if (pin?.selected && canShowShopCard(pin) && !cardPlacements.value[markerId]) emit('shopCardPick', markerId)
+}
+function pickShopCard({ detail: { markerId } }: { detail: { markerId: number } }) {
+  const pin = renderedPins.value.find(({ id }) => id === markerId)
+  if (pin && canShowShopCard(pin) && cardPlacements.value[markerId]) emit('shopCardPick', markerId)
 }
 onMounted(() => {
   map = wx.createMapContext('native-explore-map', instance?.$scope)
@@ -364,7 +373,7 @@ watch([() => props.pins, () => props.size], () => schedulePins(), { flush: 'post
     <map id="native-explore-map" class="map-surface" :latitude="displayedCamera.lat" :longitude="displayedCamera.lng" :scale="displayedCamera.zoom"
       :min-scale="minZoom" :show-location="showLocation"
       :markers="markers" :polygons="cityPolygons" :enable-poi="true" :enable-rotate="false" :enable-overlooking="false"
-      @markertap="pick" @labeltap="pick" @callouttap="pick" @regionchange="region">
+      @markertap="pickMarker" @labeltap="pickLabel" @callouttap="pickShopCard" @regionchange="region">
       <cover-view slot="callout">
         <cover-view v-for="item in shopCards" :key="item.id" :marker-id="item.id">
           <cover-view class="shop-callout" :style="shopCardStyle">
@@ -420,7 +429,7 @@ watch([() => props.pins, () => props.size], () => schedulePins(), { flush: 'post
 .shop-callout-footer { display: flex; align-items: center; margin-top: 1px; }
 .shop-callout-distance { color: #72565A; font-size: 10px; line-height: 17px; white-space: nowrap; }
 .shop-callout-action { flex: none; margin-left: auto; padding: 0 5px; border-radius: 5px; background: #F5E8E9; color: #73151D; font-size: 11px; line-height: 17px; font-weight: bold; }
-.map-loading { position: absolute; z-index: 1; top: 50%; left: 50%; transform: translate(-50%, -50%); padding: 0 8rpx; border: 1px solid #e0c8cb; border-radius: 24rpx; background: var(--surface); color: var(--brand); pointer-events: none; }
+.map-loading { position: absolute; z-index: 1; top: 50%; left: 50%; transform: translate(-50%, -200%); padding: 0 8rpx; border: 1px solid #e0c8cb; border-radius: 24rpx; background: var(--surface); color: var(--brand); pointer-events: none; }
 .map-loading-content { display: flex; align-items: center; gap: 8rpx; min-height: 40rpx; }
 .map-loading-text { display: block; font-size: 22rpx; line-height: 30rpx; white-space: nowrap; }
 .map-loading-icon { display: block; flex: none; width: 30rpx; height: 30rpx; will-change: transform; }

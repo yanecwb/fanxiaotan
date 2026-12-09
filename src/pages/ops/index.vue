@@ -20,7 +20,7 @@ import { completeOpsVideoCards, loadOpsVideoBloggers, type OpsVideoListFields } 
 
 interface Row extends OpsVideoListFields {
   id: string; name?: string; title?: string; city?: string; status: string; verifyStatus?: VerifyStatus
-  body?: string; kind?: string; type?: FeedbackType; note?: string; price?: number
+  body?: string; kind?: string; type?: FeedbackType; note?: string; price?: number; shopName?: string
   outcome?: ShopRequestOutcome
   thumbnail?: string; thumbnailFileId?: string; photoFileId?: string
   category?: string; avgPrice?: number
@@ -101,11 +101,15 @@ async function loadBloggerOptions() {
   } catch { /* Keep the previous choices so the list stays usable. */ }
 }
 
+function listRevision(source: Section) {
+  return sectionRevision(source) + (source === 'offers' ? sectionRevision('shops') : 0)
+}
+
 async function load(append = false, force = false) {
   const source = section.value
   const { status, verifyStatus, bloggerId, submitted } = selection.value
   const key = listKey.value
-  const revision = sectionRevision(source)
+  const revision = listRevision(source)
   if (!lists.has(key)) lists.set(key, emptyList())
   const state = lists.get(key)!
   if (append && (state.loading || state.cursor === null || state.revision !== revision)) return
@@ -182,7 +186,7 @@ function description(row: Row) {
     const type = row.type ?? 'other'
     return type === 'other' && !row.note?.trim() ? '其他 · 无说明' : feedbackLabels[type]
   }
-  if (section.value === 'offers') return '¥' + row.price
+  if (section.value === 'offers') return [row.shopName, row.price != null ? '¥' + row.price : ''].filter(Boolean).join(' · ')
   return row.body || ''
 }
 function statusLabel(row: Row) {
@@ -215,7 +219,7 @@ function refresh() {
 
 onShow(() => {
   if (section.value === 'videos') void loadBloggerOptions()
-  if (list.value.revision >= 0 && list.value.revision !== sectionRevision(section.value)) {
+  if (list.value.revision >= 0 && list.value.revision !== listRevision(section.value)) {
     wx.startPullDownRefresh({ fail: () => { void refresh() } })
     return
   }

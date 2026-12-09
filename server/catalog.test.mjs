@@ -869,6 +869,7 @@ test('套餐图片必填，支持上传与外链，列表返回套餐缩略图',
   assert.equal(record.shop.name, shopFields.name)
   assert.equal(record.photo, 'https://images.example/offer-cover')
   const list = await operations.adminList({ section: 'offers', status: 'active' }, context)
+  assert.equal(list.rows[0].shopName, shopFields.name)
   assert.equal(list.rows[0].thumbnail, record.photo)
   assert.equal(list.rows[0].thumbnailFileId, 'cloud://offer-cover')
   assert.equal((await readOffer()).photoFileId, 'cloud://offer-cover')

@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { onLoad, onShareAppMessage, onShow } from '@dcloudio/uni-app'
+import { computed, nextTick, ref, watch } from 'vue'
+import { onLoad, onPageScroll, onResize, onShareAppMessage, onShow } from '@dcloudio/uni-app'
 import type { Comment, MiniProgramTarget, Offer, PageResult, ShopDetail } from '../../../shared/domain'
 import { chinaDate, chinaDateTime, verificationLabels } from '../../../shared/domain'
 import { distanceInMeters, formatDistance } from '../../../shared/geo-distance'
@@ -22,11 +22,18 @@ const distance = computed(() => userPosition.value && shop.value
   ? formatDistance(distanceInMeters(userPosition.value, shop.value)) : '')
 const { windowWidth, statusBarHeight } = wx.getWindowInfo()
 const capsule = wx.getMenuButtonBoundingClientRect()
+const toolbarTop = capsule.top || (statusBarHeight ?? 20) + 4
+const toolbarRowHeight = capsule.height || 32
+const toolbarSpace = toolbarTop + toolbarRowHeight
 const toolbarStyle = {
-  paddingTop: (capsule.top || (statusBarHeight ?? 20) + 4) + 'px',
+  paddingTop: toolbarTop + 'px',
   paddingRight: (capsule.left > 0 ? windowWidth - capsule.left + 8 : 110) + 'px',
 }
-const toolbarHeight = (capsule.height || 32) + 'px'
+const toolbarOpacity = ref(0)
+const toolbarFadeDistance = 0
+let toolbarFadeEnd = 0
+let pageScrollTop = 0
+let darkStatusText = false
 const favorite = ref<boolean>()
 const favoriteSaving = ref(false)
 const pageError = ref('')
@@ -164,6 +171,42 @@ function openPlatformShop() {
 function feedback() {
   if (shop.value) wx.navigateTo({ url: '/pages/submit/index?kind=feedback&id=' + encodeURIComponent(shopId) + '&name=' + encodeURIComponent(shop.value.name) })
 }
+function updateToolbarOpacity() {
+  console.log('toolbarFadeEnd',toolbarFadeEnd)
+  if (!toolbarFadeEnd) return
+  const fadeStart = Math.max(0, toolbarFadeEnd - toolbarFadeDistance)
+  console.log('fadeStart',toolbarFadeEnd,fadeStart)
+  const progress = (pageScrollTop - fadeStart) / (toolbarFadeEnd - fadeStart)
+  const opacity = Math.min(1, Math.max(0, Math.round(progress * 24) / 24))
+  if (toolbarOpacity.value === opacity) return
+  toolbarOpacity.value = opacity
+  const darkText = opacity >= 0.625
+  if (darkText === darkStatusText) return
+  darkStatusText = darkText
+  wx.setNavigationBarColor({
+    frontColor: darkText ? '#000000' : '#ffffff',
+    backgroundColor: darkText ? '#ffffff' : '#48272A',
+  })
+}
+function measureToolbarFade() {
+  if (!shop.value) return
+  const query = wx.createSelectorQuery()
+  query.select('#shop-summary').boundingClientRect()
+  query.selectViewport().scrollOffset()
+  query.exec(([summary, viewport]) => {
+    if (!summary || !viewport) return
+    toolbarFadeEnd = Math.max(1, summary.top + viewport.scrollTop - toolbarSpace)
+    updateToolbarOpacity()
+  })
+}
+watch([() => shop.value?.images.length, pageError], () => {
+  void nextTick(measureToolbarFade)
+})
+onResize(measureToolbarFade)
+onPageScroll(({ scrollTop }) => {
+  pageScrollTop = scrollTop
+  updateToolbarOpacity()
+})
 onLoad((options) => {
   shopId = options?.id || ''
   if (shopId) void load()
@@ -185,26 +228,29 @@ onShow(() => {
 <template>
   <view class="shop-page">
     <RefreshStatus :active="!!shop && (detailLoading || commentsLoading)" />
-    <view class="shop-hero" :class="{ 'hero-loading': showSkeleton }">
-      <image v-if="cover" class="hero-cover" :src="cover" mode="aspectFill" aria-hidden="true" />
-      <view class="shop-toolbar" :style="toolbarStyle">
-        <view class="toolbar-row" :style="{ height: toolbarHeight }">
-          <button class="tool-button back-button" aria-label="返回" @click="goBack">
-            <image style="width: 36rpx; height: 36rpx;" src="/static/back.png"  mode="aspectFit" />
+    <view class="shop-toolbar" :style="toolbarStyle">
+      <view class="toolbar-background" :style="{ opacity: toolbarOpacity }" aria-hidden="true" />
+      <view class="toolbar-row" :style="{ height: toolbarRowHeight + 'px' }">
+        <button class="tool-button back-button" aria-label="返回" @click="goBack">
+          <image style="width: 36rpx; height: 36rpx;" src="/static/back.png" mode="aspectFit" />
+        </button>
+        <view v-if="shop" class="toolbar-actions">
+          <button class="tool-button" :class="{ 'tool-busy': favoriteSaving }" :aria-busy="favoriteSaving"
+            :aria-label="favorite ? '取消收藏' : '收藏'" @click="toggleFavorite">
+            <view v-if="favoriteSaving" class="favorite-spinner spin-around" aria-hidden="true" />
+            <image v-else :src="favorite ? '/static/collect_active.png' : '/static/collect.png'" mode="aspectFit" />
           </button>
-          <view v-if="shop" class="toolbar-actions">
-            <button class="tool-button" :aria-label="favorite ? '取消收藏' : '收藏'" @click="toggleFavorite">
-              <image :src="favorite ? '/static/collect_active.png' : '/static/collect.png'"  mode="aspectFit" />
-            </button>
-            <button class="tool-button" aria-label="转发" open-type="share">
-              <image style="width: 36rpx; height: 36rpx;"  src="/static/share.png"  mode="aspectFit" />
-            </button>
-            <button class="tool-button" aria-label="纠错反馈" @click="feedback">
-              <image style="width: 36rpx; height: 36rpx;"  src="/static/feedback.png"  mode="aspectFit" />
-            </button>
-          </view>
+          <button class="tool-button" aria-label="转发" open-type="share">
+            <image style="width: 36rpx; height: 36rpx;" src="/static/share.png" mode="aspectFit" />
+          </button>
+          <button class="tool-button" aria-label="纠错反馈" @click="feedback">
+            <image style="width: 36rpx; height: 36rpx;" src="/static/feedback.png" mode="aspectFit" />
+          </button>
         </view>
       </view>
+    </view>
+    <view class="shop-hero" :class="{ 'hero-loading': showSkeleton }" :style="{ paddingTop: toolbarSpace + 'px' }">
+      <image v-if="cover" class="hero-cover" :src="cover" mode="aspectFill" aria-hidden="true" />
       <view v-if="shop?.images.length" class="gallery">
         <scroll-view scroll-x enhanced :show-scrollbar="false" class="gallery-scroll" aria-label="店铺相册">
           <view class="gallery-track" :class="{ single: shop.images.length === 1 }">
@@ -262,7 +308,7 @@ onShow(() => {
         <up-alert type="error" :description="pageError" show-icon />
         <AppButton variant="secondary" size="small" @click="load">重新加载</AppButton>
       </view>
-      <view class="store-summary">
+      <view id="shop-summary" class="store-summary">
         <text class="shop-title">{{ shop.name }}</text>
         <view class="headline-details">
           <view class="shop-meta">
@@ -299,7 +345,9 @@ onShow(() => {
       <view class="detail-card">
         <view class="deals-heading">
           <view class="section-title">{{ !shop.offers.length && shop.platformShop ? '平台店铺' : '推荐团购' }}</view>
-          <AppButton v-if="shop.platformShop" size="small" variant="secondary" @click="openPlatformShop">查看平台店铺</AppButton>
+          <AppButton v-if="shop.platformShop" size="small" variant="secondary" @click="openPlatformShop">
+            <view class="platform-shop-button"><image src="/static/shop-application.png" mode="aspectFit" aria-hidden="true" /><text>门店</text></view>
+          </AppButton>
         </view>
         <EmptyState v-if="!shop.offers.length && !shop.platformShop" compact title="暂无团购信息" />
         <view v-for="offer in shop.offers" :key="offer.id" class="offer">
@@ -355,10 +403,13 @@ onShow(() => {
 .shop-hero { position: relative; overflow: hidden; min-height: 144rpx; padding-bottom: 50rpx;}
 .hero-cover { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; }
 .hero-cover { filter: blur(19px); transform: scale(1.16); }
-.shop-toolbar { position: relative; z-index: 1; padding-left: 24rpx; }
-.toolbar-row { display: flex; justify-content: space-between; align-items: center; }
+.shop-toolbar { position: fixed; z-index: 30; top: 0; right: 0; left: 0; padding-left: 24rpx; }
+.toolbar-background { position: absolute; inset: 0; background: #fff; pointer-events: none; transition: opacity 300ms ease-out; }
+.toolbar-row { position: relative; display: flex; justify-content: space-between; align-items: center; }
 .toolbar-actions { display: flex; gap: 12rpx; }
 .tool-button { display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; min-width: 0; padding: 2rpx; border: 1px solid rgba(255, 254, 250, .15); border-radius: 50%; background: rgba(44, 29, 27, .33); line-height: 1; }
+.tool-busy { pointer-events: none; }
+.favorite-spinner { box-sizing: border-box; width: 36rpx; height: 36rpx; border: 2px solid rgba(255, 255, 255, .38); border-top-color: #fff; border-radius: 50%; }
 .tool-button.button-hover, .album-button.button-hover { background: rgba(49, 28, 28, .82); }
 .gallery { position: relative; margin-top: 25rpx; }
 .gallery-scroll { width: 100%; white-space: nowrap; }
@@ -395,6 +446,8 @@ onShow(() => {
 .navigation-icon { display: block; width: 40rpx; height: 40rpx; }
 .detail-card { padding: 23rpx; margin-bottom: 16rpx; background: var(--surface); border: 1px solid #EDE4DB; border-radius: 23rpx; }
 .deals-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12rpx; }
+.platform-shop-button { display: flex; align-items: center; gap: 8rpx; }
+.platform-shop-button image { width: 28rpx; height: 28rpx; }
 .offer { display: flex; align-items: center; gap: 14rpx; padding: 14rpx; margin-top: 13rpx; border-radius: 13rpx; background: var(--paper); }
 .offer-thumb { position: relative; flex: none; width: 108rpx; height: 96rpx; overflow: hidden; border-radius: 10rpx; background: var(--brand-soft); }
 .offer-info { flex: 1; min-width: 0; }

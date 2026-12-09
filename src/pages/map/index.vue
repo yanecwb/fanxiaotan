@@ -24,6 +24,7 @@ import { userPosition } from '../../lib/user-location'
 import { retainSignedImageUrl } from '../../lib/image-source'
 
 const national = { lat: 34, lng: 110, zoom: 4 }
+const shopPinFocusZoom = 16
 const imageRefreshInterval = 10 * 60 * 1000
 const maxSelectedBloggers = 3
 const headerLayout = { brandHeight: 110, searchGap: 8, searchHeight: 86 }
@@ -310,7 +311,6 @@ function regionChanged(zoom: number, bounds: Bounds) {
   if (zoomingOut && zoom < shopDetailZoom) {
     cancelCityRequest()
     cityFocus.value = undefined
-    selectedPinId.value = undefined
   }
   if (selectedPinId.value !== undefined) {
     const shop = locationGroups.value.get(selectedPinId.value)?.[0]
@@ -372,17 +372,22 @@ function returnToNational() {
   move(national)
 }
 
-function pick(id: number, opensDetails: boolean) {
-  if (cityLayer.value) {
-    const city = cityMarkers.value.get(id)
-    if (city) void openCity(city)
-  } else {
-    const group = locationGroups.value.get(id)
-    if (!group?.length) return
-    if (opensDetails) { openShopsAtPin(group); return }
-    const { lat, lng } = group[0]
-    move({ lat, lng, zoom: Math.max(scale.value, 16) }, id)
-  }
+function pickCityMarker(id: number) {
+  if (!cityLayer.value) return
+  const city = cityMarkers.value.get(id)
+  if (city) void openCity(city)
+}
+function focusStorePin(id: number) {
+  if (cityLayer.value || selectedPinId.value === id) return
+  const shop = locationGroups.value.get(id)?.[0]
+  if (!shop) return
+  const targetZoom = cityFocus.value?.outline?.rings.length ? Math.min(scale.value + 2, shopPinFocusZoom) : shopPinFocusZoom
+  move({ lat: shop.lat, lng: shop.lng, zoom: Math.max(scale.value, targetZoom) }, id)
+}
+function pickStoreCard(id: number) {
+  if (cityLayer.value) return
+  const group = locationGroups.value.get(id)
+  if (group?.length) openShopsAtPin(group)
 }
 function openShop(shop: Shop) { wx.navigateTo({ url: '/pages/shop/index?id=' + encodeURIComponent(shop.id) }) }
 function openShopsAtPin(shops: ShopPoint[], start = 0) {
@@ -644,7 +649,9 @@ onUnload(() => {
     <view v-show="activeTab === 0" class="map-frame">
       <MapSurface :camera="camera" :pins="pins" :size="mapSize" :min-zoom="national.zoom" :show-national="!cityLayer" :show-location="!!userPosition"
         :outline="cityFocus?.outline?.rings" :user-position="userPosition" :loading="showMapLoading && !error"
-        @pick="pick" @region-start="regionStarted" @region="regionChanged" @national="returnToNational" @locate="locateFromMap" />
+        @city-pick="pickCityMarker" @shop-pin-pick="focusStorePin" @shop-card-pick="pickStoreCard"
+        @region-start="regionStarted" @region="regionChanged"
+        @national="returnToNational" @locate="locateFromMap" />
       <cover-view v-if="error" class="map-error" @click="refreshMap()">{{ error }} · 重试</cover-view>
     </view>
     <view class="creators-recommend">

@@ -553,6 +553,7 @@ async function adminList(input, { repo, media }) {
 
   const covers = section === 'shops' ? byId(await related(repo, 'images', '_id', items.map(({ coverImageId }) => coverImageId))) : null
   const bloggers = section === 'videos' ? byId(await related(repo, 'bloggers', '_id', items.map(({ bloggerId }) => bloggerId))) : null
+  const shops = section === 'offers' ? byId(await related(repo, 'shops', '_id', items.map(({ shopId }) => shopId))) : null
   const fileIds = items.map((row) => {
     if (section === 'bloggers') return row.avatarFileId
     if (section === 'videos') return row.coverFileId
@@ -565,6 +566,7 @@ async function adminList(input, { repo, media }) {
     rows: items.map((row, index) => {
       const fileId = fileIds[index]
       const thumbnail = fileId ? { thumbnail: urls[fileId] || '', thumbnailFileId: isExternalImage(fileId) ? undefined : fileId } : {}
+      if (shops) return { ...row, ...thumbnail, shopName: shops.get(row.shopId)?.name || '' }
       if (!bloggers) return { ...row, ...thumbnail }
       const author = bloggers.get(row.bloggerId)
       const blogger = author ? {
