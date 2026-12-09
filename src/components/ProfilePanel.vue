@@ -159,7 +159,7 @@ watch(() => props.active, (active) => { if (active && !error.value) void load() 
           <button class="check-in-button" @click="checkIn">
             <view style="display: flex; align-items: center;">
               <text>签到</text>
-              <image src="/static/gift.png" mode="aspectFit" style="width: 32rpx; height: 32rpx; margin-left: 10rpx;" />
+              <image class="check-in-gift" src="/static/gift.png" mode="aspectFit" />
             </view>
           </button>
         </view>
@@ -199,8 +199,8 @@ watch(() => props.active, (active) => { if (active && !error.value) void load() 
 
 <style scoped>
 .profile-screen { display: flex; flex-direction: column; box-sizing: border-box; height: 100vh; padding-bottom: calc(var(--explore-tabbar-height) + 12px); background: var(--paper); }
-.profile-banner { flex: none; height: 220rpx; background: #591219 url('https://pub-fa234d73b115449b81ada5c631af54af.r2.dev/Shops_Img/regrgergt.png') center / cover no-repeat; }
-.profile-body { position: relative; margin-top: -32rpx; padding: 0 24rpx 34rpx; border-radius: 40rpx 40rpx 0 0; background: var(--paper); }
+.profile-banner { flex: none; height: var(--explore-header-height); background: #591219 url('https://pub-fa234d73b115449b81ada5c631af54af.r2.dev/Shops_Img/regrgergt.png') bottom / cover no-repeat; }
+.profile-body { position: relative; padding: 0 24rpx 34rpx; background: var(--paper); }
 .profile-identity { padding: 0 9rpx 0; }
 .identity-row { display: flex; align-items: center; gap: 22rpx; }
 .avatar-frame { flex: none; margin-top: -82rpx; padding: 5rpx; border-radius: 50%; background: var(--surface); box-shadow: 0 6rpx 18rpx rgba(70, 18, 24, .13); }
@@ -227,7 +227,7 @@ watch(() => props.active, (active) => { if (active && !error.value) void load() 
 .avatar-placeholder { width: 168rpx; height: 168rpx; border-radius: 50%; }
 .name-placeholder { width: 170rpx; height: 30rpx; border-radius: 15rpx; }
 .visits-card { margin-top: 22rpx; padding: 24rpx; border: 1px solid #EDE4DB; border-radius: 30rpx; background: var(--surface); }
-.profile-shortcuts { display: grid; grid-template-columns: repeat(4, 1fr); padding: 27rpx 0; }
+.profile-shortcuts { display: grid; grid-template-columns: repeat(4, 1fr); padding-top: 27rpx; }
 .profile-shortcut { display: flex; flex-direction: column; align-items: center; gap: 10rpx; padding: 2rpx 0; color: #665450; font-size: 25rpx; }
 .shortcut-icon { display: grid; place-items: center; border-radius: 50%; }
 .shortcut-icon .shortcut-img { display: block; width: 100rpx; height: 100rpx; border-radius: 50%; box-shadow: 0 8rpx 18rpx rgba(67, 27, 32, .3); }
@@ -237,7 +237,14 @@ watch(() => props.active, (active) => { if (active && !error.value) void load() 
 .profile-section-header { display: flex; align-items: center; justify-content: space-between; }
 .profile-section-title { display: block; color: var(--ink); font-size: 32rpx; line-height: 1.25; font-weight: 760; }
 .check-in-button { min-height: 46rpx; padding: 0 24rpx; border-radius: 50rpx; background: var(--brand); color: #fffefa; font-size: 22rpx; }
-.visits-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4rpx; margin: 27rpx 0 24rpx; }
+.check-in-gift { width: 32rpx; height: 32rpx; margin-left: 10rpx; animation: check-in-gift-shake 2.5s ease-in-out infinite; }
+@keyframes check-in-gift-shake {
+  0%, 20%, 100% { transform: none; }
+  4%, 12% { transform: translateX(-3rpx) rotate(-12deg); }
+  8%, 16% { transform: translateX(3rpx) rotate(12deg); }
+}
+@media (prefers-reduced-motion: reduce) { .check-in-gift { animation: none; } }
+.visits-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4rpx; padding-top: 27rpx; }
 .visit-stat .count-label { font-size: 22rpx; }
 .privacy-row { display: flex; align-items: center; align-self: center; margin-top: auto; color: var(--brand); font-size: 25rpx; }
 .privacy-row text { flex: 1; }

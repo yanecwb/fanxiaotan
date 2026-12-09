@@ -39,6 +39,8 @@ type FilterKey = 'status' | 'verifyStatus' | 'bloggerId'
 type FilterOption = { label: string; value: string }
 type FilterControl = { key: FilterKey; label: string; options: FilterOption[] }
 type ListSelection = Record<FilterKey, string> & { query: string; submitted: string }
+// 筛选触发区高 36px，搜索输入的上下边框各占 1px。
+const searchInputHeight = '34px'
 const section = ref<Section>('shops')
 const selections = reactive(Object.fromEntries(sections.map(({ key }) => [key, {
   status: key === 'tasks' || key === 'comments' ? 'pending' : '', verifyStatus: '', bloggerId: '', query: '', submitted: '',
@@ -244,7 +246,10 @@ onPullDownRefresh(refresh)
         :active-style="activeTab" :inactive-style="inactiveTab" line-color="#73151D" :item-style="{ height: '70rpx' }"
         @change="changeFilter('status', $event.key)" />
       <view class="search-and-filters" :class="{ 'one-filter': filterControls.length === 1 }">
-        <view class="ops-search"><AppSearch v-model="selection.query" placeholder="在当前列表搜索" action-text="搜索" @submit="submitSearch" /></view>
+        <view class="ops-search">
+          <AppSearch v-model="selection.query" placeholder="在当前列表搜索" action-text="搜索"
+            :input-height="searchInputHeight" @submit="submitSearch" />
+        </view>
         <view v-if="filterControls.length" class="filter-row" aria-label="筛选记录">
           <up-select v-for="filter in filterControls" :key="section + filter.key" :current="selection[filter.key]" :label="filter.label"
             :options="filter.options" key-name="value" label-name="label" options-width="100%" show-options-label border

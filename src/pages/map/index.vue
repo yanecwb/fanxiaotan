@@ -131,10 +131,6 @@ function selectTab(index: 0 | 1) {
   if (index === activeTab.value) return
   if (index === 1) profileOpened.value = true
   activeTab.value = index
-  wx.setNavigationBarColor({
-    frontColor: index === 1 ? '#ffffff' : '#000000',
-    backgroundColor: index === 1 ? '#73151D' : '#faf8f2',
-  })
 }
 
 watch(() => Boolean(pendingMap.value || cityOutlineLoading.value), (loading, _previous, onCleanup) => {
