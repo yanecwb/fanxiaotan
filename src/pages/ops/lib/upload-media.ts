@@ -20,10 +20,7 @@ async function transfer(image: PreparedImage, kind: UploadKind, sourceBv?: strin
   uploads.set(key, progress)
   if (progress.receipt) return progress.receipt
   if (!progress.ticket) {
-    const info = await wx.getImageInfo({ src: image.path })
-    const extension = info.type.toLowerCase().replace('jpeg', 'jpg')
-    if (!['jpg', 'png', 'webp'].includes(extension)) throw new Error('请选择 JPG、PNG 或 WebP 图片')
-    progress.ticket = await api<UploadTicket>('adminPrepareUpload', { kind, extension, ...(sourceBv ? { sourceBv } : {}) })
+    progress.ticket = await api<UploadTicket>('adminPrepareUpload', { kind, extension: image.format, ...(sourceBv ? { sourceBv } : {}) })
   }
   const { ticket } = progress
   if (!progress.uploaded) {

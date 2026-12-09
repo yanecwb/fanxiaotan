@@ -583,12 +583,17 @@ onLoad((query) => {
     },
     fail: () => { if (pageActive && !locationRequest) locate() },
   })
-  wx.loadFontFace({
-    family: 'shanhaixia-riyanhuow',
-    source: 'url("https://cloud1-d5ghf8a8if918ca0b.storage.tcloudbase.com/ShanHaiXiaRiYanHuoW-2.ttf?sign=13346f54390deb28c492824c2912eec2&t=1796811019")',
-    success: () => { fontLoaded.value = true },
+  wx.cloud.getTempFileURL({
+    fileList: ['cloud://cloud1-d5ghf8a8if918ca0b.636c-cloud1-d5ghf8a8if918ca0b-1539100770/ShanHaiXiaRiYanHuoW-2.ttf'],
+      success: res => {
+        console.log(res.fileList)
+        wx.loadFontFace({
+          family: 'shanhaixia-riyanhuow',
+          source: `${res.fileList[0].tempFileURL}`,
+          success: () => { fontLoaded.value = true },
+        })
+      }
   })
-  
 })
 onShow(() => {
   syncWindowLayout()
