@@ -54,13 +54,13 @@ async function shopGraph(repo, shops, bloggerIds = []) {
 
 function cityKey(city) { return (city || '').replace(/市$/, '') }
 
-async function getCityOverview(repo, bloggerIds = []) {
+async function getCityOverview(repo, bloggerIds = [], includeShop) {
   const cities = new Map()
   let total = 0
   // Stream shop summaries by page. Only relation and video rows for the current batch are read.
   for (let offset = 0; ; offset += 60) {
     const rows = await repo.list('shops', { match: available }, { offset, limit: 60, sort: stable })
-    const { shops } = await shopGraph(repo, rows, bloggerIds)
+    const { shops } = await shopGraph(repo, includeShop ? rows.filter(includeShop) : rows, bloggerIds)
     for (const shop of shops) {
       const key = shop.cityCode || cityKey(shop.city)
       const entry = cities.get(key) || { name: shop.city, cityCode: shop.cityCode, count: 0, lat: 0, lng: 0,

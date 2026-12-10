@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { verificationChecks } from '../../../../shared/domain'
+import { verificationChecks, type ShopCategory } from '../../../../shared/domain'
 import { errorMessage } from '../../../lib/api'
 import { prepareShopPhoto, type ShopPhotoDraft } from '../lib/upload-media'
 import { catalogFields, type ShopDealsDraft } from '../lib/operations-editor'
 import AppButton from '../../../components/AppButton.vue'
+import ShopCategorySheet from '../../../components/ShopCategorySheet.vue'
 import OpsField from './OpsField.vue'
 import OpsShopDeals from './OpsShopDeals.vue'
 import PhotoPicker from './PhotoPicker.vue'
@@ -27,7 +28,7 @@ const emit = defineEmits<{
   error: [message: string]
 }>()
 const labelStyle = { fontWeight: '650', color: '#202b24' }
-const shopFields = catalogFields('shops')
+const shopFields = catalogFields('shops').filter(({ name }) => name !== 'category')
 const fields = computed(() => props.embedded ? shopFields.map((field) => field.name === 'status'
   ? { ...field, options: [{ label: '随探店保存', value: 'follow' }, ...(field.options || [])] } : field) : shopFields)
 const selectedChecks = computed(() => verificationChecks.flatMap((_, index) => props.checks[index] ? [String(index)] : []))
@@ -36,6 +37,14 @@ const photoUploading = ref(false)
 const offerUploading = ref(false)
 const uploading = computed(() => photoUploading.value || offerUploading.value)
 const busy = computed(() => props.disabled || uploading.value)
+const categoryPickerOpen = ref(false)
+
+function pickCategory(category: ShopCategory | null) {
+  categoryPickerOpen.value = false
+  if (!category || busy.value) return
+  emit('field', 'categoryId', category.id)
+  emit('field', 'category', category.name)
+}
 
 function setChecks(values: string[]) {
   emit('update:checks', verificationChecks.map((_, index) => values.includes(String(index))))
@@ -86,11 +95,18 @@ function setOfferUploading(value: boolean) {
 <template>
   <view class="shop-form" :class="{ embedded, 'shop-form-busy': busy }">
     <view class="shop-form-section">
+      <text class="field-label">品类</text>
+      <button class="category-trigger" :disabled="busy" @tap="categoryPickerOpen = true">
+        <text>{{ form.category || '选择品类' }}</text>
+        <up-icon name="arrow-down" size="13" color="#73151D" />
+      </button>
       <up-form :model="form" label-position="top" label-width="100%" :label-style="labelStyle">
         <OpsField v-for="field in fields" :key="field.name" :field="field" :model-value="form[field.name]"
           @update:model-value="emit('field', field.name, $event)" />
       </up-form>
     </view>
+    <ShopCategorySheet v-if="categoryPickerOpen" allow-create :selected-id="String(form.categoryId || '')"
+      @select="pickCategory" @close="categoryPickerOpen = false" />
 
     <view class="shop-form-section">
       <text class="section-title">店铺图片</text>
@@ -149,6 +165,7 @@ function setOfferUploading(value: boolean) {
 .shop-form.embedded .shop-form-section { margin-bottom: 12rpx; padding: 18rpx; border-radius: 14rpx; }
 .shop-form.embedded .shop-form-section:last-child { margin-bottom: 0; }
 .shop-form-busy { pointer-events: none; }
+.category-trigger { display: flex; align-items: center; justify-content: space-between; gap: 12rpx; width: 100%; min-height: 70rpx; padding: 0 17rpx; border: 1px solid var(--line); border-radius: 8rpx; background: var(--surface); color: var(--ink); text-align: left; font-size: 26rpx; }
 .shop-form-hint { display: block; margin: 8rpx 0 16rpx; color: var(--muted); font-size: 25rpx; }
 .shop-photo-info { display: flex; align-items: center; justify-content: space-between; gap: 10rpx; }
 .shop-form-photo, .shop-photo-actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10rpx;  }

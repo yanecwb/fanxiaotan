@@ -18,6 +18,10 @@ import { retainSignedImageUrl } from '../../lib/image-source'
 
 const shop = ref<ShopDetail>()
 const cover = computed(() => shop.value?.photo || shop.value?.images[0] || '')
+const shopCategories = computed(() => {
+  const categories = shop.value?.categoryPath
+  return categories?.length ? categories : shop.value?.category ? [shop.value.category] : []
+})
 const hasVisitRatings = computed(() => shop.value?.videos.some(({ visitRatings }) => visitRatings?.blogger || visitRatings?.audience))
 const distance = computed(() => userPosition.value && shop.value
   ? formatDistance(distanceInMeters(userPosition.value, shop.value)) : '')
@@ -323,7 +327,8 @@ onShow(() => {
               <text>{{ shop.rating.toFixed(1) }}</text><text class="rating-unit">分</text>
             </view>
             <text v-else class="unrated">暂无评分</text>
-            <text v-if="shop.category" class="meta-tag">{{ shop.category }}</text>
+            <text v-for="(category, index) in shopCategories" :key="index" class="meta-tag"
+              :class="{ 'meta-category-child': index > 0 }">{{ category }}</text>
             <text class="meta-tag" :class="{ suspect: shop.verifyStatus === 'suspect' }">{{ verificationLabels[shop.verifyStatus] }}</text>
           </view>
           <text v-if="shop.avgPrice != null" class="average-price">¥{{ shop.avgPrice }}<text class="price-unit">/人</text></text>
@@ -447,6 +452,7 @@ onShow(() => {
 .rating-unit, .price-unit { font-size: 22rpx; font-weight: 550; }
 .unrated, .meta-tag { color: #725E59; font-size: 22rpx; }
 .meta-tag { padding: 4rpx 9rpx; border-radius: 6rpx; background: #F1EEE8; }
+.meta-tag.meta-category-child { color: var(--brand); background: var(--brand-soft); }
 .meta-tag.suspect { color: #9F432E; background: #F9EAE3; }
 .average-price { flex: none; color: var(--ink); font-size: 28rpx; font-weight: 680; }
 .average-price .price-unit { margin-left: 2rpx; color: var(--muted); }

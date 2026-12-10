@@ -25,6 +25,7 @@ export interface Shop {
   city: string
   cityCode?: string
   category?: string
+  categoryId?: string
   address: string
   lat: number
   lng: number
@@ -32,6 +33,13 @@ export interface Shop {
   rating?: number
   verifyStatus: VerifyStatus
   photo?: string
+}
+
+export interface ShopCategory {
+  id: string
+  name: string
+  parentId?: string
+  aliases: string[]
 }
 
 export interface ManagedShop extends Shop {
@@ -110,6 +118,7 @@ export interface ManagedOffer extends Offer {
 }
 
 export interface ShopDetail extends Shop {
+  categoryPath?: string[]
   comments?: PageResult<Comment>
   favorite?: boolean
   phone?: string
@@ -125,7 +134,7 @@ export interface ShopPoint extends Shop { bloggers: Blogger[]; photoFileId?: str
 export interface CityPoint { name: string; cityCode?: string; count: number; lat: number; lng: number; shopBounds?: Bounds }
 export interface Bounds { north: number; south: number; east: number; west: number }
 export interface CityOutline { bounds: Bounds; rings: { latitude: number; longitude: number }[][] }
-export interface MapData { total: number; cities: CityPoint[]; shops: ShopPoint[]; next?: number | null; appliedBloggerIds?: string[] }
+export interface MapData { total: number; cities: CityPoint[]; shops: ShopPoint[]; next?: number | null; appliedBloggerIds?: string[]; appliedCategoryId?: string }
 export type SearchResult = (Shop | Blogger) & { count?: number }
 
 export interface Comment {

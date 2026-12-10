@@ -6,6 +6,7 @@ const { profileAvatarFileId } = require('./profiles')
 const { available, byId, cityKey, getCityOverview, group, readyBlogger, readyShop, related, shopGraph } = require('./public-catalog')
 const { isExternalImage, mapCoverKey } = require('./media')
 const { districtOutline, geocode } = require('./tencent-location')
+const { getShopCategories, shopCategoryFilter, shopCategoryPath } = require('./shop-categories')
 
 const latestShops = [['publishedAt', 'desc'], ['_id', 'asc']]
 const latestVideos = [['publishedAt', 'desc'], ['_id', 'asc']]
@@ -15,8 +16,8 @@ const ordered = [['position', 'asc'], ['_id', 'asc']]
 function publicBlogger({ id, name, platform, bio, avatarFileId }, urls) {
   return { id, name, platform, bio, avatar: urls[avatarFileId] || '' }
 }
-function publicShop({ id, name, city, cityCode, category, address, lat, lng, avgPrice, verifyStatus }, cover = '') {
-  return { id, name, city, cityCode, category, address, lat, lng, avgPrice, verifyStatus, photo: cover }
+function publicShop({ id, name, city, cityCode, category, categoryId, address, lat, lng, avgPrice, verifyStatus }, cover = '') {
+  return { id, name, city, cityCode, category, categoryId, address, lat, lng, avgPrice, verifyStatus, photo: cover }
 }
 function publicVideo(row, urls, blogger) {
   const { id, title, platform, summary, coverFileId } = row
@@ -66,8 +67,12 @@ async function getMap(input, context) {
   const { repo } = context
   const layer = oneOf(input.layer, ['cities', 'shops'], '地图层级')
   const bloggerIds = mapBloggerIds(input)
-  const appliedFilter = input.bloggerIds === undefined ? {} : { appliedBloggerIds: bloggerIds }
-  if (layer === 'cities') return { ...appliedFilter, ...(await getCityOverview(repo, bloggerIds)) }
+  const includeShop = await shopCategoryFilter(repo, input.categoryId)
+  const appliedFilter = {
+    ...(input.bloggerIds === undefined ? {} : { appliedBloggerIds: bloggerIds }),
+    ...(includeShop ? { appliedCategoryId: input.categoryId } : {}),
+  }
+  if (layer === 'cities') return { ...appliedFilter, ...(await getCityOverview(repo, bloggerIds, includeShop)) }
   if (!input.bounds) return { ...appliedFilter, cities: [], shops: [], total: 0 }
   const { bounds } = input
   const range = {
@@ -81,7 +86,7 @@ async function getMap(input, context) {
   const compact = input.compact === true
   const filtered = await eligiblePage(repo, 'shops', { match, range }, latestShops, page(input, 60), async (rows) => {
     const cityRows = selectedName && !selectedCode ? rows.filter((shop) => !shop.cityCode && cityKey(shop.city) === selectedName) : rows
-    const graph = await shopGraph(repo, cityRows, bloggerIds)
+    const graph = await shopGraph(repo, includeShop ? cityRows.filter(includeShop) : cityRows, bloggerIds)
     if (compact) return graph.shops
     return graph.shops.map((shop) => {
       const authors = new Set(graph.videosFor(shop.id).map(({ bloggerId }) => bloggerId))
@@ -115,16 +120,17 @@ async function search(input, context) {
   if (type === 'bloggers') return listBloggers(input, context)
   const city = text(input.city, 30, '城市')
   const { repo } = context
+  const includeShop = await shopCategoryFilter(repo, input.categoryId)
   const result = await eligiblePage(repo, 'shops', {
     match: { ...available, ...(city ? { city } : {}) }, like: { nameKey: query },
   }, latestShops, page(input), async (rows) => {
-    const graph = await shopGraph(repo, rows)
+    const graph = await shopGraph(repo, includeShop ? rows.filter(includeShop) : rows)
     return graph.shops.map((row) => ({
       ...row, bloggerCount: new Set(graph.videosFor(row.id).map(({ bloggerId }) => bloggerId)).size,
     }))
   })
   const { photo } = await coverUrls(context, result.results)
-  return { next: result.next, results: result.results.map((row) => ({
+  return { ...(includeShop ? { appliedCategoryId: input.categoryId } : {}), next: result.next, results: result.results.map((row) => ({
     ...publicShop(row, photo(row)), count: row.bloggerCount,
   })) }
 }
@@ -167,7 +173,7 @@ async function getShopDetail(input, context) {
   const row = await repo.get('shops', input.id)
   const graph = await shopGraph(repo, row ? [row] : [])
   const shop = mustFind(graph.shops[0], '店铺')
-  const [images, offers, settings, comments, favorite] = await Promise.all([
+  const [images, offers, settings, comments, favorite, categoryPath] = await Promise.all([
     repo.list('images', { match: { shopId: shop.id } }, { limit: 9, sort: ordered }),
     repo.list('offers', { match: { shopId: shop.id, status: 'active' } }),
     repo.get('settings', 'app'),
@@ -176,6 +182,7 @@ async function getShopDetail(input, context) {
       ? repo.get('favorites', idFor(idFor(context.actor), shop.id)).then(Boolean).catch((error) => {
         console.error('读取店铺收藏状态失败', { code: error.code || error.errCode })
       }) : undefined,
+    shopCategoryPath(repo, shop),
   ])
   const videos = graph.videosFor(shop.id).slice(0, 20)
   const ratingsByVideo = new Map(graph.linksFor(shop.id).map(({ videoId, visitRatings }) => [videoId, visitRatings]))
@@ -188,7 +195,7 @@ async function getShopDetail(input, context) {
   const cover = images.find(({ id }) => id === shop.coverImageId)
   return {
     ...publicShop(shop, (cover && urls[cover.fileId]) || album[0]), phone: shop.phone, hours: shop.hours,
-    verifyTime: shop.verifyTime, rating: shop.rating, images: album,
+    verifyTime: shop.verifyTime, rating: shop.rating, images: album, categoryPath,
     ...(comments ? { comments } : {}),
     ...(typeof favorite === 'boolean' ? { favorite } : {}),
     videos: videos.map((video) => {
@@ -400,6 +407,7 @@ async function submit(action, input, { repo, actor, now }) {
 }
 
 const catalog = {
+  getShopCategories,
   getMap, listBloggers, search, recommendations, getShopDetail, getBlogger, getVideo, listComments, listMyActivity,
   setShopFavorite, listShopFavorites,
   locateCity: (input, { poiKey }) => geocode(input, poiKey),

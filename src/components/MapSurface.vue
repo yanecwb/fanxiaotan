@@ -9,7 +9,7 @@ export interface Pin { id: number; title: string; lat: number; lng: number; city
 type ShopPin = Pin & { card: ShopMapCard }
 
 const props = defineProps<{ pins: Pin[]; camera: CameraRequest; size: { width: number; height: number }; minZoom: number; showNational: boolean; showLocation: boolean;
-  outline?: { latitude: number; longitude: number }[][]; userPosition?: GeoPoint | null; loading?: boolean }>()
+  outline?: { latitude: number; longitude: number }[][]; userPosition?: GeoPoint | null; loading?: boolean; loadingText?: string }>()
 const emit = defineEmits<{ cityPick: [id: number]; shopPinPick: [id: number]; shopCardPick: [id: number]; interaction: []; regionStart: []; region: [] | [zoom: number, bounds: Bounds]; national: []; locate: [] }>()
 const instance = getCurrentInstance()?.proxy as { $scope?: WechatMiniprogram.Component.TrivialInstance } | undefined
 const cardZoom = shallowRef(props.camera.zoom)
@@ -425,7 +425,7 @@ watch([() => props.pins, () => props.size], () => schedulePins(), { flush: 'post
 </script>
 
 <template>
-  <view class="map-viewport" :style="{ height: size.height*2 + 20 +'rpx' }">
+  <view class="map-viewport" :style="{ height: size.height*2 +'rpx' }">
     <map id="native-explore-map" class="map-surface" :latitude="displayedCamera.lat" :longitude="displayedCamera.lng" :scale="displayedCamera.zoom"
       :min-scale="minZoom" :show-location="showLocation"
       :markers="markers" :polygons="cityPolygons" :enable-poi="true" :enable-rotate="false" :enable-overlooking="false"
@@ -451,7 +451,7 @@ watch([() => props.pins, () => props.size], () => schedulePins(), { flush: 'post
     </map>
     <view :style="{ display: loading ? 'block' : 'none' }" class="map-loading">
       <view class="map-loading-content">
-        <text class="map-loading-text">正在加载地图数据</text>
+        <text class="map-loading-text">{{ loadingText || '正在加载地图数据' }}</text>
         <image class="map-loading-icon spin-around" src="/static/map_loading.png" mode="aspectFit" />
       </view>
     </view>
@@ -489,7 +489,7 @@ watch([() => props.pins, () => props.size], () => schedulePins(), { flush: 'post
 .map-loading-content { display: flex; align-items: center; gap: 8rpx; min-height: 40rpx; }
 .map-loading-text { display: block; font-size: 22rpx; line-height: 30rpx; white-space: nowrap; }
 .map-loading-icon { display: block; flex: none; width: 30rpx; height: 30rpx; will-change: transform; }
-.map-actions { position: absolute; z-index: 1; right: 36rpx; bottom: 150rpx; display: flex; flex-direction: column; gap: 30rpx; pointer-events: none; }
+.map-actions { position: absolute; z-index: 1; right: 36rpx; bottom: 170rpx; display: flex; flex-direction: column; gap: 30rpx; pointer-events: none; }
 .map-action { display: flex; align-items: center; justify-content: center; padding: 0; background: transparent; pointer-events: auto; }
 /* .map-zoom-action, .map-zoom-action[disabled] { box-shadow: 0 2rpx 7rpx rgba(67, 27, 32, .16); } */
 .action-icon { display: block; width: 42rpx; height: 42rpx; }

@@ -229,13 +229,15 @@ async function lookupPoi(pageIndex = 1) {
 }
 
 function usePoi(point: Poi) {
-  const changed = point.id !== form.value.poiId || point.lat !== form.value.lat || point.lng !== form.value.lng
+  const replaced = point.id !== form.value.poiId
+  const changed = replaced || point.lat !== form.value.lat || point.lng !== form.value.lng
   setField('name', point.name)
   setField('city', point.city)
   setField('address', point.address)
   setField('lat', point.lat)
   setField('lng', point.lng)
-  if (changed || !form.value.category) setField('category', (point.category || '').slice(0, 40))
+  if (replaced) setField('categoryId', '')
+  if (!form.value.categoryId && (changed || !form.value.category)) setField('category', (point.category || '').slice(0, 40))
   if (changed || !form.value.phone) setField('phone', (point.phone || '').split(/[;,，、]/)[0].trim().slice(0, 30))
   form.value.cityCode = point.cityCode || ''
   form.value.poiId = point.id

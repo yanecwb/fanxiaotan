@@ -4,6 +4,7 @@ const { isExternalImage, mapCoverKey } = require('./media')
 const { poi } = require('./tencent-location')
 const bili = require('./bilibili')
 const { byId, readyBlogger, readyShop, related, shopGraph } = require('./public-catalog')
+const { adminCreateShopCategory, findShopCategory } = require('./shop-categories')
 
 const statuses = {
   shops: contentStates, bloggers: ['active', 'archived'], videos: contentStates,
@@ -75,6 +76,9 @@ async function prepareShop(input, context, loadedShop) {
   const previous = loadedShop ?? (input.id ? mustFind(await repo.get('shops', input.id), '店铺') : null)
   revision(previous, input)
   const shop = shopFields(input, previous, repo, now)
+  const category = await findShopCategory(repo, input.categoryId ?? previous?.categoryId)
+  shop.categoryId = category?.id
+  if (category) shop.category = category.name
   const [before, offers] = await Promise.all([
     previous ? repo.list('images', { match: { shopId: shop.id } }, { limit: 10, sort: sortOrder }) : [],
     prepareShopOffers(input.offerChanges, shop.id, context),
@@ -317,7 +321,7 @@ async function findVideo(input, { repo }) {
   return found ? { id: found.id, title: found.title || '未命名视频', status: found.status } : null
 }
 
-const visitShopFields = ['category', 'phone', 'hours', 'avgPrice', 'rating', 'checks', 'verifyStatus']
+const visitShopFields = ['category', 'categoryId', 'phone', 'hours', 'avgPrice', 'rating', 'checks', 'verifyStatus']
 const visitRatingLevels = [1, 2, 3, 4, 5]
 
 function parseVisitRatings(ratings) {
@@ -642,6 +646,7 @@ async function adminRecord(input, { repo, media }) {
 }
 
 const operations = {
+  adminCreateShopCategory,
   adminList, adminRecord, adminSaveShop: saveShop, adminSaveBlogger: saveBlogger, adminSaveVideo: saveVideo,
   adminSaveOffer: saveOffer, adminImportOffers: importOffers, adminReviewTask: reviewTask, adminReviewComment: reviewComment,
   async adminOptions(input, { repo }) {

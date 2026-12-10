@@ -7,11 +7,12 @@ import { loadCityOverview } from '../lib/map-overview'
 import EmptyState from './EmptyState.vue'
 
 type ShopMatch = Shop & { count: number }
-const props = defineProps<{ keyword: string }>()
+const props = defineProps<{ keyword: string; categoryId?: string; initialCity?: string }>()
 const emit = defineEmits<{ close: [] }>()
-const cityIndex = ref(0)
-const cities = ref(['全部城市'])
-const city = computed(() => cityIndex.value ? cities.value[cityIndex.value] : '')
+const city = ref(props.initialCity || '')
+const knownCities = shallowRef<string[]>([])
+const cities = computed(() => ['全部城市', ...new Set([...knownCities.value, ...[city.value].filter(Boolean)])])
+const cityIndex = computed(() => city.value ? cities.value.indexOf(city.value) : 0)
 const results = shallowRef<ShopMatch[]>([])
 const next = ref<number | null>(null)
 const loading = ref(false)
@@ -26,10 +27,11 @@ async function search(append = false) {
   error.value = ''
   loading.value = true
   try {
-    const result = await api<{ results: ShopMatch[]; next: number | null }>('search', {
-      type: 'shops', query: props.keyword, city: city.value, cursor: append ? next.value : null,
+    const result = await api<{ results: ShopMatch[]; next: number | null; appliedCategoryId?: string }>('search', {
+      type: 'shops', query: props.keyword, city: city.value, cursor: append ? next.value : null, categoryId: props.categoryId,
     })
     if (request !== serial) return
+    if (props.categoryId && result.appliedCategoryId !== props.categoryId) throw new Error('店铺分类筛选暂不可用')
     results.value = append ? [...results.value, ...result.results] : result.results
     next.value = result.next
   } catch (failure) {
@@ -39,10 +41,11 @@ async function search(append = false) {
   }
 }
 
-watch([() => props.keyword, city], () => { void search() }, { immediate: true })
+watch([() => props.keyword, () => props.categoryId, city], () => { void search() }, { immediate: true })
 
 function changeCity(event: { detail: { value: string | number } }) {
-  cityIndex.value = Number(event.detail.value)
+  const index = Number(event.detail.value)
+  city.value = index > 0 ? cities.value[index] || '' : ''
 }
 
 function pick(shop: ShopMatch) {
@@ -56,7 +59,7 @@ function openRequest() {
 onMounted(async () => {
   try {
     const data = await loadCityOverview()
-    cities.value = ['全部城市', ...data.cities.map(({ name }) => name)]
+    knownCities.value = data.cities.map(({ name }) => name)
   } catch { /* 全国检索仍可使用 */ }
 })
 onBeforeUnmount(() => { ++serial })
@@ -91,7 +94,7 @@ onBeforeUnmount(() => { ++serial })
         <text>{{ error }}</text><button class="state-action" @tap="search()">重试</button>
       </template>
     </view>
-    <EmptyState v-else compact title="未找到相关店铺" description="可以调整店名或城市后再试。">
+    <EmptyState v-else compact title="未找到相关店铺" :description="categoryId ? '可以调整店名、城市或分类后再试。' : '可以调整店名或城市后再试。'">
       <button class="state-action" @tap="openRequest">申请收录</button>
     </EmptyState>
   </view>

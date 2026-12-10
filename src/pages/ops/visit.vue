@@ -40,6 +40,7 @@ interface VideoForm {
 }
 type ShopDetails = {
   category: string
+  categoryId?: string
   phone: string
   hours: string
   avgPrice: string
@@ -233,6 +234,7 @@ function startBlogger() {
 function shopDetails(source: Partial<ManagedShop> = {}): ShopDetails {
   return {
     category: (source.category || '').slice(0, 40), phone: (source.phone || '').trim().slice(0, 30),
+    categoryId: source.categoryId,
     hours: source.hours || '', avgPrice: source.avgPrice == null ? '' : String(source.avgPrice),
     rating: source.rating == null ? '' : String(source.rating),
     status: source.status === 'draft' ? 'follow' : source.status ?? 'published',

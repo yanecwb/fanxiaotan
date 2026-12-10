@@ -116,6 +116,54 @@ async function published(context) {
   return { first, second, author, nextAuthor, firstVideo, secondVideo }
 }
 
+test('自定义店铺分类可以复用，门店和探店共用分类且地图及店名搜索按 ID 筛选', async () => {
+  const context = fixture()
+  const { first, second, author, nextAuthor, firstVideo } = await published(context)
+  const [child, duplicate] = await Promise.all([
+    operations.adminCreateShopCategory({ name: '牛油火锅', parentId: 'hotpot', aliases: '老火锅，红油锅' }, context),
+    operations.adminCreateShopCategory({ name: '牛油火锅', parentId: 'hotpot' }, context),
+  ])
+  assert.equal(child.id, duplicate.id)
+  const categoryList = await catalog.getShopCategories({}, context)
+  assert.equal(categoryList.filter((row) => row.id === child.id).length, 1)
+  assert.equal(categoryList.filter((row) => !row.parentId).length, 15)
+  const newRoot = await operations.adminCreateShopCategory({ name: '融合菜' }, context)
+  assert.equal(newRoot.parentId, undefined)
+  await assert.rejects(operations.adminCreateShopCategory({ name: '三级', parentId: child.id }, context), /请选择有效的大类/)
+
+  const firstRecord = await context.repo.get('shops', first.id)
+  await assert.rejects(operations.adminSaveShop({ ...firstRecord, categoryId: 'missing' }, context), /店铺分类不存在/)
+  await operations.adminSaveShop({ ...firstRecord, categoryId: child.id, category: '应以分类 ID 为准' }, context)
+  const firstUpdated = await context.repo.get('shops', first.id)
+  assert.equal(firstUpdated.category, child.name)
+  const secondRecord = await context.repo.get('shops', second.id)
+  await context.repo.put('shops', { ...secondRecord, category: '美食:川菜' })
+  assert.deepEqual((await catalog.getShopDetail({ id: first.id }, context)).categoryPath, ['火锅串串', '牛油火锅'])
+  assert.deepEqual((await catalog.getShopDetail({ id: second.id }, context)).categoryPath, ['地方菜', '川菜'])
+
+  const cities = await catalog.getMap({ layer: 'cities', categoryId: 'hotpot', bloggerId: nextAuthor.id }, context)
+  assert.equal(cities.total, 1)
+  assert.equal(cities.appliedCategoryId, 'hotpot')
+  assert.deepEqual(cities.cities.map(({ name, count }) => [name, count]), [['成都', 1]])
+
+  const bounds = { north: 31, south: 30, west: 103, east: 105 }
+  const mapShops = await catalog.getMap({ layer: 'shops', bounds, categoryId: 'local-food', cityCode: '510100' }, context)
+  assert.deepEqual(mapShops.shops.map(({ id }) => id), [second.id])
+  const search = await catalog.search({ type: 'shops', query: '巷口', categoryId: child.id }, context)
+  assert.deepEqual(search.results.map(({ id }) => id), [first.id])
+  assert.equal(search.appliedCategoryId, child.id)
+
+  await operations.adminSaveVisit({
+    requestId: 'edit-shop-category', video: await context.repo.get('videos', firstVideo.id), blogger: { id: author.id },
+    shops: [{ id: first.id }, { id: second.id, updatedAt: secondRecord.updatedAt, details: { categoryId: child.id } }],
+  }, context)
+  assert.equal((await context.repo.get('shops', second.id)).categoryId, child.id)
+  assert.equal((await catalog.getMap({ layer: 'cities', categoryId: child.id }, context)).total, 2)
+  const updatedShop = await context.repo.get('shops', second.id)
+  await operations.adminSaveShop({ ...updatedShop, categoryId: 'hotpot' }, context)
+  assert.deepEqual((await catalog.getShopDetail({ id: second.id }, context)).categoryPath, ['火锅串串'])
+})
+
 test('探店评价按视频和店铺分别保存，编辑可清除，旧客户端保存不会覆盖', async () => {
   const context = fixture()
   const { first, second, author, firstVideo, secondVideo } = await published(context)

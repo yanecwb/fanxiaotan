@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from 'vue'
 import { onHide, onLoad, onShow, onUnload } from '@dcloudio/uni-app'
-import type { Blogger, Bounds, CityOutline, CityPoint, MapData, Shop, ShopPoint } from '../../../shared/domain'
+import type { Blogger, Bounds, CityOutline, CityPoint, MapData, Shop, ShopCategory, ShopPoint } from '../../../shared/domain'
 import type { CameraRequest } from '../../../shared/map-layout'
 import { shopDetailZoom } from '../../../shared/map-layout'
 import AppTabBar from '../../components/AppTabBar.vue'
@@ -14,6 +14,7 @@ import RefreshStatus from '../../components/RefreshStatus.vue'
 import MapSurface, { type Pin } from '../../components/MapSurface.vue'
 import ProfilePanel from '../../components/ProfilePanel.vue'
 import ShopCard from '../../components/ShopCard.vue'
+import ShopCategorySheet from '../../components/ShopCategorySheet.vue'
 import { hasAdminAccess, loadAdminAccess } from '../../lib/admin-access'
 import { api, errorMessage } from '../../lib/api'
 import { getBloggerDirectory, getHomeBloggers, HOME_BLOGGER_COUNT, loadBloggerDirectory } from '../../lib/blogger-directory'
@@ -37,11 +38,14 @@ let cameraIntent = 0
 const summary = shallowRef<MapData>()
 const nearby = shallowRef<ShopPoint[]>([])
 const selectedBloggers = ref<Blogger[]>([])
+const selectedCategory = shallowRef<ShopCategory>()
+const categoryPickerOpen = ref(false)
 const bloggerIds = computed(() => selectedBloggers.value.map(({ id }) => id).sort())
 const mapFilter = computed(() => ({
   ...(bloggerIds.value.length > 1 ? { bloggerIds: bloggerIds.value } : { bloggerId: bloggerIds.value[0] }),
   city: cityFocus.value?.city.name,
   cityCode: cityFocus.value?.city.cityCode,
+  categoryId: selectedCategory.value?.id,
 }))
 const creators = shallowRef<Blogger[]>([])
 const homeCreators = computed(() => {
@@ -68,6 +72,8 @@ let viewport: Bounds | undefined
 let viewportMoving = false
 let mapRequest = 0
 const pendingMap = ref('')
+const emptyCategory = computed(() => !!selectedCategory.value && !pendingMap.value && !error.value &&
+  (cityLayer.value ? summary.value?.cities.length === 0 : shopsLoadedAt > 0 && nearby.value.length === 0))
 const showMapLoading = ref(false)
 type CachedShops = { shops: ShopPoint[]; bounds: Bounds; complete: boolean; filterKey: string; loadedAt: number }
 const overviewCache = new Map<string, { data: MapData; loadedAt: number }>()
@@ -81,6 +87,8 @@ let recommendationsLoadedAt = 0
 let locationRequest = 0
 let locationPending = false
 let locationSettingsPending = false
+const mapLocationIntent = ref<number>()
+const locatingFromMap = computed(() => mapLocationIntent.value !== undefined)
 let openingOperations = false
 let pageActive = true
 let lastPublicRevision = publicCatalogRevision()
@@ -204,7 +212,7 @@ function intersectViewport(a: Bounds, b: Bounds) {
 
 function mapQuery() {
   if (viewportMoving) return undefined
-  const filterKey = JSON.stringify([bloggerIds.value, cityFocus.value?.city.cityCode || cityFocus.value?.city.name])
+  const filterKey = JSON.stringify([bloggerIds.value, cityFocus.value?.city.cityCode || cityFocus.value?.city.name, selectedCategory.value?.id])
   const filter = mapFilter.value
   if (cityLayer.value) return { key: 'cities:' + filterKey, layer: 'cities', filter, filterKey }
   if (!viewport) return undefined
@@ -214,11 +222,12 @@ function mapQuery() {
 }
 
 async function requestMap(layer: 'cities' | 'shops', filter: typeof mapFilter.value, bounds?: Bounds, cursor?: number) {
-  if (layer === 'cities' && !('bloggerIds' in filter) && !filter.bloggerId) return loadCityOverview()
+  if (layer === 'cities' && !('bloggerIds' in filter) && !filter.bloggerId && !filter.categoryId) return loadCityOverview()
   const result = await api<MapData>('getMap', { layer, ...filter, bounds, cursor, compact: layer === 'shops' })
   if ('bloggerIds' in filter && JSON.stringify(result.appliedBloggerIds) !== JSON.stringify(filter.bloggerIds)) {
     throw new Error('多博主筛选暂不可用')
   }
+  if (filter.categoryId && result.appliedCategoryId !== filter.categoryId) throw new Error('店铺分类筛选暂不可用')
   return result
 }
 
@@ -331,6 +340,8 @@ function regionChanged(zoom?: number, bounds?: Bounds) {
 function invalidateCameraIntent() {
   ++cameraIntent
   cityOutlineLoading.value = false
+  mapLocationIntent.value = undefined
+  return cameraIntent
 }
 
 function regionStarted() {
@@ -347,7 +358,7 @@ function move(view: CameraRequest, pinId?: number) {
 }
 
 async function openCity(city: CityPoint) {
-  const request = ++cameraIntent
+  const request = invalidateCameraIntent()
   const key = city.cityCode || city.name
   let outline = cityOutlines.get(key) || null
   cityOutlineLoading.value = !outline
@@ -409,6 +420,19 @@ function openSearch() {
   submittedSearch.value = searchKeyword.value.trim()
   if (submittedSearch.value) wx.hideKeyboard()
 }
+function selectCategory(category: ShopCategory | null) {
+  categoryPickerOpen.value = false
+  if (selectedCategory.value?.id === category?.id) return
+  invalidateCameraIntent()
+  resetMapRequest()
+  selectedCategory.value = category || undefined
+  selectedPinId.value = undefined
+  summary.value = undefined
+  nearby.value = []
+  shopsLoadedAt = 0
+  error.value = ''
+  void loadMap()
+}
 watch(searchKeyword, (value) => {
   if (value.trim() !== submittedSearch.value) submittedSearch.value = ''
 })
@@ -440,10 +464,7 @@ function addBlogger(blogger: Blogger) {
   applyBloggerSelection([...selectedBloggers.value, blogger])
 }
 
-function tapCreator(blogger: Blogger) {
-  if (bloggerIds.value.includes(blogger.id)) wx.navigateTo({ url: '/pages/blogger/index?id=' + encodeURIComponent(blogger.id) })
-  else addBlogger(blogger)
-}
+function openCreatorProfile(id: string) { wx.navigateTo({ url: '/pages/blogger/index?id=' + encodeURIComponent(id) }) }
 
 function removeBlogger(id: string) { applyBloggerSelection(selectedBloggers.value.filter((blogger) => blogger.id !== id)) }
 
@@ -497,7 +518,13 @@ function useNationalRecommendations() {
   void loadRecommendations()
 }
 
-function locate(recenterIntent?: number) {
+function finishMapLocation() {
+  const recenter = mapLocationIntent.value === cameraIntent
+  mapLocationIntent.value = undefined
+  return recenter
+}
+
+function locate() {
   if (!pageActive || locationPending) return
   locationPending = true
   const request = ++locationRequest
@@ -505,7 +532,7 @@ function locate(recenterIntent?: number) {
     if (request !== locationRequest) return
     locationPending = false
     userPosition.value = { lat: latitude, lng: longitude }
-    if (recenterIntent === cameraIntent) {
+    if (finishMapLocation()) {
       cityFocus.value = undefined
       move({ lat: latitude, lng: longitude, zoom: 14 })
     }
@@ -519,7 +546,7 @@ function locate(recenterIntent?: number) {
     if (request !== locationRequest) return
     locationPending = false
     useNationalRecommendations()
-    if (recenterIntent !== cameraIntent) return
+    if (!finishMapLocation()) return
     const { errno, errMsg } = failure as { errno?: number; errMsg: string }
     if (errno === 112 || errMsg.includes('api scope is not declared in the privacy agreement')) {
       wx.showModal({
@@ -536,16 +563,21 @@ function locate(recenterIntent?: number) {
 }
 
 function locateFromMap() {
-  if (locationPending || locationSettingsPending) return
-  invalidateCameraIntent()
-  const intent = cameraIntent
+  if (locatingFromMap.value || locationSettingsPending) return
+  const intent = invalidateCameraIntent()
+  mapLocationIntent.value = intent
+  if (locationPending) return
   locationSettingsPending = true
+  const finishSettings = () => {
+    locationSettingsPending = false
+    if (!locationPending && mapLocationIntent.value === intent) mapLocationIntent.value = undefined
+  }
   wx.getSetting({
     success: ({ authSetting }) => {
-      if (!pageActive || intent !== cameraIntent) { locationSettingsPending = false; return }
+      if (!pageActive || intent !== cameraIntent) { finishSettings(); return }
       if (authSetting['scope.userLocation'] !== false) {
-        locationSettingsPending = false
-        locate(intent)
+        locate()
+        finishSettings()
         return
       }
       useNationalRecommendations()
@@ -554,16 +586,19 @@ function locateFromMap() {
         content: '开启后可查看你与店铺的直线距离，并推荐附近店铺。',
         confirmText: '去设置',
         success: ({ confirm }) => {
-          if (!confirm || !pageActive || intent !== cameraIntent) { locationSettingsPending = false; return }
+          if (!confirm || !pageActive || intent !== cameraIntent) { finishSettings(); return }
           wx.openSetting({
-            success: ({ authSetting: updated }) => { if (updated['scope.userLocation'] && intent === cameraIntent) locate(intent) },
-            complete: () => { locationSettingsPending = false },
+            success: ({ authSetting: updated }) => { if (updated['scope.userLocation'] && intent === cameraIntent) locate() },
+            complete: finishSettings,
           })
         },
-        fail: () => { locationSettingsPending = false },
+        fail: finishSettings,
       })
     },
-    fail: () => { locationSettingsPending = false; if (intent === cameraIntent) locate(intent) },
+    fail: () => {
+      if (intent === cameraIntent) locate()
+      finishSettings()
+    },
   })
 }
 
@@ -673,7 +708,7 @@ onUnload(() => {
         <image class="brand-pin" src="https://pub-fa234d73b115449b81ada5c631af54af.r2.dev/Shops_Img/e86e50d1-cbb7-44d6-820d-f3f78d275843.png"
           mode="aspectFit" aria-hidden="true" />
         <view class="wordmark-copy">
-          <text class="wordmark-title">饭小探</text>
+          <text class="wordmark-title" :style="{ fontFamily: fontLoaded ? 'shanhaixia-riyanhuow' : 'cursive' }">饭小探</text>
           <text class="wordmark-tagline" :style="{ fontFamily: fontLoaded ? 'shanhaixia-riyanhuow' : 'cursive' }">用脚步，发现美味！</text>
         </view>
       </button>
@@ -687,17 +722,24 @@ onUnload(() => {
           </view>
         </form>
         <view v-if="submittedSearch" class="header-search-results">
-          <HomeShopSearchResults :keyword="submittedSearch" @close="submittedSearch = ''" />
+          <HomeShopSearchResults :keyword="submittedSearch" :category-id="selectedCategory?.id"
+            :initial-city="cityFocus?.city.name" @close="submittedSearch = ''" />
         </view>
       </view>
     </view>
     <view v-show="activeTab === 0" class="map-frame">
       <MapSurface :camera="camera" :pins="pins" :size="mapSize" :min-zoom="national.zoom" :show-national="!cityLayer" :show-location="!!userPosition"
-        :outline="cityFocus?.outline?.rings" :user-position="userPosition" :loading="showMapLoading && !error"
+        :outline="cityFocus?.outline?.rings" :user-position="userPosition" :loading="locatingFromMap || (showMapLoading && !error)"
+        :loading-text="locatingFromMap ? '正在定位…' : undefined"
         @city-pick="pickCityMarker" @shop-pin-pick="focusStorePin" @shop-card-pick="pickStoreCard"
         @interaction="invalidateCameraIntent" @region-start="regionStarted" @region="regionChanged"
         @national="returnToNational" @locate="locateFromMap" />
+      <button class="map-category" :class="{ 'map-category-active': selectedCategory }" aria-label="筛选店铺分类" @tap="categoryPickerOpen = true">
+        <text class="map-category-name">{{ selectedCategory?.name || '分类' }}</text>
+        <up-icon name="arrow-down" color="var(--brand)" size="12" />
+      </button>
       <cover-view v-if="error" class="map-error" @click="refreshMap()">{{ error }} · 重试</cover-view>
+      <view v-else-if="emptyCategory" class="map-category-empty">当前范围暂无这个分类的店铺</view>
     </view>
     <view class="creators-recommend">
       <view class="gesture-bar"></view>
@@ -716,10 +758,17 @@ onUnload(() => {
         </view>
         <view v-else-if="homeCreators.length" class="creators-grid">
           <view v-for="blogger in homeCreators" :key="blogger.id" class="creator-entry" :class="{ active: bloggerIds.includes(blogger.id) }">
-            <button class="creator" :aria-label="bloggerIds.includes(blogger.id) ? '查看' + blogger.name + '的主页' : '筛选' + blogger.name + '探过的店铺'"
-              @click="tapCreator(blogger)">
-              <view class="avatar-border"><CreatorAvatar :blogger="blogger" /></view><text>{{ blogger.name }}</text>
-            </button>
+            <view class="creator">
+              <button class="creator-avatar-button" :aria-label="'筛选' + blogger.name + '探过的店铺'"
+                :aria-pressed="bloggerIds.includes(blogger.id)" hover-class="none" @tap="addBlogger(blogger)">
+                <view class="avatar-border"><CreatorAvatar :blogger="blogger" :size="90" /></view>
+              </button>
+              <button class="creator-profile" :aria-label="'查看' + blogger.name + '的主页'" hover-class="creator-profile-pressed"
+                @tap="openCreatorProfile(blogger.id)">
+                <text class="creator-name">{{ blogger.name }}</text>
+                <up-icon class="creator-profile-arrow" name="arrow-right" color="var(--creator-link-color)" size="10" aria-hidden="true" />
+              </button>
+            </view>
             <button v-if="bloggerIds.includes(blogger.id)" class="creator-remove" :aria-label="'取消选中' + blogger.name" @click.stop="removeBlogger(blogger.id)">
               <text class="creator-remove-icon" aria-hidden="true">×</text>
             </button>
@@ -748,6 +797,8 @@ onUnload(() => {
       <ProfilePanel :active="activeTab === 1" :compact="mapSize.compactProfile" />
     </view>
     <AppTabBar :active="activeTab" :height="mapSize.tabBarHeight" @update:active="selectTab" />
+    <ShopCategorySheet v-if="categoryPickerOpen" :selected-id="selectedCategory?.id || ''"
+      @select="selectCategory" @close="categoryPickerOpen = false" />
   </view>
 </template>
 
@@ -778,7 +829,7 @@ onUnload(() => {
 .wordmark { display: flex; align-items: center; justify-content: center; flex: none; height: var(--explore-brand-height); gap: 12rpx; padding: 0; overflow: visible; background: transparent; color: #24202d; text-align: left; line-height: 1.1; }
 .brand-pin { flex: none; width: 146rpx; height: 100%; transform: scale(1.3); transform-origin: right 80%; }
 .wordmark-copy { white-space: nowrap; }
-.wordmark-title { display: block; font-size: 50rpx; font-weight: 900; letter-spacing: 1rpx; }
+.wordmark-title { display: block; font-size: 52rpx; font-weight: 900; letter-spacing: 1rpx; }
 .wordmark-tagline { display: block; margin-top: 3rpx; font-size: 34rpx; font-weight: 650; }
 .header-search-area { position: relative; flex: none; width: calc(100% - 142rpx); }
 .header-search-results { position: absolute; top: calc(100% + 8rpx); right: 0; left: 0; }
@@ -791,9 +842,13 @@ onUnload(() => {
 .map-frame { position: fixed; z-index: 1; top: var(--explore-header-height); right: 0; left: 0; background: #dfe7d7; }
 .profile-tab { position: fixed; z-index: 15; inset: 0; overflow: hidden; background: var(--paper); }
 .tabbar-space { height: var(--explore-tabbar-height); }
-.map-error { position: absolute; top: calc(var(--explore-search-height) / 2 + 12rpx); left: 20rpx; right: 20rpx; padding: 14rpx; border-radius: 12rpx; background-color: #fff1e8; color: #742d19; font-size: 24rpx; }
+.map-category { position: absolute; top: calc(var(--explore-search-height) / 2 + 14rpx); left: 22rpx; z-index: 2; display: flex; align-items: center; gap: 10rpx; min-height: 60rpx; max-width: 56%; padding: 0 20rpx; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--brand); box-shadow: 0 3rpx 12rpx rgba(55, 30, 24, .13); font-size: 25rpx; line-height: 1.3; }
+.map-category-active { border-color: #d5a7ac; background: var(--brand-soft); font-weight: 700; }
+.map-category-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.map-category-empty { position: absolute; top: calc(var(--explore-search-height) / 2 + 88rpx); left: 22rpx; padding: 10rpx 16rpx; border-radius: 12rpx; background: var(--surface); color: var(--muted); font-size: 22rpx; pointer-events: none; }
+.map-error { position: absolute; top: calc(var(--explore-search-height) / 2 + 88rpx); left: 20rpx; right: 20rpx; padding: 14rpx; border-radius: 12rpx; background-color: #fff1e8; color: #742d19; font-size: 24rpx; }
 .empty-map { padding: 14rpx 26rpx; color: var(--muted); font-size: 24rpx; }
-.creators-recommend { position: relative; top:10rpx; z-index: 2; min-height: calc(100vh - var(--explore-panel-top) - var(--explore-tabbar-height)); padding: 24rpx 24rpx 16rpx; box-sizing: border-box; border-radius: 40rpx 40rpx 0 0; background: var(--paper); }
+.creators-recommend { position: relative; top: -36rpx; z-index: 2; min-height: calc(100vh - var(--explore-panel-top) - var(--explore-tabbar-height)); padding: 24rpx 24rpx 16rpx; box-sizing: border-box; border-radius: 40rpx 40rpx 0 0; background: var(--paper); }
 .gesture-bar { position: absolute; z-index: 1; top: 8rpx; left: 50%; transform: translateX(-50%); width: 90rpx; height: 8rpx; border-radius: 4rpx; background: var(--line); }
 .recommend-panel { margin-top: 20rpx; }
 .panel-title { display: block; font-size: 34rpx; font-weight: 780; margin: 0 0 14rpx 2rpx; line-height: 1.25; }
@@ -803,15 +858,18 @@ onUnload(() => {
 .creators-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 13rpx 10rpx; }
 .creator-entry { position: relative; min-width: 0; border-radius: 22rpx; }
 .creator-entry.active { background: #F2E1E4; box-shadow: 0 3rpx 0 #D8B0B5, 0 8rpx 14rpx rgba(115, 21, 29, .13); }
-.creator { display: flex; align-items: center; flex-direction: column; justify-content: center; width: 100%; height: 138rpx; padding: 5rpx 3rpx; background: transparent; line-height: 1.25; color: var(--muted); font-size: 22rpx; }
-.creator > text { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; width: 100%; margin-top: 6rpx; }
-.creator-entry.active .creator { color: var(--brand); font-weight: 750; }
+.creator { display: flex; align-items: center; flex-direction: column; justify-content: center; width: 100%; height: 138rpx; box-sizing: border-box; padding: 3rpx; }
+.creator-avatar-button { display: flex; flex: none; justify-content: center; width: 100%; padding: 0; background: transparent; }
+.creator-profile { --creator-link-color: var(--muted); display: flex; flex: 1; align-items: center; justify-content: center; gap: 4rpx; width: 100%; min-height: 0; padding: 0 2rpx; border-radius: 9rpx; background: transparent; color: var(--creator-link-color); line-height: 1.25; font-size: 22rpx; }
+.creator-name { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.creator-profile-arrow { flex: none; }
+.creator-profile-pressed { background: var(--brand-soft); }
+.creator-entry.active .creator-profile { --creator-link-color: var(--brand); font-weight: 750; }
 .avatar-border { border: 3rpx solid transparent; border-radius: 50%; padding: 3rpx; }
 .creator-entry .avatar-border { box-shadow: 0 4rpx 8rpx rgba(69, 15, 22, .17); }
 .creator-entry.active .avatar-border { border-color: #fffefa; background: #fffefa; box-shadow: 0 5rpx 12rpx rgba(115, 21, 29, .24); }
 .creator-remove { position: absolute; z-index: 1; top: -7rpx; right: 0; display: flex; align-items: center; justify-content: center; width: 54rpx; height: 54rpx; padding: 0; background: transparent; }
 .creator-remove-icon { width: 31rpx; height: 31rpx; box-sizing: border-box; border: 2rpx solid #fffefa; border-radius: 50%; background: #73151D; color: #fff; font-size: 26rpx; font-weight: 650; line-height: 26rpx; text-align: center; box-shadow: 0 2rpx 5rpx rgba(115, 21, 29, .22); }
-.avatar-border :deep(.avatar) { width: 90rpx; height: 90rpx; }
 .creator-skeleton-avatar { width: 90rpx; height: 90rpx; border-radius: 50%; }
 .creator-skeleton-name { width: 64%; height: 14rpx; margin: 13rpx 0 7rpx; border-radius: 7rpx; }
 .creator-empty { display: flex; align-items: center; justify-content: center; height: 245rpx; font-size: 24rpx; }
