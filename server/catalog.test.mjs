@@ -15,6 +15,92 @@ import { districtOutline, poi } from '../cloudfunctions/explore/tencent-location
 import { normalizedSource, videoInfo } from '../cloudfunctions/explore/bilibili.js'
 import { cityOverviewMaxAge, parseCitySnapshot } from '../src/lib/map-overview-prefetch.ts'
 import { appTabBarHeight } from '../src/lib/layout.ts'
+import { createMapDataLoader } from '../src/lib/map-data.ts'
+import { createMapCoverQueue } from '../src/lib/map-cover.ts'
+
+test('拖动后的相邻视野复用进行中的地图请求，切换分类或刷新不读旧数据', async () => {
+  const requests = []
+  const loader = createMapDataLoader((layer, filter, bounds) => {
+    const { promise, resolve } = Promise.withResolvers()
+    requests.push({ layer, filter, bounds, resolve })
+    return promise
+  })
+  const mapReply = { shops: [], cities: [], next: null, total: 0 }
+  const bounds = { north: 23.2, south: 23.1, west: 113.2, east: 113.3 }
+  const adjacent = { ...bounds, west: 113.21, east: 113.31 }
+  const query = { layer: 'shops', key: 'first', filterKey: 'all', filter: {}, bounds }
+  const next = { ...query, key: 'second', bounds: adjacent }
+  const filtered = { ...next, key: 'hotpot-second', filterKey: 'hotpot', filter: { categoryId: 'hotpot' } }
+  let firstIsCurrent = true
+  const firstResult = loader.load(query, true, () => firstIsCurrent)
+  firstIsCurrent = false
+  const nextResult = loader.load(next, true, () => true)
+  assert.equal(requests.length, 1)
+
+  const filteredResult = loader.load(filtered, true, () => false)
+  assert.equal(requests.length, 2)
+  requests[0].resolve(mapReply)
+  const result = await nextResult
+  assert.equal(await firstResult, result)
+  assert.equal(loader.find(next), result)
+  assert.equal(loader.find(filtered), undefined)
+
+  loader.clear()
+  requests[1].resolve(mapReply)
+  await filteredResult
+  assert.equal(loader.find(filtered), undefined)
+})
+
+test('密集区域的预取未完成时继续读取准确视野的门店分页', async () => {
+  const bounds = { north: 23.2, south: 23.1, west: 113.2, east: 113.3 }
+  const requests = []
+  const loader = createMapDataLoader(async (_layer, _filter, area, cursor) => {
+    requests.push({ area, cursor })
+    if (area !== bounds) return { shops: Array.from({ length: 60 }, (_, id) => ({ id })), next: 60 }
+    return cursor ? { shops: [{ id: 'second' }], next: null } : { shops: [{ id: 'first' }], next: 1 }
+  })
+  const result = await loader.load({ layer: 'shops', key: 'map', filterKey: 'all', filter: {}, bounds }, true, () => true)
+  assert.deepEqual(result.shops.map(({ id }) => id), ['first', 'second'])
+  assert.deepEqual(requests.map(({ cursor }) => cursor), [0, 0, 1])
+  assert.ok(requests[0].area.east > bounds.east)
+  assert.equal(requests[1].area, bounds)
+  assert.equal(requests[2].area, bounds)
+})
+
+test('地图只下载可见封面，限制并发并重新下载读图失败的本地封面', async () => {
+  const requests = []
+  const paths = new Map()
+  const queue = createMapCoverQueue(paths, (card) => {
+    const { promise, resolve } = Promise.withResolvers()
+    requests.push({ id: card.photoFileId, resolve })
+    return promise
+  })
+  const flush = () => new Promise((resolve) => setImmediate(resolve))
+  const cards = Array.from({ length: 6 }, (_, id) => ({ photoFileId: 'photo-' + id }))
+  queue.show(cards.slice(0, 4))
+  assert.deepEqual(requests.map(({ id }) => id), ['photo-0', 'photo-1', 'photo-2'])
+
+  queue.pause()
+  requests[0].resolve('local-photo-0')
+  await flush()
+  assert.equal(requests.length, 3)
+  queue.show([cards[0], cards[4]])
+  assert.equal(requests[3].id, 'photo-4')
+  requests[3].resolve('local-photo-4')
+  await flush()
+  queue.retry(cards[4], 'local-photo-4')
+  assert.equal(requests[4].id, 'photo-4')
+  requests[4].resolve('new-local-photo-4')
+  await flush()
+  assert.equal(queue.source(cards[4]), 'new-local-photo-4')
+  queue.retry(cards[4], 'new-local-photo-4')
+  assert.equal(requests.length, 5)
+  queue.dispose()
+  requests[1].resolve('local-photo-1')
+  requests[2].resolve('local-photo-2')
+  await flush()
+  assert.equal(paths.has('photo-1'), false)
+})
 
 test('店铺距离在 1000 米切换单位，保留两位公里小数', () => {
   assert.equal(formatDistance(0), '0米')
@@ -43,7 +129,7 @@ function memory() {
       async get(table, id) { return structuredClone(read()[table]?.[id] ?? null) },
       async put(table, row) { (read()[table] ??= {})[row.id] = structuredClone(row); return row },
       async remove(table, id) { delete read()[table]?.[id] },
-      async list(table, { match = {}, ids = {}, range = {}, like = {} } = {}, { limit = 100, offset = 0, sort = [['updatedAt', 'desc']] } = {}) {
+      async list(table, { match = {}, ids = {}, range = {}, like = {} } = {}, { limit = 100, offset = 0, sort = [['updatedAt', 'desc']], fields } = {}) {
         return Object.values(read()[table] ?? {}).filter((row) =>
           Object.entries(match).every(([key, value]) => row[key] === value) &&
           Object.entries(ids).every(([key, options]) => options.includes(row[key === '_id' ? 'id' : key])) &&
@@ -56,7 +142,8 @@ function memory() {
             return (String(a[key]).localeCompare(String(b[key]))) * (direction === 'desc' ? -1 : 1)
           }
           return 0
-        }).slice(offset, offset + limit).map((row) => structuredClone(row))
+        }).slice(offset, offset + limit).map((row) => structuredClone(fields
+          ? Object.fromEntries(Object.entries(row).filter(([key]) => key === 'id' || fields.includes(key))) : row))
       },
       async total(table, filter) { return (await this.list(table, filter)).length },
       point(lng, lat) { return { lng, lat } },
@@ -219,6 +306,12 @@ test('博主页首屏显示全部城市的公开店铺数，多条视频关联�
   await repo.put('videos', { ...originalVideo, id: 'other-author', bloggerId: nextAuthor.id })
   await repo.put('links', { id: 'other-author', videoId: 'other-author', shopId: 'shanghai' })
 
+  const reads = []
+  const list = repo.list
+  repo.list = (table, filter, options) => {
+    reads.push({ table, options, filter })
+    return list(table, filter, options)
+  }
   const firstPage = await catalog.getBlogger({ id: author.id }, context)
   assert.equal(firstPage.videos.length, 20)
   assert.ok(!firstPage.videos.some(({ id }) => id === 'older'))
@@ -226,6 +319,10 @@ test('博主页首屏显示全部城市的公开店铺数，多条视频关联�
     成都: 2,
     北京市: 1,
   })
+  assert.equal(reads.filter(({ table }) => table === 'shops').length, 1)
+  const linkIds = reads.filter(({ table }) => table === 'links').flatMap(({ filter }) => filter.ids.videoId)
+  assert.equal(linkIds.length, new Set(linkIds).size)
+  assert.ok(reads.some(({ table, options }) => table === 'videos' && options.fields?.length === 0))
   const nextPage = await catalog.getBlogger({ id: author.id, cursor: firstPage.next }, context)
   assert.ok(nextPage.videos.some(({ id }) => id === 'older'))
   assert.equal(nextPage.cityShopCounts, undefined)
@@ -470,7 +567,7 @@ test('运营列表批量返回卡片图片、视频日期和博主资料', async
   assert.equal(bloggers.rows.find(({ id }) => id === author.id).thumbnail, undefined)
 
   const beforeVideos = signedPages.length
-  const videos = await operations.adminList({ section: 'videos' }, context)
+  const videos = await operations.adminList({ section: 'videos', compact: true }, context)
   const video = videos.rows.find(({ id }) => id === firstVideo.id)
   assert.equal(authorReads.length, 1)
   assert.equal(signedPages.length, beforeVideos + 1)
@@ -481,6 +578,8 @@ test('运营列表批量返回卡片图片、视频日期和博主资料', async
   assert.equal(video.visitDate, '2023-11-15')
   assert.deepEqual(video.stats, { view: 8750, like: 0 })
   assert.equal(video.bilibili, undefined)
+  assert.equal(video.sourceUrl, undefined)
+  assert.equal(await context.repo.get('videos', video.id).then(({ sourceUrl }) => sourceUrl), storedVideo.sourceUrl)
 
   context.media.urls = async () => ({})
   const missingImage = (await operations.adminList({ section: 'videos' }, context)).rows.find(({ id }) => id === firstVideo.id)

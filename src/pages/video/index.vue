@@ -1,13 +1,14 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, shallowRef } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
 import { formatVideoCount, type VideoDetail } from '../../../shared/domain'
 import AppButton from '../../components/AppButton.vue'
 import CreatorAvatar from '../../components/CreatorAvatar.vue'
 import VideoCover from '../../components/VideoCover.vue'
 import { api, errorMessage } from '../../lib/api'
+import { openBlogger, openShop } from '../../lib/public-navigation'
 
-const video = ref<VideoDetail>()
+const video = shallowRef<VideoDetail>()
 const loading = ref(false)
 const openingVideo = ref(false)
 const fallback = ref(false)
@@ -58,14 +59,6 @@ function copyLink() {
   if (video.value?.sourceUrl) wx.setClipboardData({ data: video.value.sourceUrl })
 }
 
-function openBlogger() {
-  if (video.value) wx.navigateTo({ url: '/pages/blogger/index?id=' + encodeURIComponent(video.value.blogger.id) })
-}
-
-function openShop(shopId: string) {
-  wx.navigateTo({ url: '/pages/shop/index?id=' + encodeURIComponent(shopId) })
-}
-
 function displayAddress(city: string, address: string) {
   return [city && !address?.includes(city) ? city : '', address].filter(Boolean).join(' · ')
 }
@@ -107,7 +100,7 @@ onLoad((query) => { id = query?.id || ''; void load() })
           <text class="video-title">{{ video.title }}</text>
           <text v-if="video.visitDate" class="publish-date" :aria-label="'视频发布于 ' + video.visitDate">{{ video.visitDate }}</text>
           <view class="video-actions">
-            <button class="byline" :aria-label="'查看博主 ' + video.blogger.name" hover-class="subtle-pressed" @tap="openBlogger">
+            <button class="byline" :aria-label="'查看博主 ' + video.blogger.name" hover-class="subtle-pressed" @tap="openBlogger(video.blogger.id)">
               <view class="byline-avatar"><CreatorAvatar :blogger="video.blogger" /></view>
               <text class="creator-name">{{ video.blogger.name }}</text>
               <up-icon name="arrow-right" color="#87575B" size="12" />

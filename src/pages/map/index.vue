@@ -7,7 +7,7 @@ import { shopDetailZoom } from '../../../shared/map-layout'
 import AppTabBar from '../../components/AppTabBar.vue'
 import CardSkeleton from '../../components/CardSkeleton.vue'
 import CardWaterfall from '../../components/CardWaterfall.vue'
-import CreatorAvatar from '../../components/CreatorAvatar.vue'
+import HomeBloggerPanel from '../../components/HomeBloggerPanel.vue'
 import EmptyState from '../../components/EmptyState.vue'
 import HomeShopSearchResults from '../../components/HomeShopSearchResults.vue'
 import RefreshStatus from '../../components/RefreshStatus.vue'
@@ -20,7 +20,9 @@ import { api, errorMessage } from '../../lib/api'
 import { getBloggerDirectory, getHomeBloggers, HOME_BLOGGER_COUNT, loadBloggerDirectory } from '../../lib/blogger-directory'
 import { publicCatalogRevision, sectionRevision } from '../../lib/content-revisions'
 import { appTabBarHeight, compactProfileHeader, exploreHeaderHeight, exploreHeaderLayout as headerLayout } from '../../lib/layout'
+import { createMapDataLoader, type MapFilter, type MapQuery, type MapResult } from '../../lib/map-data'
 import { loadCityOverview } from '../../lib/map-overview'
+import { openBlogger, openShop } from '../../lib/public-navigation'
 import { userPosition } from '../../lib/user-location'
 import { retainSignedImageUrl } from '../../lib/image-source'
 
@@ -47,6 +49,7 @@ const mapFilter = computed(() => ({
   cityCode: cityFocus.value?.city.cityCode,
   categoryId: selectedCategory.value?.id,
 }))
+const mapFilterKey = computed(() => JSON.stringify([bloggerIds.value, cityFocus.value?.city.cityCode || cityFocus.value?.city.name, selectedCategory.value?.id]))
 const creators = shallowRef<Blogger[]>([])
 const homeCreators = computed(() => {
   const extra = selectedBloggers.value.filter(({ id }) => !creators.value.some((blogger) => blogger.id === id))
@@ -71,13 +74,11 @@ const profileOpened = ref(false)
 let viewport: Bounds | undefined
 let viewportMoving = false
 let mapRequest = 0
+const mapLoader = createMapDataLoader(requestMap)
 const pendingMap = ref('')
 const emptyCategory = computed(() => !!selectedCategory.value && !pendingMap.value && !error.value &&
   (cityLayer.value ? summary.value?.cities.length === 0 : shopsLoadedAt > 0 && nearby.value.length === 0))
 const showMapLoading = ref(false)
-type CachedShops = { shops: ShopPoint[]; bounds: Bounds; complete: boolean; filterKey: string; loadedAt: number }
-const overviewCache = new Map<string, { data: MapData; loadedAt: number }>()
-const shopCache = new Map<string, CachedShops>()
 let shopsLoadedAt = 0
 let creatorRequest = 0
 let recommendationRequest = 0
@@ -152,12 +153,6 @@ watch(() => Boolean(pendingMap.value || cityOutlineLoading.value), (loading, _pr
 
 function needsImageRefresh(loadedAt: number) { return Date.now() - loadedAt >= imageRefreshInterval }
 
-function rememberMapResult<T>(cache: Map<string, T>, key: string, value: T) {
-  cache.delete(key)
-  if (cache.size >= 6) cache.delete(cache.keys().next().value!)
-  cache.set(key, value)
-}
-
 function pinId(key: string) {
   const id = pinIds.get(key) ?? pinIds.size + 1
   pinIds.set(key, id)
@@ -177,42 +172,27 @@ const locationGroups = computed(() => {
 })
 
 const cityLayer = computed(() => scale.value < shopDetailZoom && !cityFocus.value)
-const pins = computed<Pin[]>(() => cityLayer.value
-  ? [...cityMarkers.value].map(([id, city]) => ({
-    ...city, id, title: `${city.name.replace(/市$/, '')} ${city.count}`, city: true,
-  }))
-  : [...locationGroups.value].map(([id, group]) => {
-    const shop = group[0]
-    const cardShop = group.find(({ photo, photoFileId }) => photo || photoFileId) ?? shop
-    return {
-      id, lat: shop.lat, lng: shop.lng,
-      card: { name: cardShop.name, address: cardShop.address, photo: cardShop.photo, photoFileId: cardShop.photoFileId, shopCount: group.length },
-      title: group.length === 1 ? shop.name : group.length + ' 家店铺',
-      selected: selectedPinId.value === id,
-    }
-  }))
-
-function bufferedBounds(bounds: Bounds): Bounds {
-  const latitude = (bounds.north - bounds.south) / 4
-  const longitude = Math.max(0, bounds.east - bounds.west) / 4
+const cityPins = computed<Pin[]>(() => [...cityMarkers.value].map(([id, city]) => ({
+  id, lat: city.lat, lng: city.lng, title: `${city.name.replace(/市$/, '')} ${city.count}`, city: true,
+})))
+const shopPins = computed<Pin[]>(() => [...locationGroups.value].map(([id, group]) => {
+  const shop = group[0]
+  const cardShop = group.find(({ photo, photoFileId }) => photo || photoFileId) ?? shop
   return {
-    north: Math.min(90, bounds.north + latitude), south: Math.max(-90, bounds.south - latitude),
-    west: Math.max(-180, bounds.west - longitude), east: Math.min(180, bounds.east + longitude),
+    id, lat: shop.lat, lng: shop.lng,
+    card: { name: cardShop.name, address: cardShop.address, photo: cardShop.photo, photoFileId: cardShop.photoFileId, shopCount: group.length },
+    title: group.length === 1 ? shop.name : group.length + ' 家店铺',
   }
-}
+}))
+const pins = computed(() => {
+  if (cityLayer.value) return cityPins.value
+  const selected = selectedPinId.value
+  return selected === undefined ? shopPins.value : shopPins.value.map((pin) => pin.id === selected ? { ...pin, selected: true } : pin)
+})
 
-function containsViewport(coverage: Bounds, bounds: Bounds) {
-  return bounds.west < bounds.east && coverage.west <= bounds.west && coverage.east >= bounds.east &&
-    coverage.south <= bounds.south && coverage.north >= bounds.north
-}
-
-function intersectViewport(a: Bounds, b: Bounds) {
-  return a.west < b.east && a.east > b.west && a.south < b.north && a.north > b.south
-}
-
-function mapQuery() {
+function mapQuery(): MapQuery | undefined {
   if (viewportMoving) return undefined
-  const filterKey = JSON.stringify([bloggerIds.value, cityFocus.value?.city.cityCode || cityFocus.value?.city.name, selectedCategory.value?.id])
+  const filterKey = mapFilterKey.value
   const filter = mapFilter.value
   if (cityLayer.value) return { key: 'cities:' + filterKey, layer: 'cities', filter, filterKey }
   if (!viewport) return undefined
@@ -221,28 +201,18 @@ function mapQuery() {
   return { key, layer: 'shops', bounds: viewport, filter, filterKey }
 }
 
-async function requestMap(layer: 'cities' | 'shops', filter: typeof mapFilter.value, bounds?: Bounds, cursor?: number) {
-  if (layer === 'cities' && !('bloggerIds' in filter) && !filter.bloggerId && !filter.categoryId) return loadCityOverview()
+async function requestMap(layer: MapQuery['layer'], filter: MapFilter, bounds?: Bounds, cursor?: number) {
+  if (layer === 'cities' && !filter.bloggerIds?.length && !filter.bloggerId && !filter.categoryId) return loadCityOverview()
   const result = await api<MapData>('getMap', { layer, ...filter, bounds, cursor, compact: layer === 'shops' })
-  if ('bloggerIds' in filter && JSON.stringify(result.appliedBloggerIds) !== JSON.stringify(filter.bloggerIds)) {
+  if (filter.bloggerIds && JSON.stringify(result.appliedBloggerIds) !== JSON.stringify(filter.bloggerIds)) {
     throw new Error('多博主筛选暂不可用')
   }
   if (filter.categoryId && result.appliedCategoryId !== filter.categoryId) throw new Error('店铺分类筛选暂不可用')
   return result
 }
 
-async function fetchMapShops(bounds: Bounds, filter: typeof mapFilter.value, isCurrent: () => boolean, limit = 180) {
-  const shops = new Map<string, ShopPoint>()
-  let cursor: number | null | undefined = 0
-  while (cursor != null && shops.size < limit && isCurrent()) {
-    const page = await requestMap('shops', filter, bounds, cursor)
-    for (const shop of page.shops) shops.set(shop.id, shop)
-    cursor = page.next
-  }
-  return { shops, complete: cursor == null }
-}
-
-function showMapShops(result: CachedShops) {
+function showMapResult(result: MapResult) {
+  if (result.layer === 'cities') { summary.value = result.data; return }
   nearby.value = result.shops
   shopsLoadedAt = result.loadedAt
   if (selectedPinId.value !== undefined && !locationGroups.value.has(selectedPinId.value)) selectedPinId.value = undefined
@@ -251,45 +221,21 @@ function showMapShops(result: CachedShops) {
 async function loadMap() {
   const query = mapQuery()
   if (!query) return
-  const { key, layer, bounds, filter, filterKey } = query
+  const { key } = query
   if (pendingMap.value === key) return
-  let denseArea = false
-  if (layer === 'cities') {
-    const cached = overviewCache.get(key)
-    if (cached && !needsImageRefresh(cached.loadedAt)) { summary.value = cached.data; return }
-  } else if (bounds) {
-    for (const [entryKey, entry] of [...shopCache].reverse()) {
-      if (entry.filterKey !== filterKey || needsImageRefresh(entry.loadedAt)) continue
-      if (entryKey === key || (entry.complete && containsViewport(entry.bounds, bounds))) {
-        showMapShops(entry)
-        return
-      }
-      denseArea ||= entry.shops.length >= 60 && intersectViewport(entry.bounds, bounds)
-    }
+  const cached = mapLoader.find(query)
+  if (cached) {
+    error.value = ''
+    showMapResult(cached)
+    return
   }
   const request = ++mapRequest
   const isCurrent = () => request === mapRequest && mapQuery()?.key === key
   pendingMap.value = key
   error.value = ''
   try {
-    if (layer === 'cities') {
-      const result = await requestMap(layer, filter)
-      if (!isCurrent()) return
-      rememberMapResult(overviewCache, key, { data: result, loadedAt: Date.now() })
-      summary.value = result
-      return
-    }
-    if (!bounds) return
-    const coverage = bufferedBounds(bounds)
-    const buffered = scale.value >= 12 && !denseArea ? await fetchMapShops(coverage, filter, isCurrent, 60) : undefined
-    if (!isCurrent()) return
-    const result = buffered?.complete ? buffered : await fetchMapShops(bounds, filter, isCurrent)
-    if (!isCurrent()) return
-    const cached = { shops: [...result.shops.values()], bounds: buffered?.complete ? coverage : bounds,
-      complete: result.complete, filterKey, loadedAt: Date.now(),
-    }
-    rememberMapResult(shopCache, key, cached)
-    showMapShops(cached)
+    const result = await mapLoader.load(query, scale.value >= 12, isCurrent)
+    if (result && isCurrent()) showMapResult(result)
   } catch (failure) {
     if (isCurrent()) error.value = errorMessage(failure)
   } finally {
@@ -305,8 +251,7 @@ function resetMapRequest() {
 
 function refreshMap() {
   resetMapRequest()
-  overviewCache.clear()
-  shopCache.clear()
+  mapLoader.clear()
   return loadMap()
 }
 
@@ -401,9 +346,8 @@ function pickStoreCard(id: number) {
   const group = locationGroups.value.get(id)
   if (group?.length) openShopsAtPin(group)
 }
-function openShop(shop: Shop) { wx.navigateTo({ url: '/pages/shop/index?id=' + encodeURIComponent(shop.id) }) }
 function openShopsAtPin(shops: ShopPoint[], start = 0) {
-  if (shops.length === 1) { openShop(shops[0]); return }
+  if (shops.length === 1) { openShop(shops[0].id); return }
   const remaining = shops.length - start
   const page = shops.slice(start, start + (remaining > 6 ? 5 : 6))
   const itemList = page.map(({ name }) => name)
@@ -412,7 +356,7 @@ function openShopsAtPin(shops: ShopPoint[], start = 0) {
     itemList,
     success: ({ tapIndex }) => {
       if (tapIndex === page.length) openShopsAtPin(shops, start + page.length)
-      else if (page[tapIndex]) openShop(page[tapIndex])
+      else if (page[tapIndex]) openShop(page[tapIndex].id)
     },
   })
 }
@@ -463,8 +407,6 @@ function addBlogger(blogger: Blogger) {
   }
   applyBloggerSelection([...selectedBloggers.value, blogger])
 }
-
-function openCreatorProfile(id: string) { wx.navigateTo({ url: '/pages/blogger/index?id=' + encodeURIComponent(id) }) }
 
 function removeBlogger(id: string) { applyBloggerSelection(selectedBloggers.value.filter((blogger) => blogger.id !== id)) }
 
@@ -685,6 +627,7 @@ onUnload(() => {
   pageActive = false
   invalidateCameraIntent()
   resetMapRequest()
+  mapLoader.clear()
   ++creatorRequest
   ++recommendationRequest
   ++locationRequest
@@ -743,47 +686,13 @@ onUnload(() => {
     </view>
     <view class="creators-recommend">
       <view class="gesture-bar"></view>
-      <view class="creators-panel">
-        <view class="creators-heading">
-          <text class="panel-title">探店博主</text>
-          <button class="creators-more" @click="openBloggers">
-            查看全部<up-icon name="arrow-right" size="10" color="#73151D" />
-          </button>
-        </view>
-        <view v-if="!homeCreators.length && (creatorState === 'idle' || creatorState === 'loading')" class="creators-grid" aria-label="正在加载探店博主">
-          <view v-for="slot in HOME_BLOGGER_COUNT" :key="slot" class="creator">
-            <view class="avatar-border"><view class="creator-skeleton-avatar skeleton" /></view>
-            <view class="creator-skeleton-name skeleton" />
-          </view>
-        </view>
-        <view v-else-if="homeCreators.length" class="creators-grid">
-          <view v-for="blogger in homeCreators" :key="blogger.id" class="creator-entry" :class="{ active: bloggerIds.includes(blogger.id) }">
-            <view class="creator">
-              <button class="creator-avatar-button" :aria-label="'筛选' + blogger.name + '探过的店铺'"
-                :aria-pressed="bloggerIds.includes(blogger.id)" hover-class="none" @tap="addBlogger(blogger)">
-                <view class="avatar-border"><CreatorAvatar :blogger="blogger" :size="90" /></view>
-              </button>
-              <button class="creator-profile" :aria-label="'查看' + blogger.name + '的主页'" hover-class="creator-profile-pressed"
-                @tap="openCreatorProfile(blogger.id)">
-                <text class="creator-name">{{ blogger.name }}</text>
-                <up-icon class="creator-profile-arrow" name="arrow-right" color="var(--creator-link-color)" size="10" aria-hidden="true" />
-              </button>
-            </view>
-            <button v-if="bloggerIds.includes(blogger.id)" class="creator-remove" :aria-label="'取消选中' + blogger.name" @click.stop="removeBlogger(blogger.id)">
-              <text class="creator-remove-icon" aria-hidden="true">×</text>
-            </button>
-          </view>
-        </view>
-        <view v-else class="creator-empty">
-          <button v-if="creatorState === 'error'" class="quiet-link" @click="loadCreators">加载失败，点此重试</button>
-          <EmptyState v-else compact title="暂无已收录博主" />
-        </view>
-      </view>
+      <HomeBloggerPanel :bloggers="homeCreators" :selected-ids="bloggerIds" :state="creatorState"
+        @view-all="openBloggers" @select="addBlogger" @profile="openBlogger" @remove="removeBlogger" @retry="loadCreators" />
 
       <view class="recommend-panel">
         <text class="panel-title">{{ recommendationCity ? recommendationCity + '探店上新' : '店铺推荐' }}</text>
         <CardWaterfall v-if="recommended.length" :items="recommended">
-          <template #default="{ item }"><ShopCard :shop="item" @select="openShop(item)" /></template>
+          <template #default="{ item }"><ShopCard :shop="item" @select="openShop(item.id)" /></template>
         </CardWaterfall>
         <CardSkeleton v-else-if="recommendationState === 'loading'" />
         <view v-else class="empty-recommendations">
@@ -852,27 +761,6 @@ onUnload(() => {
 .gesture-bar { position: absolute; z-index: 1; top: 8rpx; left: 50%; transform: translateX(-50%); width: 90rpx; height: 8rpx; border-radius: 4rpx; background: var(--line); }
 .recommend-panel { margin-top: 20rpx; }
 .panel-title { display: block; font-size: 34rpx; font-weight: 780; margin: 0 0 14rpx 2rpx; line-height: 1.25; }
-.creators-heading { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8rpx; }
-.creators-heading .panel-title { margin-bottom: 0; }
-.creators-more { display: inline-flex; align-items: center; gap: 6rpx; min-height: 58rpx; padding: 0 4rpx 0 18rpx; background: transparent; color: var(--brand); font-size: 24rpx; line-height: 1.25; }
-.creators-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 13rpx 10rpx; }
-.creator-entry { position: relative; min-width: 0; border-radius: 22rpx; }
-.creator-entry.active { background: #F2E1E4; box-shadow: 0 3rpx 0 #D8B0B5, 0 8rpx 14rpx rgba(115, 21, 29, .13); }
-.creator { display: flex; align-items: center; flex-direction: column; justify-content: center; width: 100%; height: 138rpx; box-sizing: border-box; padding: 3rpx; }
-.creator-avatar-button { display: flex; flex: none; justify-content: center; width: 100%; padding: 0; background: transparent; }
-.creator-profile { --creator-link-color: var(--muted); display: flex; flex: 1; align-items: center; justify-content: center; gap: 4rpx; width: 100%; min-height: 0; padding: 0 2rpx; border-radius: 9rpx; background: transparent; color: var(--creator-link-color); line-height: 1.25; font-size: 22rpx; }
-.creator-name { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.creator-profile-arrow { flex: none; }
-.creator-profile-pressed { background: var(--brand-soft); }
-.creator-entry.active .creator-profile { --creator-link-color: var(--brand); font-weight: 750; }
-.avatar-border { border: 3rpx solid transparent; border-radius: 50%; padding: 3rpx; }
-.creator-entry .avatar-border { box-shadow: 0 4rpx 8rpx rgba(69, 15, 22, .17); }
-.creator-entry.active .avatar-border { border-color: #fffefa; background: #fffefa; box-shadow: 0 5rpx 12rpx rgba(115, 21, 29, .24); }
-.creator-remove { position: absolute; z-index: 1; top: -7rpx; right: 0; display: flex; align-items: center; justify-content: center; width: 54rpx; height: 54rpx; padding: 0; background: transparent; }
-.creator-remove-icon { width: 31rpx; height: 31rpx; box-sizing: border-box; border: 2rpx solid #fffefa; border-radius: 50%; background: #73151D; color: #fff; font-size: 26rpx; font-weight: 650; line-height: 26rpx; text-align: center; box-shadow: 0 2rpx 5rpx rgba(115, 21, 29, .22); }
-.creator-skeleton-avatar { width: 90rpx; height: 90rpx; border-radius: 50%; }
-.creator-skeleton-name { width: 64%; height: 14rpx; margin: 13rpx 0 7rpx; border-radius: 7rpx; }
-.creator-empty { display: flex; align-items: center; justify-content: center; height: 245rpx; font-size: 24rpx; }
 .quiet-link { color: var(--brand); background: transparent; font-size: 25rpx; }
 .empty-recommendations { display: block; padding: 8rpx 0 35rpx; text-align: center; }
 </style>

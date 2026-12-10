@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, reactive, ref, shallowReactive } from 'vue'
 import { onPullDownRefresh, onShow } from '@dcloudio/uni-app'
 import AppButton from '../../components/AppButton.vue'
 import AppSearch from '../../components/AppSearch.vue'
@@ -15,8 +15,10 @@ import { feedbackLabels, shopRequestOutcomes, verificationLabels } from '../../.
 import { api, errorMessage } from '../../lib/api'
 import { sectionRevision } from '../../lib/content-revisions'
 import { retainSignedImageUrl } from '../../lib/image-source'
+import { mergePageRows } from '../../lib/paged-records'
 import { commentStates, publishOptions, sections, taskStates, type Section } from './lib/operations'
-import { completeOpsVideoCards, loadOpsVideoBloggers, type OpsVideoListFields } from './lib/ops-video-cards'
+import { completeOpsVideoCards, type OpsVideoListFields } from './lib/ops-video-cards'
+import { loadOperationsChoices } from './lib/operations-choices'
 
 interface Row extends OpsVideoListFields {
   id: string; name?: string; title?: string; city?: string; status: string; verifyStatus?: VerifyStatus
@@ -34,7 +36,8 @@ interface ListState {
   pendingRevision: number
 }
 
-const emptyList = (): ListState => ({ rows: [], cursor: 0, error: '', loading: false, revision: -1, pendingRevision: -1 })
+const emptyList: ListState = { rows: [], cursor: 0, error: '', loading: false, revision: -1, pendingRevision: -1 }
+const maxCachedLists = 12
 type FilterKey = 'status' | 'verifyStatus' | 'bloggerId'
 type FilterOption = { label: string; value: string }
 type FilterControl = { key: FilterKey; label: string; options: FilterOption[] }
@@ -45,13 +48,13 @@ const section = ref<Section>('shops')
 const selections = reactive(Object.fromEntries(sections.map(({ key }) => [key, {
   status: key === 'tasks' || key === 'comments' ? 'pending' : '', verifyStatus: '', bloggerId: '', query: '', submitted: '',
 }])) as Record<Section, ListSelection>)
-const lists = reactive(new Map<string, ListState>())
+const lists = shallowReactive(new Map<string, ListState>())
 const selection = computed(() => selections[section.value])
 const listKey = computed(() => {
   const { status, verifyStatus, bloggerId, submitted } = selection.value
   return JSON.stringify([section.value, status, verifyStatus, bloggerId, submitted])
 })
-const list = computed(() => lists.get(listKey.value) ?? emptyList())
+const list = computed(() => lists.get(listKey.value) ?? emptyList)
 const meituan = ref(false)
 const changing = ref(false)
 let settingsLoaded = false
@@ -93,16 +96,24 @@ async function loadBloggerOptions() {
   const revision = sectionRevision('bloggers')
   if (bloggerOptionsRevision === revision) return
   try {
-    const bloggers = await loadOpsVideoBloggers()
-    if (revision !== sectionRevision('bloggers')) return
-    bloggerOptions.value = Array.from(bloggers, ([value, { name: label }]) => ({ value, label }))
+    const bloggers = await loadOperationsChoices('bloggers')
+    if (revision !== sectionRevision('bloggers') || bloggerOptionsRevision === revision) return
+    bloggerOptions.value = bloggers.map(({ id: value, name: label }) => ({ value, label }))
       .sort((a, b) => a.label.localeCompare(b.label, 'zh-CN'))
     bloggerOptionsRevision = revision
   } catch { /* Keep the previous choices so the list stays usable. */ }
 }
 
 function listRevision(source: Section) {
-  return sectionRevision(source) + (source === 'offers' ? sectionRevision('shops') : 0)
+  return sectionRevision(source) + (source === 'offers' ? sectionRevision('shops') : 0) +
+    (source === 'videos' ? sectionRevision('bloggers') : 0)
+}
+
+function trimListCache() {
+  for (const [key, state] of lists) {
+    if (lists.size <= maxCachedLists) break
+    if (key !== listKey.value && !state.loading) lists.delete(key)
+  }
 }
 
 async function load(append = false, force = false) {
@@ -110,8 +121,10 @@ async function load(append = false, force = false) {
   const { status, verifyStatus, bloggerId, submitted } = selection.value
   const key = listKey.value
   const revision = listRevision(source)
-  if (!lists.has(key)) lists.set(key, emptyList())
-  const state = lists.get(key)!
+  const state = lists.get(key) ?? shallowReactive({ ...emptyList })
+  lists.delete(key)
+  lists.set(key, state)
+  trimListCache()
   if (append && (state.loading || state.cursor === null || state.revision !== revision)) return
   if (!append && !force && state.revision === revision) return
   if (state.loading && state.pendingRevision === revision) return
@@ -120,7 +133,7 @@ async function load(append = false, force = false) {
   state.pendingRevision = revision
   try {
     const result = await api<PageResult<Row> & { appliedFilters?: { verifyStatus?: string; bloggerId?: string } }>('adminList', {
-      section: source, status, verifyStatus, bloggerId, query: submitted, cursor: append ? state.cursor : 0,
+      section: source, status, verifyStatus, bloggerId, query: submitted, cursor: append ? state.cursor : 0, compact: true,
     })
     if (state.pendingRevision !== revision) return
     if ((verifyStatus && result.appliedFilters?.verifyStatus !== verifyStatus) || (bloggerId && result.appliedFilters?.bloggerId !== bloggerId)) {
@@ -134,14 +147,17 @@ async function load(append = false, force = false) {
       if (previous?.thumbnail && row.thumbnailFileId && previous.thumbnailFileId === row.thumbnailFileId) {
         row.thumbnail = retainSignedImageUrl(row.thumbnail, previous.thumbnail)
       }
-      if (row.blogger) row.blogger.avatar = retainSignedImageUrl(row.blogger.avatar, previous?.blogger?.avatar)
+      if (row.blogger) row.blogger = { ...row.blogger, avatar: retainSignedImageUrl(row.blogger.avatar, previous?.blogger?.avatar) }
       return row
     })
-    state.rows = append ? [...new Map([...state.rows, ...rows].map((row) => [row.id, row])).values()] : rows
+    state.rows = append ? mergePageRows(state.rows, rows) : rows
     state.cursor = result.next
     state.revision = revision
   } catch (failure) { if (state.pendingRevision === revision) state.error = errorMessage(failure) }
-  finally { if (state.pendingRevision === revision) state.loading = false }
+  finally {
+    if (state.pendingRevision === revision) state.loading = false
+    trimListCache()
+  }
 }
 
 function loadSettings(force = false) {

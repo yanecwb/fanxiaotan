@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, shallowRef } from 'vue'
 import { onLoad, onReachBottom, onResize } from '@dcloudio/uni-app'
 import type { Blogger, Video } from '../../../shared/domain'
 import AppButton from '../../components/AppButton.vue'
@@ -9,6 +9,9 @@ import EmptyState from '../../components/EmptyState.vue'
 import VideoCard from '../../components/VideoCard.vue'
 import { api, errorMessage } from '../../lib/api'
 import { compactProfileHeader, exploreHeaderHeight } from '../../lib/layout'
+import { retainSignedImageUrl } from '../../lib/image-source'
+import { mergePageRows } from '../../lib/paged-records'
+import { backToExplore } from '../../lib/public-navigation'
 
 type CityShopCount = { name: string; count: number }
 type BloggerResult = {
@@ -19,9 +22,9 @@ type BloggerResult = {
   next: number | null
 }
 
-const profile = ref<Blogger>()
-const videos = ref<Video[]>([])
-const cities = ref<{ name: string; count?: number }[]>([])
+const profile = shallowRef<Blogger>()
+const videos = shallowRef<Video[]>([])
+const cities = shallowRef<{ name: string; count?: number }[]>([])
 const cursor = ref<number | null>(0)
 const error = ref('')
 const busy = ref(false)
@@ -45,22 +48,17 @@ async function load() {
   error.value = ''
   try {
     const result = await api<BloggerResult>('getBlogger', { id, cursor: cursor.value })
+    result.blogger.avatar = retainSignedImageUrl(result.blogger.avatar, profile.value?.avatar)
     profile.value = result.blogger
     if (result.cityShopCounts) cities.value = result.cityShopCounts
     else if (result.cities.length) {
       const seen = new Set(cities.value.map(({ name }) => name))
       cities.value = [...cities.value, ...result.cities.filter((name) => !seen.has(name)).map((name) => ({ name }))]
     }
-    videos.value = [...new Map([...videos.value, ...result.videos].map((video) => [video.id, video])).values()]
+    videos.value = mergePageRows(videos.value, result.videos)
     cursor.value = result.next
   } catch (failure) { error.value = errorMessage(failure) }
   finally { busy.value = false }
-}
-
-function goBack() {
-  const goHome = () => wx.reLaunch({ url: '/pages/map/index' })
-  if (getCurrentPages().length > 1) wx.navigateBack({ fail: goHome })
-  else goHome()
 }
 
 function showMap() {
@@ -82,7 +80,7 @@ onResize(() => { header.value = readHeaderLayout() })
   <view class="profile-page" :style="{ '--explore-header-height': header.height }">
     <view class="profile-banner" :class="{ 'profile-banner--compact': header.compact }">
       <button class="profile-back" :style="{ top: header.navTop, width: header.navSize, height: header.navSize }"
-        aria-label="返回" @tap="goBack">
+        aria-label="返回" @tap="backToExplore">
         <image style="width: 36rpx; height: 36rpx;" src="/static/back.png" mode="aspectFit" />
       </button>
     </view>

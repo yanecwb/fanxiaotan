@@ -1,22 +1,25 @@
 <script setup lang="ts">
-import { ref, shallowRef } from 'vue'
+import { ref } from 'vue'
 import { onLoad, onPullDownRefresh, onShow } from '@dcloudio/uni-app'
 import { chinaDateTime, feedbackLabels, shopRequestOutcomes, type MyActivity, type PageResult } from '../../../shared/domain'
 import AppButton from '../../components/AppButton.vue'
 import EmptyState from '../../components/EmptyState.vue'
 import RefreshStatus from '../../components/RefreshStatus.vue'
-import { api, errorMessage } from '../../lib/api'
+import { api } from '../../lib/api'
 import { sectionRevision } from '../../lib/content-revisions'
 import { retainSignedImageUrl } from '../../lib/image-source'
+import { usePagedRecords } from '../../lib/paged-records'
+import { openShop } from '../../lib/public-navigation'
 
 const kind = ref<MyActivity['kind']>('comments')
-const rows = shallowRef<MyActivity[]>([])
-const next = ref<number | null>(null)
-const loading = ref(false)
-const refreshing = ref(false)
-const loaded = ref(false)
-const initialError = ref('')
-const moreError = ref(false)
+const { rows, next, loading, refreshing, loaded, error: initialError, moreError, load, refreshIfChanged } = usePagedRecords(
+  (cursor) => api<PageResult<MyActivity>>('listMyActivity', { kind: kind.value, cursor }), {
+    revision: () => sectionRevision(kind.value === 'comments' ? 'comments' : 'tasks'),
+    reconcile: (row, previous) => row.shop ? ({
+      ...row, shop: { ...row.shop, photo: retainSignedImageUrl(row.shop.photo, previous?.shop?.photo) },
+    }) : row,
+  },
+)
 
 const commentStatus = { pending: '待审核', approved: '已公开', rejected: '未通过', hidden: '已下架' }
 const feedbackStatus = { pending: '待处理', working: '处理中', done: '已处理' }
@@ -27,40 +30,6 @@ const emptyStates = {
   request: { title: '暂无收录申请', description: '没搜到想去的店？点击「申请收录」推荐给我们。' },
 }
 const skeletons = [1, 2, 3]
-let loadedTaskRevision = -1
-
-async function load(append = false) {
-  if (loading.value || (append && next.value === null)) return
-  const taskRevision = sectionRevision('tasks')
-  loading.value = true
-  refreshing.value = !append && loaded.value
-  initialError.value = ''
-  moreError.value = false
-  try {
-    const result = await api<PageResult<MyActivity>>('listMyActivity', { kind: kind.value, cursor: append ? next.value : 0 })
-    if (append) {
-      rows.value = [...new Map([...rows.value, ...result.rows].map((row) => [row.id, row])).values()]
-    } else {
-      const previousPhotos = new Map(rows.value.map(({ id, shop }) => [id, shop?.photo]))
-      rows.value = result.rows.map((row) => row.shop ? ({
-        ...row, shop: { ...row.shop, photo: retainSignedImageUrl(row.shop.photo, previousPhotos.get(row.id)) },
-      }) : row)
-      loadedTaskRevision = taskRevision
-    }
-    next.value = result.next
-    loaded.value = true
-  } catch (failure) {
-    if (append) moreError.value = true
-    else initialError.value = errorMessage(failure)
-  } finally {
-    loading.value = false
-    refreshing.value = false
-  }
-}
-
-function openShop(shopId: string) {
-  wx.navigateTo({ url: '/pages/shop/index?id=' + encodeURIComponent(shopId) })
-}
 
 function openRequest() {
   wx.navigateTo({ url: '/pages/submit/index?kind=request&from=records' })
@@ -80,7 +49,7 @@ onLoad((options) => {
 })
 
 onShow(() => {
-  if (kind.value === 'request' && loaded.value && loadedTaskRevision !== sectionRevision('tasks')) void load()
+  if (loaded.value) void refreshIfChanged()
 })
 
 onPullDownRefresh(async () => {
@@ -91,7 +60,7 @@ onPullDownRefresh(async () => {
 
 <template>
   <view class="content-shell activity-page">
-    <RefreshStatus :active="kind === 'request' && refreshing" />
+    <RefreshStatus :active="refreshing" />
     <view v-if="kind === 'request'" class="request-toolbar">
       <AppButton icon="plus" size="small" variant="secondary" @click="openRequest">申请收录</AppButton>
     </view>

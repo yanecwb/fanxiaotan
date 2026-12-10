@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, shallowRef } from 'vue'
 import { onLoad, onShow } from '@dcloudio/uni-app'
-import type { AdminChoice, ManagedShop, PageResult, PhotoInput, Poi, PoiSearchResult, ShopRequestOutcome, Task, VisitShopChoice } from '../../../shared/domain'
+import type { AdminChoice, ManagedShop, PhotoInput, Poi, PoiSearchResult, ShopRequestOutcome, Task, VisitShopChoice } from '../../../shared/domain'
 import { chinaDate, feedbackLabels, shopRequestOutcomes } from '../../../shared/domain'
 import AppButton from '../../components/AppButton.vue'
 import AppSearch from '../../components/AppSearch.vue'
@@ -15,6 +15,7 @@ import VisitShopPicker from './components/VisitShopPicker.vue'
 import { api, errorMessage } from '../../lib/api'
 import { markSectionsChanged, sectionRevision } from '../../lib/content-revisions'
 import { sections, type Section } from './lib/operations'
+import { loadOperationsChoices } from './lib/operations-choices'
 import { biliPlatform, catalogFields, offerDefaults, offerFormError, offerSubmitFields, offerTemplate, parseOfferBatch, shopAveragePriceError, shopDealChanges, shopDealError, shopDealsDraft, shopPhotoSaveError } from './lib/operations-editor'
 import type { PreparedImage } from '../../lib/media'
 import { prepareCover, uploadCover, uploadShopPhotos, type ShopPhotoDraft } from './lib/upload-media'
@@ -25,7 +26,9 @@ const requestId = ref('')
 const batch = ref(false)
 const form = ref<Record<string, unknown>>({})
 const loaded = ref(false)
-const shops = ref<AdminChoice[]>([])
+const shops = shallowRef<AdminChoice[]>([])
+const importShopPageSize = 20
+const visibleShopCount = ref(importShopPageSize)
 const task = ref<Task>()
 const relatedShop = ref<ManagedShop & { photos?: PhotoInput[] }>()
 const requestShop = ref<Pick<VisitShopChoice, 'id' | 'name' | 'address' | 'city'>>()
@@ -58,21 +61,12 @@ const batchInput = ref('')
 const action = computed(() => sections.find(({ key }) => key === section.value)!)
 const editorFields = computed(() => catalogFields(section.value))
 const formLabel = { fontWeight: '650', color: '#202b24' }
-const parsedOffers = computed(() => parseOfferBatch(batchInput.value, shops.value))
+const shopsById = computed(() => new Map(shops.value.map((shop) => [shop.id, shop])))
+const visibleImportShops = computed(() => shops.value.slice(0, visibleShopCount.value))
+const parsedOffers = computed(() => parseOfferBatch(batchInput.value, shopsById.value))
 const showShopReview = computed(() => applyReview.value && task.value?.kind === 'feedback' && task.value.status !== 'done' && Boolean(relatedShop.value))
 const showShopEditor = computed(() => section.value === 'shops' || showShopReview.value)
 const hasMapPoint = computed(() => Boolean(form.value.name && form.value.address && Number.isFinite(form.value.lat) && Number.isFinite(form.value.lng)))
-async function shopOptions() {
-  let cursor: number | null = 0
-  const rows: AdminChoice[] = []
-  while (cursor !== null) {
-    const result: PageResult<AdminChoice> = await api('adminOptions', { type: 'shops', cursor })
-    rows.push(...result.rows)
-    cursor = result.next
-  }
-  return rows
-}
-
 async function load(preserveRequestReply = false) {
   const revision = sectionRevision('tasks')
   error.value = ''
@@ -80,7 +74,7 @@ async function load(preserveRequestReply = false) {
     const [existing, request, shopsForImport] = await Promise.all([
       id.value ? api<Record<string, unknown>>('adminRecord', { section: section.value, id: id.value, includeOffers: section.value === 'shops' }) : undefined,
       requestId.value ? api<Task>('adminRecord', { section: 'tasks', id: requestId.value }) : undefined,
-      batch.value ? shopOptions() : [],
+      batch.value ? loadOperationsChoices('shops') : [],
     ])
     const defaults: Partial<Record<Section, object>> = {
       shops: { name: request?.name, city: request?.city, status: 'published', verifyStatus: 'pending' },
@@ -353,10 +347,12 @@ onShow(() => {
         <text class="helper">每个套餐须填写 HTTPS 图片链接。导入后初始为停用。</text>
         <AppButton variant="secondary" size="small" @click="copyText(offerTemplate)">复制模板表头</AppButton>
         <up-textarea v-model="batchInput" class="editor-spaced" :maxlength="-1" height="114" placeholder="在这里粘贴表格单元格" />
-        <up-cell v-for="shop in shops" :key="shop.id" :title="shop.name" value="复制编号" clickable @click="copyText(shop.id)" />
+        <up-cell v-for="shop in visibleImportShops" :key="shop.id" :title="shop.name" value="复制编号" clickable @click="copyText(shop.id)" />
+        <AppButton v-if="visibleShopCount < shops.length" variant="quiet" size="small" @click="visibleShopCount += importShopPageSize">查看更多店铺编号</AppButton>
         <view v-if="parsedOffers.length" class="import-preview">
           <text class="field-label">预览 {{ parsedOffers.length }} 条记录</text>
-          <text v-for="row in parsedOffers" :key="row.line" class="helper" :class="{ 'warning-text': row.error }">第 {{ row.line }} 行 · {{ row.label }}</text>
+          <text v-if="parsedOffers.length > 20" class="helper warning-text">每次最多导入 20 条套餐。</text>
+          <text v-for="row in parsedOffers.slice(0, 20)" :key="row.line" class="helper" :class="{ 'warning-text': row.error }">第 {{ row.line }} 行 · {{ row.label }}</text>
         </view>
       </view>
 

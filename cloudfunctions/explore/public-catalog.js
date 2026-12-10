@@ -4,20 +4,20 @@ const available = { status: 'published' }
 function readyShop(shop) { return shop?.status === 'published' && Boolean(shop.coverImageId) }
 function readyBlogger(blogger) { return blogger?.status === 'active' }
 
-async function all(repo, table, filter, sort = stable) {
+async function all(repo, table, filter, { sort = stable, fields } = {}) {
   const result = []
   for (let offset = 0; ; offset += 80) {
-    const rows = await repo.list(table, filter, { limit: 80, offset, sort })
+    const rows = await repo.list(table, filter, { limit: 80, offset, sort, fields })
     result.push(...rows)
     if (rows.length < 80) return result
   }
 }
 
-async function related(repo, table, key, values, filter = {}, sort) {
+async function related(repo, table, key, values, filter = {}, options) {
   const ids = [...new Set(values.filter(Boolean))]
   const work = []
   for (let offset = 0; offset < ids.length; offset += 20) {
-    work.push(all(repo, table, { ...filter, ids: { ...filter.ids, [key]: ids.slice(offset, offset + 20) } }, sort))
+    work.push(all(repo, table, { ...filter, ids: { ...filter.ids, [key]: ids.slice(offset, offset + 20) } }, options))
   }
   return (await Promise.all(work)).flat()
 }

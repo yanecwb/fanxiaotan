@@ -214,15 +214,15 @@ async function getShopDetail(input, context) {
 }
 
 async function publicVideoShops(repo, videos) {
-  const links = await related(repo, 'links', 'videoId', videos.map(({ id }) => id), undefined, ordered)
+  const links = await related(repo, 'links', 'videoId', videos.map(({ id }) => id), undefined, { sort: ordered })
   const shops = byId((await related(repo, 'shops', '_id', links.map(({ shopId }) => shopId), { match: available })).filter(readyShop))
   const byVideo = group(links.filter(({ shopId }) => shops.has(shopId)), 'videoId')
   return { shops, byVideo }
 }
 
-async function bloggerCityShopCounts(repo, bloggerId) {
-  const videos = await related(repo, 'videos', 'bloggerId', [bloggerId], { match: available })
-  const { shops } = await publicVideoShops(repo, videos)
+async function bloggerOverview(repo, bloggerId) {
+  const videos = await related(repo, 'videos', 'bloggerId', [bloggerId], { match: available }, { fields: [] })
+  const { shops, byVideo } = await publicVideoShops(repo, videos)
   const cities = new Map()
   for (const { city } of shops.values()) {
     if (!city) continue
@@ -231,21 +231,24 @@ async function bloggerCityShopCounts(repo, bloggerId) {
     entry.count += 1
     cities.set(key, entry)
   }
-  return [...cities.values()]
+  return { cityShopCounts: [...cities.values()], eligibleVideoIds: new Set(byVideo.keys()) }
 }
 
 async function getBlogger(input, { repo, media }) {
   const blogger = await repo.get('bloggers', input.id)
   if (!readyBlogger(blogger)) fail('该博主暂不可查看', 'NOT_FOUND')
   const paging = page(input)
+  const overview = paging.offset === 0 ? bloggerOverview(repo, blogger.id) : undefined
   const videoPage = eligiblePage(repo, 'videos', { match: { ...available, bloggerId: blogger.id } }, latestVideos, paging, async (rows) => {
+    if (overview) {
+      const { eligibleVideoIds } = await overview
+      return rows.filter(({ id }) => eligibleVideoIds.has(id))
+    }
     const { byVideo } = await publicVideoShops(repo, rows)
     return rows.filter((row) => byVideo.has(row.id))
   })
-  const [result, cityShopCounts] = await Promise.all([
-    videoPage,
-    paging.offset === 0 ? bloggerCityShopCounts(repo, blogger.id) : undefined,
-  ])
+  const [result, profileOverview] = await Promise.all([videoPage, overview])
+  const cityShopCounts = profileOverview?.cityShopCounts
   const urls = await media.urls([blogger.avatarFileId, ...result.results.map(({ coverFileId }) => coverFileId)])
   const profile = publicBlogger(blogger, urls)
   return {

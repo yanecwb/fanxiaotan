@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, shallowRef } from 'vue'
+import { ref } from 'vue'
 import { onPullDownRefresh, onShow } from '@dcloudio/uni-app'
 import type { PageResult, ShopFavorite } from '../../../shared/domain'
 import AppButton from '../../components/AppButton.vue'
@@ -8,39 +8,17 @@ import RefreshStatus from '../../components/RefreshStatus.vue'
 import { api, errorMessage } from '../../lib/api'
 import { markSectionsChanged, sectionRevision } from '../../lib/content-revisions'
 import { retainSignedImageUrl } from '../../lib/image-source'
+import { usePagedRecords } from '../../lib/paged-records'
+import { openShop } from '../../lib/public-navigation'
 
-const shops = shallowRef<ShopFavorite[]>([])
-const next = ref<number | null>(null)
-const loaded = ref(false)
-const loading = ref(false)
-const error = ref('')
-const moreError = ref(false)
 const removing = ref('')
-let loadedRevision = -1
-
-async function load(append = false) {
-  if (loading.value || removing.value || (append && next.value === null)) return
-  const revision = sectionRevision('favorites')
-  loading.value = true
-  error.value = ''
-  moreError.value = false
-  try {
-    const result = await api<PageResult<ShopFavorite>>('listShopFavorites', { cursor: append ? next.value : 0 })
-    const previous = new Map(shops.value.map((shop) => [shop.id, shop]))
-    const rows = result.rows.map((shop) => ({ ...shop, photo: retainSignedImageUrl(shop.photo, previous.get(shop.id)?.photo) }))
-    if (append) {
-      for (const row of rows) previous.set(row.id, row)
-      shops.value = [...previous.values()]
-    } else shops.value = rows
-    next.value = result.next
-    loaded.value = true
-    loadedRevision = revision
-  } catch (failure) {
-    if (append) moreError.value = true
-    else error.value = errorMessage(failure)
-  } finally { loading.value = false }
-  if (!error.value && !moreError.value && revision !== sectionRevision('favorites')) void load()
-}
+const { rows: shops, next, loaded, loading, refreshing, error, moreError, load, refreshIfChanged, removeLocal } = usePagedRecords(
+  (cursor) => api<PageResult<ShopFavorite>>('listShopFavorites', { cursor }), {
+    revision: () => sectionRevision('favorites'),
+    blocked: () => !!removing.value,
+    reconcile: (shop, previous) => ({ ...shop, photo: retainSignedImageUrl(shop.photo, previous?.photo) }),
+  },
+)
 
 async function removeFavorite(shopId: string) {
   if (removing.value || loading.value) return
@@ -48,22 +26,14 @@ async function removeFavorite(shopId: string) {
   const revision = sectionRevision('favorites')
   try {
     await api('setShopFavorite', { shopId, favorite: false })
-    shops.value = shops.value.filter((shop) => shop.id !== shopId)
-    if (next.value !== null) next.value = Math.max(0, next.value - 1)
     markSectionsChanged('favorites')
-    if (loadedRevision === revision) loadedRevision = sectionRevision('favorites')
+    removeLocal(shopId, revision)
     wx.showToast({ title: '已取消收藏', icon: 'none' })
   } catch (failure) { wx.showToast({ title: errorMessage(failure), icon: 'none' }) }
   finally { removing.value = '' }
 }
 
-function openShop(shop: ShopFavorite) {
-  if (shop.available) wx.navigateTo({ url: '/pages/shop/index?id=' + encodeURIComponent(shop.id) })
-}
-
-onShow(() => {
-  if (loadedRevision !== sectionRevision('favorites')) void load()
-})
+onShow(() => { void refreshIfChanged() })
 
 onPullDownRefresh(async () => {
   try { await load() }
@@ -73,7 +43,7 @@ onPullDownRefresh(async () => {
 
 <template>
   <view class="content-shell favorite-page">
-    <RefreshStatus :active="loaded && loading && !moreError" />
+    <RefreshStatus :active="refreshing" />
     <view class="favorite-list">
       <view v-if="error" class="favorite-error">
         <text>{{ error }}</text>
@@ -89,7 +59,7 @@ onPullDownRefresh(async () => {
         </view>
       </template>
       <view v-for="shop in shops" :key="shop.id" class="favorite-card">
-        <button class="favorite-details" :disabled="!shop.available" :aria-label="shop.name" @tap="openShop(shop)">
+        <button class="favorite-details" :disabled="!shop.available" :aria-label="shop.name" @tap="shop.available && openShop(shop.id)">
           <image v-if="shop.photo" class="favorite-cover" :src="shop.photo" mode="aspectFill" lazy-load aria-hidden="true" />
           <view v-else class="favorite-cover favorite-cover-empty" aria-hidden="true"><up-icon name="photo" size="22" color="#9B7377" /></view>
           <view class="favorite-copy">

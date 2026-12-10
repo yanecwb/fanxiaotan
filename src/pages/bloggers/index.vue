@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, shallowRef } from 'vue'
 import { onLoad, onUnload } from '@dcloudio/uni-app'
 import type { Blogger } from '../../../shared/domain'
 import BloggerTile from '../../components/BloggerTile.vue'
@@ -21,10 +21,12 @@ type GridBounds = {
 }
 
 const columns = 5
-const bloggers = ref(applyLocalBloggerOrder(getBloggerDirectory().bloggers))
+const bloggers = shallowRef(applyLocalBloggerOrder(getBloggerDirectory().bloggers))
 const loading = ref(true)
 const failed = ref(false)
-const drag = ref<Drag>()
+const drag = shallowRef<Drag>()
+const dragPreview = shallowRef({ left: '', top: '' })
+const dropIndex = ref(-1)
 const scrollTarget = ref(0)
 const homeIds = computed(() => new Set(bloggers.value.slice(0, HOME_BLOGGER_COUNT).map(({ id }) => id)))
 
@@ -32,6 +34,7 @@ let bounds: GridBounds | undefined
 let dragScroll: WechatMiniprogram.ScrollViewContext | undefined
 let scrollTop = 0
 let scrollTimer: ReturnType<typeof setInterval> | undefined
+let previewTimer: ReturnType<typeof setTimeout> | undefined
 let lastDragEnd = 0
 
 async function loadBloggers() {
@@ -63,6 +66,23 @@ function updateTarget() {
   active.targetIndex = Math.min(bloggers.value.length - 1, index)
 }
 
+function paintDragPreview() {
+  const active = drag.value
+  if (!active) return
+  const left = active.x + 'px'
+  const top = active.y + 'px'
+  if (dragPreview.value.left !== left || dragPreview.value.top !== top) dragPreview.value = { left, top }
+  dropIndex.value = active.targetIndex
+}
+
+function scheduleDragPreview() {
+  if (previewTimer !== undefined) return
+  previewTimer = setTimeout(() => {
+    previewTimer = undefined
+    paintDragPreview()
+  }, 24)
+}
+
 function scrollAtEdge() {
   const active = drag.value
   if (!active || !bounds) return
@@ -82,6 +102,7 @@ function startDrag(blogger: Blogger, index: number, event: TouchEvent) {
   const touch = event.touches[0] || event.changedTouches[0]
   if (!touch || drag.value) return
   drag.value = { blogger, identifier: touch.identifier, x: touch.clientX, y: touch.clientY, targetIndex: index }
+  paintDragPreview()
   const active = drag.value
   const selector = uni.createSelectorQuery()
   selector.select('#blogger-scroll').fields({ rect: true, size: true, scrollOffset: true, node: true }, () => {})
@@ -100,6 +121,7 @@ function startDrag(blogger: Blogger, index: number, event: TouchEvent) {
       maxScroll: Math.max(0, grid.bottom - viewport.bottom + scrollTop),
     }
     updateTarget()
+    scheduleDragPreview()
     scrollTimer = setInterval(scrollAtEdge, 32)
   })
 }
@@ -112,21 +134,26 @@ function moveDrag(event: TouchEvent) {
   active.x = touch.clientX
   active.y = touch.clientY
   updateTarget()
+  scheduleDragPreview()
 }
 
 function onScroll(event: { detail: { scrollTop: number } }) {
   scrollTop = event.detail.scrollTop
   updateTarget()
+  if (drag.value) scheduleDragPreview()
 }
 
 function cancelDrag() {
   if (scrollTimer) clearInterval(scrollTimer)
   scrollTimer = undefined
+  if (previewTimer !== undefined) clearTimeout(previewTimer)
+  previewTimer = undefined
   if (dragScroll) dragScroll.scrollEnabled = true
   dragScroll = undefined
   bounds = undefined
   if (drag.value) lastDragEnd = Date.now()
   drag.value = undefined
+  dropIndex.value = -1
 }
 
 function finishDrag(event: TouchEvent) {
@@ -169,7 +196,7 @@ onUnload(cancelDrag)
       </view>
       <view v-else-if="bloggers.length" id="blogger-grid" class="blogger-grid directory-grid">
         <button v-for="(blogger, index) in bloggers" :key="blogger.id" class="blogger-grid-button"
-          :class="{ 'home-cell': homeIds.has(blogger.id), 'source-cell': drag?.blogger.id === blogger.id, 'drop-cell': drag?.targetIndex === index }"
+          :class="{ 'home-cell': homeIds.has(blogger.id), 'source-cell': drag?.blogger.id === blogger.id, 'drop-cell': dropIndex === index }"
           :aria-label="blogger.name" @click="selectBlogger(blogger)" @longpress="startDrag(blogger, index, $event)">
           <BloggerTile :blogger="blogger" />
         </button>
@@ -180,7 +207,7 @@ onUnload(cancelDrag)
       <EmptyState v-else title="暂无已收录博主" />
     </scroll-view>
 
-    <view v-if="drag" class="drag-preview" :style="{ left: drag.x + 'px', top: drag.y + 'px' }">
+    <view v-if="drag" class="drag-preview" :style="dragPreview">
       <BloggerTile :blogger="drag.blogger" />
     </view>
   </view>

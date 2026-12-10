@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import { onLoad, onPageScroll, onResize, onShareAppMessage, onShow } from '@dcloudio/uni-app'
 import type { Comment, MiniProgramTarget, Offer, PageResult, ShopDetail, VisitRatings } from '../../../shared/domain'
 import { chinaDate, chinaDateTime, verificationLabels, visitRatingLabels, visitRatingSources } from '../../../shared/domain'
@@ -15,8 +15,10 @@ import { api, errorMessage } from '../../lib/api'
 import { markSectionsChanged, publicCatalogRevision, sectionRevision } from '../../lib/content-revisions'
 import { userPosition } from '../../lib/user-location'
 import { retainSignedImageUrl } from '../../lib/image-source'
+import { mergePageRows } from '../../lib/paged-records'
+import { backToExplore } from '../../lib/public-navigation'
 
-const shop = ref<ShopDetail>()
+const shop = shallowRef<ShopDetail>()
 const cover = computed(() => shop.value?.photo || shop.value?.images[0] || '')
 const shopCategories = computed(() => {
   const categories = shop.value?.categoryPath
@@ -35,7 +37,6 @@ const toolbarStyle = {
   paddingRight: (capsule.left > 0 ? windowWidth - capsule.left + 8 : 110) + 'px',
 }
 const toolbarOpacity = ref(0)
-const toolbarFadeDistance = 0
 let toolbarFadeEnd = 0
 let pageScrollTop = 0
 let darkStatusText = false
@@ -43,7 +44,7 @@ const favorite = ref<boolean>()
 const favoriteSaving = ref(false)
 const pageError = ref('')
 const showSkeleton = computed(() => !shop.value && !pageError.value)
-const comments = ref<Comment[]>([])
+const comments = shallowRef<Comment[]>([])
 const cursor = ref<number | null>(0)
 const commentsLoading = ref(false)
 const commentError = ref('')
@@ -92,12 +93,6 @@ async function toggleFavorite() {
   finally { favoriteSaving.value = false }
 }
 
-function goBack() {
-  const goHome = () => wx.reLaunch({ url: '/pages/map/index' })
-  if (getCurrentPages().length > 1) wx.navigateBack({ fail: goHome })
-  else goHome()
-}
-
 async function load() {
   if (!shopId || detailLoading.value) return
   const firstLoad = !shop.value
@@ -116,6 +111,16 @@ async function load() {
       detail.photo = retainSignedImageUrl(detail.photo, shop.value.photo)
       const images = new Map(shop.value.images.map((url) => [url.split('?')[0], url]))
       detail.images = detail.images.map((url) => retainSignedImageUrl(url, images.get(url.split('?')[0])))
+      const videos = new Map(shop.value.videos.map((video) => [video.id, video]))
+      for (const video of detail.videos) {
+        const previous = videos.get(video.id)
+        video.cover = retainSignedImageUrl(video.cover, previous?.cover)
+        if (video.blogger && previous?.blogger?.id === video.blogger.id) {
+          video.blogger.avatar = retainSignedImageUrl(video.blogger.avatar, previous.blogger.avatar)
+        }
+      }
+      const offers = new Map(shop.value.offers.map((offer) => [offer.id, offer.photo]))
+      for (const offer of detail.offers) offer.photo = retainSignedImageUrl(offer.photo, offers.get(offer.id))
     }
     shop.value = detail
     detailLoadedAt = Date.now()
@@ -133,13 +138,16 @@ async function load() {
 }
 async function loadComments(reset = false) {
   if (commentsLoading.value || (!reset && cursor.value === null)) return
-  if (reset) requestedCommentsRevision = commentsRevision()
+  const revision = commentsRevision()
   commentsLoading.value = true
   commentError.value = ''
   try {
     const data = await api<PageResult<Comment>>('listComments', { shopId, cursor: reset ? 0 : cursor.value })
-    comments.value = reset ? data.rows : [...new Map([...comments.value, ...data.rows].map((item) => [item.id, item])).values()]
+    const previous = new Map(comments.value.map((item) => [item.id, item.author?.avatar]))
+    for (const item of data.rows) if (item.author) item.author.avatar = retainSignedImageUrl(item.author.avatar, previous.get(item.id))
+    comments.value = reset ? data.rows : mergePageRows(comments.value, data.rows)
     cursor.value = data.next
+    if (reset) requestedCommentsRevision = revision
   } catch (failure) { commentError.value = errorMessage(failure) }
   finally { commentsLoading.value = false }
 }
@@ -185,9 +193,7 @@ function feedback() {
 }
 function updateToolbarOpacity() {
   if (!toolbarFadeEnd) return
-  const fadeStart = Math.max(0, toolbarFadeEnd - toolbarFadeDistance)
-  const progress = (pageScrollTop - fadeStart) / (toolbarFadeEnd - fadeStart)
-  const opacity = Math.min(1, Math.max(0, Math.round(progress * 24) / 24))
+  const opacity = pageScrollTop >= toolbarFadeEnd ? 1 : 0
   if (toolbarOpacity.value === opacity) return
   toolbarOpacity.value = opacity
   const darkText = opacity >= 0.625
@@ -241,7 +247,7 @@ onShow(() => {
     <view class="shop-toolbar" :style="toolbarStyle">
       <view class="toolbar-background" :style="{ opacity: toolbarOpacity }" aria-hidden="true" />
       <view class="toolbar-row" :style="{ height: toolbarRowHeight + 'px' }">
-        <button class="tool-button back-button" aria-label="返回" @click="goBack">
+        <button class="tool-button back-button" aria-label="返回" @click="backToExplore">
           <image style="width: 36rpx; height: 36rpx;" src="/static/back.png" mode="aspectFit" />
         </button>
         <view v-if="shop" class="toolbar-actions">

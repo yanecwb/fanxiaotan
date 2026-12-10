@@ -128,11 +128,11 @@ export function shopPhotoSaveError(failure: unknown, hasExternalPhotos: boolean)
 
 export const offerTemplate = '店铺编号\t套餐名称\t现价\t原价\t目标AppID\t页面路径\t有效期\t套餐图片链接'
 
-export function parseOfferBatch(source: string, shops: AdminChoice[]) {
+export function parseOfferBatch(source: string, shops: ReadonlyMap<string, AdminChoice>) {
   const lines = source.split(/\r?\n/).filter((line) => line.trim() && !line.startsWith('店铺编号\t'))
   return lines.map((line, index) => {
     const [shopId, title, price, originalPrice = '', appId = '', path = '', expireAt = '', photoLink = ''] = line.split('\t').map((value) => value.trim())
-    const shop = shops.find(({ id }) => id === shopId)
+    const shop = shops.get(shopId)
     const error = !shop ? '店铺编号不存在' : !title ? '缺少套餐名称'
       : !price || !Number.isFinite(Number(price)) || Number(price) < 0 ? '现价格式有误'
         : !isHttpsImageLink(photoLink) ? '请填写有效的 HTTPS 套餐图片链接' : ''

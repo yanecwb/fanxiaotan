@@ -1,19 +1,20 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, shallowRef } from 'vue'
 import AppButton from '../../../components/AppButton.vue'
 import AppSearch from '../../../components/AppSearch.vue'
 import EmptyState from '../../../components/EmptyState.vue'
 import type { PageResult, Poi, PoiSearchResult, VisitShopChoice } from '../../../../shared/domain'
 import { api, errorMessage } from '../../../lib/api'
+import { mergePageRows } from '../../../lib/paged-records'
 
 defineProps<{ existingOnly?: boolean }>()
 const emit = defineEmits<{ existing: [shop: VisitShopChoice]; newPoint: [point: Poi] }>()
 const searchMap = ref(false)
 const keyword = ref('')
 const city = ref('')
-const rows = ref<VisitShopChoice[]>([])
-const places = ref<Poi[]>([])
-const cities = ref<PoiSearchResult['cities']>([])
+const rows = shallowRef<VisitShopChoice[]>([])
+const places = shallowRef<Poi[]>([])
+const cities = shallowRef<PoiSearchResult['cities']>([])
 const next = ref<number | null>(null)
 const loading = ref(false)
 const checked = ref(false)
@@ -43,13 +44,13 @@ async function search(more = false) {
     if (searchMap.value) {
       const result = await api<PoiSearchResult>('adminPoi', { keyword: keyword.value, city: city.value, pageIndex: next.value ?? 1 })
       if (request !== serial) return
-      places.value = [...new Map([...places.value, ...result.rows].map((item) => [item.id, item])).values()]
+      places.value = mergePageRows(places.value, result.rows)
       cities.value = result.cities
       next.value = result.next
     } else {
       const result = await api<PageResult<VisitShopChoice>>('adminOptions', { type: 'shops', query: keyword.value, cursor: next.value ?? 0 })
       if (request !== serial) return
-      rows.value = [...rows.value, ...result.rows]
+      rows.value = mergePageRows(rows.value, result.rows)
       next.value = result.next
     }
     checked.value = true

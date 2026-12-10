@@ -26,7 +26,7 @@ async function readLegacyBloggers() {
   return bloggers
 }
 
-export function loadOpsVideoBloggers() {
+function loadOpsVideoBloggers() {
   const revision = sectionRevision('bloggers')
   const now = Date.now()
   if (legacyBloggerCache?.revision === revision && now < legacyBloggerCache.expiresAt) return legacyBloggerCache.result

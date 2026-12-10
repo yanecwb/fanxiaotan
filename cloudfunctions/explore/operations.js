@@ -553,6 +553,15 @@ async function reviewComment(input, { repo, operator, now }) {
   return { id: input.id }
 }
 
+const listFields = {
+  shops: ['name', 'city', 'category', 'avgPrice', 'verifyStatus', 'status', 'coverImageId'],
+  bloggers: ['name', 'status', 'avatarFileId'],
+  videos: ['title', 'status', 'bloggerId', 'coverFileId', 'visitDate', 'bilibili'],
+  offers: ['title', 'status', 'shopId', 'price', 'photoFileId'],
+  tasks: ['name', 'city', 'status', 'kind', 'type', 'note', 'outcome'],
+  comments: ['name', 'body', 'status'],
+}
+
 async function adminList(input, { repo, media }) {
   const section = oneOf(input.section, Object.keys(statuses), '管理模块')
   const paging = page(input)
@@ -566,7 +575,10 @@ async function adminList(input, { repo, media }) {
   const query = text(input.query, 60, '查询词')
   const field = { shops: 'name', bloggers: 'name', videos: 'title', offers: 'title', tasks: 'name', comments: 'body' }[section]
   if (query) filter.like = { [field]: query }
-  const rows = await repo.list(section, filter, { ...paging, limit: paging.limit + 1, sort: section === 'tasks' || section === 'comments' ? createdOrder : undefined })
+  const rows = await repo.list(section, filter, {
+    ...paging, limit: paging.limit + 1, sort: section === 'tasks' || section === 'comments' ? createdOrder : undefined,
+    fields: input.compact === true ? listFields[section] : undefined,
+  })
   const items = rows.slice(0, paging.limit)
   const next = rows.length > paging.limit ? paging.offset + paging.limit : null
   if (!items.length || !['shops', 'bloggers', 'videos', 'offers'].includes(section)) return { rows: items, next, appliedFilters }
@@ -653,7 +665,10 @@ const operations = {
     const type = oneOf(input.type, ['shops', 'bloggers'], '候选类型')
     const paging = page(input, 40)
     const query = text(input.query, 60, '名称')
-    const rows = await repo.list(type, query ? { like: { name: query } } : {}, { ...paging, limit: paging.limit + 1, sort: [['name', 'asc'], ['_id', 'asc']] })
+    const rows = await repo.list(type, query ? { like: { name: query } } : {}, {
+      ...paging, limit: paging.limit + 1, sort: [['name', 'asc'], ['_id', 'asc']],
+      fields: type === 'shops' ? ['name', 'city', 'address', 'status', 'coverImageId', 'poiId', 'avgPrice'] : ['name', 'platform', 'profile', 'status'],
+    })
     return {
       rows: rows.slice(0, paging.limit).map((row) => type === 'shops' ? shopOption(row) : {
         id: row.id, name: row.name, platform: row.platform, profile: row.profile, status: row.status, authorized: readyBlogger(row),

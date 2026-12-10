@@ -10,3 +10,14 @@ export function retainSignedImageUrl(next = '', previous = '') {
 export function isHttpsImageLink(link: string) {
   return link.length <= 1200 && /^https:\/\/[^/?#@\s\\]+(?:[/?#][^\s\\]*)?$/i.test(link)
 }
+
+const cloudImageRequests = new Map<string, Promise<string>>()
+
+export function downloadCloudImage(fileId: string) {
+  const pending = cloudImageRequests.get(fileId)
+  if (pending) return pending
+  const request = wx.cloud.downloadFile({ fileID: fileId }).then(({ tempFilePath }) => tempFilePath || '')
+    .finally(() => { cloudImageRequests.delete(fileId) })
+  cloudImageRequests.set(fileId, request)
+  return request
+}

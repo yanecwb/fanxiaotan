@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from 'vue'
+import { downloadCloudImage } from '../lib/image-source'
 
 const props = defineProps<{ url?: string; fileId?: string; lazy?: boolean }>()
 const source = ref('')
@@ -16,9 +17,9 @@ async function showLocalCover() {
   triedCloudFile = true
   downloading = true
   try {
-    const { tempFilePath } = await wx.cloud.downloadFile({ fileID: props.fileId })
+    const path = await downloadCloudImage(props.fileId)
     if (current !== revision) return
-    source.value = tempFilePath || ''
+    source.value = path
     unavailable.value = !source.value
   } catch {
     if (current === revision) unavailable.value = true

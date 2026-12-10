@@ -2,8 +2,8 @@
 import { computed, getCurrentInstance, nextTick, onBeforeUnmount, onMounted, reactive, shallowRef, watch } from 'vue'
 import type { Bounds } from '../../shared/domain'
 import { distanceInMeters, formatDistance, type GeoPoint } from '../../shared/geo-distance'
-import { cameraFrame, cameraStops, fitMapBounds, placeCovers, projectMapPoint, shopDetailZoom, viewportCamera, zoomCameraAt, type Anchor, type Camera, type CameraRequest, type CoverPlacement } from '../../shared/map-layout'
-import { cardGap, cardHeight, cardWidth, downloadMapCover, pinHeight, pinWidth, shopCardAction, type ShopMapCard } from '../lib/map-cover'
+import { cameraFrame, cameraStops, fitMapBounds, mapProjection, placeCovers, projectMapPoint, shopDetailZoom, viewportCamera, zoomCameraAt, type Anchor, type Camera, type CameraRequest, type CoverPlacement } from '../../shared/map-layout'
+import { cardGap, cardHeight, cardWidth, createMapCoverQueue, pinHeight, pinWidth, shopCardAction, type ShopMapCard } from '../lib/map-cover'
 
 export interface Pin { id: number; title: string; lat: number; lng: number; city?: boolean; selected?: boolean; card?: ShopMapCard }
 type ShopPin = Pin & { card: ShopMapCard }
@@ -22,9 +22,7 @@ const coverSize = computed(() => ({ width: Math.min(cardWidth, props.size.width 
 const shopCardStyle = computed(() => `width:${coverSize.value.width}px;height:${cardHeight}px`)
 const displayedCamera = shallowRef(props.camera)
 const renderedPins = shallowRef<Pin[]>([])
-type LocalCover = { path: string; retryAt?: number }
-const localCovers = reactive(new Map<string, LocalCover>())
-const pendingCovers = new Set<string>()
+const covers = createMapCoverQueue(reactive(new Map<string, string>()))
 const platform = wx.getDeviceInfo().platform
 const nativeCamera = platform === 'ios' || platform === 'android'
 type Corner = { latitude: number; longitude: number }
@@ -36,6 +34,7 @@ let disposed = false
 let moving = false
 let gestureBegan = false
 let viewport: Viewport | undefined
+let settledViewport: Viewport | undefined
 let cameraMove: CameraMove | undefined
 let commandRevision = 0
 let readingCamera = false
@@ -46,34 +45,6 @@ let viewTimer: ReturnType<typeof setTimeout> | undefined
 
 function canShowShopCard(pin: Pin): pin is ShopPin {
   return pin.card !== undefined && (showShopCards.value || Boolean(pin.selected && props.outline?.length))
-}
-
-function coverKey({ photo, photoFileId }: ShopMapCard) { return photoFileId || photo || '' }
-
-function coverSource(card: ShopMapCard) {
-  return localCovers.get(coverKey(card))?.path ?? (card.photoFileId ? '' : card.photo || '')
-}
-
-function cacheCover(key: string, cover: LocalCover) {
-  if (!localCovers.has(key) && localCovers.size >= 60) localCovers.delete(localCovers.keys().next().value!)
-  localCovers.set(key, cover)
-}
-
-async function loadLocalCover(card: ShopMapCard, failedSource?: string) {
-  const key = coverKey(card)
-  if (!key || pendingCovers.has(key) || failedSource !== undefined && failedSource !== coverSource(card)) return
-  const cached = localCovers.get(key)
-  if (cached?.path && failedSource) cacheCover(key, { path: '', retryAt: Date.now() + 20000 })
-  if (cached?.path || (cached?.retryAt ?? 0) > Date.now()) return
-  pendingCovers.add(key)
-  if (failedSource) cacheCover(key, { path: '' })
-  try {
-    const path = await downloadMapCover(card)
-    if (!disposed) cacheCover(key, path ? { path } : { path: '', retryAt: Date.now() + 20000 })
-  } catch {
-    if (!disposed) cacheCover(key, { path: '', retryAt: Date.now() + 20000 })
-  }
-  finally { pendingCovers.delete(key) }
 }
 
 function shortLine(value: string) {
@@ -110,18 +81,20 @@ const markers = computed(() => renderedPins.value.map((pin) => {
   }
 }))
 
-const shopCards = computed(() => renderedPins.value.filter(canShowShopCard).flatMap(({ id, lat, lng, card }) => {
+const placedShopCards = computed(() => renderedPins.value.filter(canShowShopCard).flatMap(({ id, lat, lng, card }) => {
   if (!cardPlacements.value[id]) return []
   const { userPosition } = props
   const distance = userPosition === undefined ? '' : formatDistance(userPosition ? distanceInMeters(userPosition, { lat, lng }) : 0)
-  return [{ id, card, photo: coverSource(card), distance }]
+  return [{ id, card, distance }]
 }))
+const shopCards = computed(() => placedShopCards.value.map((item) => ({ ...item, photo: covers.source(item.card) })))
 const cityPolygons = computed(() => (props.outline || []).map((points) => ({
   points, strokeWidth: 2, strokeColor: '#73151D', fillColor: '#73151D12', level: 'belowlabels',
 })))
 
 function freezePins() {
   if (pinTimer) clearTimeout(pinTimer)
+  covers.pause()
 }
 
 function updateCardZoom(zoom: number) {
@@ -140,10 +113,12 @@ function layoutCards() {
   if (!view || !nextPins.some(canShowShopCard)) {
     renderedPins.value = nextPins
     if (Object.keys(cardPlacements.value).length) cardPlacements.value = {}
+    covers.show([])
     return
   }
   renderedPins.value = nextPins
   const { width, height } = props.size
+  const project = mapProjection(view.bounds, width, height)
   const candidates = new Map<number, ShopPin>()
   const points: Anchor[] = []
   const actionRows = props.showNational ? 4 : 3
@@ -153,7 +128,7 @@ function layoutCards() {
     { left: 0, top: height - 23, right: 100, bottom: height },
   ]
   for (const pin of nextPins) {
-    const point = projectMapPoint(pin.lat, pin.lng, view.bounds, width, height)
+    const point = project?.(pin.lat, pin.lng)
     if (!point) continue
     const { x, y } = point
     if (x < -pinWidth || x > width + pinWidth || y < 0 || y > height + pinHeight) continue
@@ -169,10 +144,7 @@ function layoutCards() {
     previous[id]?.offsetX !== offsetX || previous[id]?.below !== below)) {
     cardPlacements.value = Object.fromEntries(shown.map((placement) => [placement.id, placement]))
   }
-  for (const { id } of shown) {
-    const { card } = candidates.get(id)!
-    if (card.photoFileId) void loadLocalCover(card)
-  }
+  covers.show(shown.map(({ id }) => candidates.get(id)!.card))
 }
 
 function normalizedViewport(scale: number | undefined, region: NativeRegion | undefined, center?: Corner): Viewport | undefined {
@@ -222,6 +194,7 @@ function finishViewport(next: Viewport, force = false) {
   viewport = next
   if (move?.following && !force) { applyCamera(move.following); return true }
   cameraMove = undefined
+  settledViewport = next
   const { bounds, zoom } = next
   const changed = moving || !previous || previous.zoom !== zoom ||
     bounds.north !== previous.bounds.north || bounds.south !== previous.bounds.south ||
@@ -248,6 +221,7 @@ function scheduleRegion(delay = 70, attempt = 0) {
       finishViewport(next, true)
     } else {
       cameraMove = undefined
+      settledViewport = undefined
       moving = false
       schedulePins()
       emit('region')
@@ -276,6 +250,7 @@ async function writeCamera(move: CameraMove) {
 
 function applyCamera(target: Camera, following?: Camera, allowNative = true) {
   stopRegionRead()
+  settledViewport = undefined
   const points = allowNative && nativeCamera && viewport ? cameraFrame(viewport.bounds, viewport.zoom, target) : undefined
   const move = { target, following }
   cameraMove = move
@@ -298,12 +273,14 @@ function cancelCameraCommand() {
 
 async function moveFromNativeView(plan: (view: Viewport, from: Camera) => Camera[]) {
   if (!map || disposed) return
+  const settled = settledViewport
+  settledViewport = undefined
   cancelCameraCommand()
   const revision = commandRevision
   readingCamera = true
   moving = true
   freezePins()
-  let view = await readNativeViewport()
+  let view = settled || await readNativeViewport()
   if (revision !== commandRevision) return
   if (!view) view = await readNativeViewport()
   if (revision !== commandRevision) return
@@ -358,11 +335,13 @@ function interruptCamera() {
 }
 
 function onMapTouch() {
+  settledViewport = undefined
   emit('interaction')
   interruptCamera()
 }
 
 function startGesture() {
+  settledViewport = undefined
   cancelCameraCommand()
   emit('regionStart')
   moving = true
@@ -376,6 +355,7 @@ function region(event: { type: string; causedBy?: string; detail?: {
   const type = detail?.type || event.type
   const cause = detail?.causedBy || event.causedBy
   const gesture = cause === 'gesture' || cause === 'drag' || cause === 'scale'
+  if (type === 'begin') settledViewport = undefined
   if (type === 'begin' && (gesture || !cause && !cameraMove && !readingCamera)) {
     gestureBegan = true
     startGesture()
@@ -388,6 +368,7 @@ function region(event: { type: string; causedBy?: string; detail?: {
   const next = normalizedViewport(detail?.scale, detail?.region, detail?.centerLocation)
   if (next) finishViewport(next)
   else if (!cameraMove) {
+    settledViewport = undefined
     if (typeof detail?.scale === 'number' && Number.isFinite(detail.scale)) updateCardZoom(detail.scale)
     scheduleRegion()
   }
@@ -419,13 +400,20 @@ onBeforeUnmount(() => {
   disposed = true
   cancelCameraCommand()
   freezePins()
+  covers.dispose()
 })
+watch(() => props.pins, () => schedulePins(), { flush: 'post' })
+watch(() => [props.size.width, props.size.height], ([width, height], [oldWidth, oldHeight]) => {
+  if (width === oldWidth && height === oldHeight) return
+  settledViewport = undefined
+  if (!moving) scheduleRegion()
+  schedulePins()
+}, { flush: 'post' })
 watch(() => props.camera, (camera) => animateCamera(camera), { flush: 'post' })
-watch([() => props.pins, () => props.size], () => schedulePins(), { flush: 'post' })
 </script>
 
 <template>
-  <view class="map-viewport" :style="{ height: size.height*2 +'rpx' }">
+  <view class="map-viewport" :style="{ height: size.height + 'px' }">
     <map id="native-explore-map" class="map-surface" :latitude="displayedCamera.lat" :longitude="displayedCamera.lng" :scale="displayedCamera.zoom"
       :min-scale="minZoom" :show-location="showLocation"
       :markers="markers" :polygons="cityPolygons" :enable-poi="true" :enable-rotate="false" :enable-overlooking="false"
@@ -435,7 +423,7 @@ watch([() => props.pins, () => props.size], () => schedulePins(), { flush: 'post
           <cover-view class="shop-callout" :style="shopCardStyle">
             <cover-view class="shop-callout-thumb">
               <cover-image v-if="item.photo" class="shop-callout-photo" :src="item.photo" mode="aspectFill"
-                @error="loadLocalCover(item.card, item.photo)" />
+                @error="covers.retry(item.card, item.photo)" />
             </cover-view>
             <cover-view class="shop-callout-copy">
               <cover-view class="shop-callout-title">{{ item.card.name }}</cover-view>
@@ -489,7 +477,7 @@ watch([() => props.pins, () => props.size], () => schedulePins(), { flush: 'post
 .map-loading-content { display: flex; align-items: center; gap: 8rpx; min-height: 40rpx; }
 .map-loading-text { display: block; font-size: 22rpx; line-height: 30rpx; white-space: nowrap; }
 .map-loading-icon { display: block; flex: none; width: 30rpx; height: 30rpx; will-change: transform; }
-.map-actions { position: absolute; z-index: 1; right: 36rpx; bottom: 170rpx; display: flex; flex-direction: column; gap: 30rpx; pointer-events: none; }
+.map-actions { position: absolute; z-index: 1; right: 36rpx; bottom: 160rpx; display: flex; flex-direction: column; gap: 30rpx; pointer-events: none; }
 .map-action { display: flex; align-items: center; justify-content: center; padding: 0; background: transparent; pointer-events: auto; }
 /* .map-zoom-action, .map-zoom-action[disabled] { box-shadow: 0 2rpx 7rpx rgba(67, 27, 32, .16); } */
 .action-icon { display: block; width: 42rpx; height: 42rpx; }

@@ -59,9 +59,10 @@ function createDatabase(db, handle = db) {
         throw error
       }
     },
-    async list(key, filter = {}, { limit = 40, offset = 0, sort = [['updatedAt', 'desc']] } = {}) {
+    async list(key, filter = {}, { limit = 40, offset = 0, sort = [['updatedAt', 'desc']], fields } = {}) {
       let query = table(key).where(condition(filter))
       for (const [field, direction] of sort) query = query.orderBy(field, direction)
+      if (fields) query = query.field({ _id: true, ...Object.fromEntries(fields.map((field) => [field, true])) })
       const { data } = await query.skip(offset).limit(limit).get()
       return data.map(fromDocument)
     },

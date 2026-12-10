@@ -72,14 +72,20 @@ export function cameraFrame(bounds: Bounds, zoom: number, target: Camera) {
   ]
 }
 
-export function projectMapPoint(lat: number, lng: number, bounds: Bounds, width: number, height: number) {
+export function mapProjection(bounds: Bounds, width: number, height: number) {
   const longitudeSpan = bounds.east - bounds.west
   const north = mercatorLatitude(bounds.north)
   const latitudeSpan = north - mercatorLatitude(bounds.south)
-  if (!(longitudeSpan > 0 && latitudeSpan > 0 && width > 0 && height > 0)) return null
-  const x = (lng - bounds.west) / longitudeSpan * width
-  const y = (north - mercatorLatitude(lat)) / latitudeSpan * height
-  return Number.isFinite(x) && Number.isFinite(y) ? { x, y } : null
+  if (!(longitudeSpan > 0 && latitudeSpan > 0 && width > 0 && height > 0)) return
+  return (lat: number, lng: number) => {
+    const x = (lng - bounds.west) / longitudeSpan * width
+    const y = (north - mercatorLatitude(lat)) / latitudeSpan * height
+    return Number.isFinite(x) && Number.isFinite(y) ? { x, y } : null
+  }
+}
+
+export function projectMapPoint(lat: number, lng: number, bounds: Bounds, width: number, height: number) {
+  return mapProjection(bounds, width, height)?.(lat, lng) ?? null
 }
 
 function overlaps(a: Rectangle, b: Rectangle) {
@@ -88,21 +94,23 @@ function overlaps(a: Rectangle, b: Rectangle) {
 
 export function placeCovers(anchors: Anchor[], width: number, height: number, exclusions: Rectangle[],
   cover: { width: number; height: number }, pin: { width: number; height: number; gap: number }) {
-  const distance = (point: Anchor) => Math.hypot(point.x - width / 2, point.y - height / 2)
-  const ordered = [...anchors].sort((a, b) => Number(Boolean(b.selected)) - Number(Boolean(a.selected)) || distance(a) - distance(b) || a.id - b.id)
+  const centerX = width / 2
+  const centerY = height / 2
+  const ordered = anchors.filter(({ x, y }) => x >= pin.width / 2 && x <= width - pin.width / 2 && y >= 0 && y <= height)
+    .map((point) => ({ point, distance: (point.x - centerX) ** 2 + (point.y - centerY) ** 2 }))
+    .sort((a, b) => Number(Boolean(b.point.selected)) - Number(Boolean(a.point.selected)) || a.distance - b.distance || a.point.id - b.point.id)
   const accepted: CoverPlacement[] = []
   const occupied = [...exclusions]
   const margin = 4
   const inset = Math.ceil(pin.width / 2) + margin
   const offsets = [cover.width / 2, inset, cover.width - inset]
-  for (const point of ordered) {
-    if (point.x < pin.width / 2 || point.x > width - pin.width / 2 || point.y < 0 || point.y > height) continue
+  for (const { point } of ordered) {
+    const above = point.y - pin.height - pin.gap - cover.height
+    const below = point.y + pin.gap
     for (const offsetX of offsets) {
       const left = point.x - offsetX - margin
       const right = left + cover.width + margin * 2
       if (left < 3 || right > width - 3) continue
-      const above = point.y - pin.height - pin.gap - cover.height
-      const below = point.y + pin.gap
       const top = [above, below].find((y) => {
         const rectangle = { left, right, top: y - margin, bottom: y + cover.height + margin }
         return rectangle.top >= 3 && rectangle.bottom <= height - 3 && !occupied.some((area) => overlaps(rectangle, area))

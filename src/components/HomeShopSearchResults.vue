@@ -4,6 +4,8 @@ import type { Shop } from '../../shared/domain'
 import { verificationLabels } from '../../shared/domain'
 import { api, errorMessage } from '../lib/api'
 import { loadCityOverview } from '../lib/map-overview'
+import { mergePageRows } from '../lib/paged-records'
+import { openShop } from '../lib/public-navigation'
 import EmptyState from './EmptyState.vue'
 
 type ShopMatch = Shop & { count: number }
@@ -32,7 +34,7 @@ async function search(append = false) {
     })
     if (request !== serial) return
     if (props.categoryId && result.appliedCategoryId !== props.categoryId) throw new Error('店铺分类筛选暂不可用')
-    results.value = append ? [...results.value, ...result.results] : result.results
+    results.value = append ? mergePageRows(results.value, result.results) : result.results
     next.value = result.next
   } catch (failure) {
     if (request === serial) error.value = errorMessage(failure)
@@ -46,10 +48,6 @@ watch([() => props.keyword, () => props.categoryId, city], () => { void search()
 function changeCity(event: { detail: { value: string | number } }) {
   const index = Number(event.detail.value)
   city.value = index > 0 ? cities.value[index] || '' : ''
-}
-
-function pick(shop: ShopMatch) {
-  uni.navigateTo({ url: `/pages/shop/index?id=${encodeURIComponent(shop.id)}` })
 }
 
 function openRequest() {
@@ -74,7 +72,7 @@ onBeforeUnmount(() => { ++serial })
       <button class="results-close" aria-label="收起搜索结果" @tap="emit('close')">收起</button>
     </view>
     <scroll-view v-if="results.length" scroll-y class="results-list" :style="{ height: resultsHeight }">
-      <button v-for="result in results" :key="result.id" class="result" @tap="pick(result)">
+      <button v-for="result in results" :key="result.id" class="result" @tap="openShop(result.id)">
         <image v-if="result.photo" class="store-photo" :src="result.photo" mode="aspectFill" lazy-load />
         <view v-else class="store-photo store-monogram">{{ result.name.slice(0, 1) }}</view>
         <view class="result-main">
