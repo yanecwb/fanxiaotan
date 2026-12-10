@@ -568,7 +568,7 @@ function locateFromMap() {
 }
 
 async function loadTaglineFont() {
-  const fileID = 'cloud://cloud1-d5ghf8a8if918ca0b.636c-cloud1-d5ghf8a8if918ca0b-1539100770/ShanHaiXiaRiYanHuoW-2.ttf'
+  const fileID = 'cloud://cloud1-d5ghf8a8if918ca0b.636c-cloud1-d5ghf8a8if918ca0b-1539100770/compressed-ShanHaiXiaRiYanHuoW-2.ttf'
   const [major, minor, patch] = (wx.getAppBaseInfo?.().SDKVersion ?? '0.0.0').split('.').map(Number)
   const supportsDataUrl = major > 3 || (major === 3 && (minor > 7 || (minor === 7 && patch >= 9)))
   try {

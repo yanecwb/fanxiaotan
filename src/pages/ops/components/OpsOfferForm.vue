@@ -52,7 +52,7 @@ async function preparePhoto(paths: string[]) {
           <PhotoSizeBadge v-if="form.pendingPhoto" :bytes="form.pendingPhoto.bytes" />
         </view>
         <button class="offer-photo-remove" :disabled="disabled || uploading" aria-label="移除套餐图片" @click="setPhoto('')">
-          <image src="/static/del.png" mode="aspectFit" />
+          <image class="offer-photo-remove-icon" src="/static/del.png" mode="aspectFit" />
         </button>
       </template>
       <PhotoPicker v-else :remaining="1" label="相册或拍照" :loading="uploading" :disabled="disabled || uploading"
@@ -67,5 +67,5 @@ async function preparePhoto(paths: string[]) {
 .offer-photo-actions { display: flex; align-items: center; gap: 14rpx; }
 .offer-photo-preview { position: relative; width: 164rpx; height: 114rpx; overflow: hidden; border-radius: 10rpx; background: var(--brand-soft); }
 .offer-photo-remove { display: flex; align-items: center; justify-content: center; width: 60rpx; height: 60rpx; margin: 0; padding: 0; border-radius: 14rpx; background: var(--brand-soft); }
-.offer-photo-remove image { width: 30rpx; height: 30rpx; }
+.offer-photo-remove-icon { width: 30rpx; height: 30rpx; }
 </style>

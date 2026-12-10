@@ -35,6 +35,7 @@ const allChecked = computed(() => selectedChecks.value.length === verificationCh
 const photoUploading = ref(false)
 const offerUploading = ref(false)
 const uploading = computed(() => photoUploading.value || offerUploading.value)
+const busy = computed(() => props.disabled || uploading.value)
 
 function setChecks(values: string[]) {
   emit('update:checks', verificationChecks.map((_, index) => values.includes(String(index))))
@@ -83,7 +84,7 @@ function setOfferUploading(value: boolean) {
 </script>
 
 <template>
-  <view class="shop-form" :class="{ embedded, 'shop-form-busy': disabled || uploading }">
+  <view class="shop-form" :class="{ embedded, 'shop-form-busy': busy }">
     <view class="shop-form-section">
       <up-form :model="form" label-position="top" label-width="100%" :label-style="labelStyle">
         <OpsField v-for="field in fields" :key="field.name" :field="field" :model-value="form[field.name]"
@@ -103,22 +104,22 @@ function setOfferUploading(value: boolean) {
           <text class="micro">{{ index === 0 ? '封面' : '第 ' + (index + 1) + ' 张' }}</text>
           <view class="shop-photo-actions">
             <AppButton v-if="index > 0" variant="quiet" size="small" :disabled="uploading" @click="movePhoto(index, 0)">设为封面</AppButton>
-            <button v-if="index > 0" class="shop-photo-action" :disabled="disabled || uploading" aria-label="上移图片"
+            <button v-if="index > 0" class="shop-photo-action" :disabled="busy" aria-label="上移图片"
               @click="movePhoto(index, index - 1)">
-              <image src="/static/move_up.png" mode="aspectFit" />
+              <image class="shop-photo-icon" src="/static/move_up.png" mode="aspectFit" />
             </button>
-            <button v-if="index < photos.length - 1" class="shop-photo-action" :disabled="disabled || uploading" aria-label="下移图片"
+            <button v-if="index < photos.length - 1" class="shop-photo-action" :disabled="busy" aria-label="下移图片"
               @click="movePhoto(index, index + 1)">
-              <image src="/static/move_down.png" mode="aspectFit" />
+              <image class="shop-photo-icon" src="/static/move_down.png" mode="aspectFit" />
             </button>
-            <button class="shop-photo-action" :disabled="disabled || uploading" aria-label="移除图片"
+            <button class="shop-photo-action" :disabled="busy" aria-label="移除图片"
               @click="emit('update:photos', photos.filter((_, i) => i !== index))">
-              <image src="/static/del.png" mode="aspectFit" />
+              <image class="shop-photo-icon" src="/static/del.png" mode="aspectFit" />
             </button>
           </view>
         </view>
       </view>
-      <PhotoPicker :remaining="9 - photos.length" label="相册或拍照" :disabled="disabled || uploading" :loading="photoUploading"
+      <PhotoPicker :remaining="9 - photos.length" label="相册或拍照" :disabled="busy" :loading="photoUploading"
         @select="preparePhotos" @link="addPhotoLink" @error="emit('error', $event)" />
     </view>
 
@@ -153,8 +154,8 @@ function setOfferUploading(value: boolean) {
 .shop-form-photo, .shop-photo-actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10rpx;  }
 .shop-form-photo { margin: 0 0 13rpx; }
 .shop-photo-action { display: flex; flex: none; align-items: center; justify-content: center; width: 60rpx; height: 60rpx; padding: 0; border-radius: 18rpx; background: var(--brand-soft); }
-.shop-photo-action image { display: block; width: 30rpx; height: 30rpx; }
-.shop-photo-action[disabled] { opacity: 0.5; }
+.shop-photo-icon { display: block; width: 30rpx; height: 30rpx; }
+.shop-form-busy .shop-photo-action { opacity: 0.5; }
 .shop-checks-header { display: flex; align-items: center; justify-content: space-between; gap: 12rpx; }
 .shop-checks-header .section-title { margin-bottom: 0; }
 .shop-checks { display: block; margin: 14rpx 0; }

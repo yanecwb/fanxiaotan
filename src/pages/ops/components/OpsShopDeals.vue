@@ -69,7 +69,7 @@ function setUploading(value: boolean) {
       <view v-for="offer in modelValue.offers" :key="offer.key" class="deal-entry">
         <view class="deals-toolbar">
           <button class="deal-open" :disabled="uploading" @click="opened = opened === offer.key ? '' : offer.key">
-            <text>{{ offer.form.title || '新套餐' }}</text>
+            <text class="deal-title">{{ offer.form.title || '新套餐' }}</text>
             <up-icon :name="opened === offer.key ? 'arrow-up' : 'arrow-down'" size="12" />
           </button>
           <AppButton v-if="!offer.form.id" variant="quiet" size="small" :disabled="uploading" @click="removeDraft(offer.key)">移除</AppButton>
@@ -100,5 +100,5 @@ function setUploading(value: boolean) {
 .deal-entry { padding: 10rpx 16rpx 14rpx; border: 1px solid var(--line); border-radius: 12rpx; }
 .deal-open { display: flex; align-items: center; justify-content: space-between; gap: 10rpx; flex: 1; min-width: 0; margin: 0; padding: 6rpx 0; border-radius: 0; background: transparent; color: var(--ink); font-size: 27rpx; font-weight: 650; text-align: left; }
 .deal-open::after { border: 0; }
-.deal-open text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.deal-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 </style>
