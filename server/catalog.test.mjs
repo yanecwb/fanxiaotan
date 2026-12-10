@@ -116,6 +116,73 @@ async function published(context) {
   return { first, second, author, nextAuthor, firstVideo, secondVideo }
 }
 
+test('探店评价按视频和店铺分别保存，编辑可清除，旧客户端保存不会覆盖', async () => {
+  const context = fixture()
+  const { first, second, author, firstVideo, secondVideo } = await published(context)
+  const visit = {
+    requestId: 'rate-visit', video: await context.repo.get('videos', firstVideo.id), blogger: { id: author.id },
+    shops: [
+      { id: first.id, visitRatings: { blogger: 5, audience: 3 } },
+      { id: second.id, visitRatings: { audience: 2 } },
+    ],
+  }
+  await assert.rejects(operations.adminSaveVisit({
+    ...visit, shops: [{ id: first.id, visitRatings: { blogger: 6 } }],
+  }, context), /博主评价等级无效/)
+  await operations.adminSaveVisit(visit, context)
+
+  const detail = (id) => catalog.getShopDetail({ id }, context)
+  const readVideo = () => operations.adminRecord({ section: 'videos', id: firstVideo.id, includeVisitDetails: true }, context)
+  const savedVideo = await readVideo()
+  assert.deepEqual(savedVideo.visitShops.map(({ visitRatings }) => visitRatings), [{ blogger: 5, audience: 3 }, { audience: 2 }])
+  assert.deepEqual((await detail(first.id)).videos.find(({ id }) => id === firstVideo.id).visitRatings, { blogger: 5, audience: 3 })
+  assert.equal((await detail(first.id)).videos.find(({ id }) => id === secondVideo.id).visitRatings, undefined)
+  assert.deepEqual((await detail(second.id)).videos[0].visitRatings, { audience: 2 })
+
+  await operations.adminSaveVideo({ ...savedVideo, title: '修改标题' }, context)
+  assert.deepEqual((await readVideo()).visitShops[0].visitRatings, { blogger: 5, audience: 3 })
+  await operations.adminSaveVisit({
+    ...visit, requestId: 'clear-rating', video: await readVideo(),
+    shops: [{ id: second.id }, { id: first.id, visitRatings: {} }],
+  }, context)
+  assert.deepEqual((await readVideo()).visitShops.map(({ visitRatings }) => visitRatings), [{ audience: 2 }, undefined])
+  assert.equal((await detail(first.id)).videos.find(({ id }) => id === firstVideo.id).visitRatings, undefined)
+})
+
+test('博主页首屏显示全部城市的公开店铺数，多条视频关联同一家店时只计一次', async () => {
+  const context = fixture()
+  const { first, author, nextAuthor, firstVideo } = await published(context)
+  const { repo } = context
+  await repo.put('shops', { ...shopFields, id: 'beijing', city: '北京市', cityCode: '110100', coverImageId: 'cover' })
+  await repo.put('shops', { ...shopFields, id: 'shanghai', city: '上海市', cityCode: '310100', coverImageId: 'cover' })
+  await repo.put('shops', { ...shopFields, id: 'archived', status: 'archived', city: '广州市', coverImageId: 'cover' })
+
+  const originalVideo = await repo.get('videos', firstVideo.id)
+  for (let index = 0; index < 20; index += 1) {
+    const videoId = 'recent-' + index
+    await repo.put('videos', { ...originalVideo, id: videoId, publishedAt: '2026-12-01' })
+    await repo.put('links', { id: videoId, videoId, shopId: first.id })
+  }
+  await repo.put('videos', { ...originalVideo, id: 'older', publishedAt: '2026-01-01' })
+  await repo.put('links', { id: 'older', videoId: 'older', shopId: 'beijing' })
+  await repo.put('links', { id: 'older-archived', videoId: 'older', shopId: 'archived' })
+  await repo.put('videos', { ...originalVideo, id: 'draft', status: 'draft' })
+  await repo.put('links', { id: 'draft', videoId: 'draft', shopId: 'shanghai' })
+  await repo.put('videos', { ...originalVideo, id: 'other-author', bloggerId: nextAuthor.id })
+  await repo.put('links', { id: 'other-author', videoId: 'other-author', shopId: 'shanghai' })
+
+  const firstPage = await catalog.getBlogger({ id: author.id }, context)
+  assert.equal(firstPage.videos.length, 20)
+  assert.ok(!firstPage.videos.some(({ id }) => id === 'older'))
+  assert.deepEqual(Object.fromEntries(firstPage.cityShopCounts.map(({ name, count }) => [name, count])), {
+    成都: 2,
+    北京市: 1,
+  })
+  const nextPage = await catalog.getBlogger({ id: author.id, cursor: firstPage.next }, context)
+  assert.ok(nextPage.videos.some(({ id }) => id === 'older'))
+  assert.equal(nextPage.cityShopCounts, undefined)
+})
+
 test('发布店铺需要封面，视频草稿也需要原片链接', async () => {
   const context = fixture()
   await assert.rejects(operations.adminSaveShop({ ...shopFields, photos: [] }, context), /至少一张图片/)

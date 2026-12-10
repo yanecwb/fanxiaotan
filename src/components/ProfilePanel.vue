@@ -118,7 +118,7 @@ watch(() => props.active, (active) => { if (active && !error.value) void load() 
 <template>
   <view class="profile-screen" :class="{ 'profile-screen--compact': compact }">
     <RefreshStatus :active="!!myProfile && profileRefreshing" />
-    <view class="profile-banner" aria-hidden="true" />
+    <view class="profile-banner" :class="{ 'profile-banner--compact': compact }" aria-hidden="true" />
     <view class="profile-body">
       <view class="profile-identity">
         <view class="identity-row">
@@ -202,7 +202,6 @@ watch(() => props.active, (active) => { if (active && !error.value) void load() 
 
 <style scoped>
 .profile-screen { display: flex; flex-direction: column; box-sizing: border-box; height: 100vh; padding-bottom: calc(var(--explore-tabbar-height) + 12px); background: var(--paper); }
-.profile-banner { flex: none; height: var(--explore-header-height); background: #591219 url('https://pub-fa234d73b115449b81ada5c631af54af.r2.dev/Shops_Img/regrgergt.png') bottom / cover no-repeat; }
 .profile-body { position: relative; padding: 0 24rpx 34rpx; background: var(--paper); }
 .profile-identity { padding: 0 9rpx 0; }
 .identity-row { display: flex; align-items: center; gap: 22rpx; }
@@ -252,7 +251,6 @@ watch(() => props.active, (active) => { if (active && !error.value) void load() 
 .privacy-row text { flex: 1; }
 .footprint-section { padding: 29rpx 9rpx 0; display: none; }
 .footprint-section .profile-section-title::after { content: ''; display: block; width: 38rpx; height: 5rpx; margin-top: 8rpx; border-radius: 4rpx; background: #AB6870; }
-.profile-screen--compact .profile-banner { height: 190rpx; }
 .profile-screen--compact .profile-body { padding-bottom: 14rpx; }
 .profile-screen--compact .visits-card { margin-top: 16rpx; padding-block: 18rpx; }
 .profile-screen--compact .profile-shortcuts { padding-block: 10rpx; }

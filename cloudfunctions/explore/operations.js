@@ -264,14 +264,18 @@ async function checkVideo(tx, staged, blogger, shops) {
   return oldClaim?.videoId === video.id
 }
 
-async function writeVideo(tx, { video, before, shopIds, claimId, oldClaimId }, removeOldClaim, { operator, now }) {
+async function writeVideo(tx, { video, before, shopIds, claimId, oldClaimId }, removeOldClaim, { operator, now }, ratingsByShop) {
   if (removeOldClaim) await tx.remove('settings', oldClaimId)
   await tx.put('settings', { id: claimId, videoId: video.id })
+  const previousLinks = new Map(before.map((link) => [link.shopId, link]))
   for (const row of before) {
     if (!shopIds.includes(row.shopId)) await tx.remove('links', row.id)
   }
   for (const [position, shopId] of shopIds.entries()) {
-    await tx.put('links', { id: idFor(video.id, shopId), videoId: video.id, shopId, position, updatedAt: now })
+    const visitRatings = ratingsByShop?.get(shopId) ?? previousLinks.get(shopId)?.visitRatings
+    await tx.put('links', { id: idFor(video.id, shopId), videoId: video.id, shopId, position, updatedAt: now,
+      ...(visitRatings && Object.keys(visitRatings).length ? { visitRatings } : {}),
+    })
   }
   await tx.put('videos', video)
   await audit(tx, 'video.save', video.id, operator, now)
@@ -314,6 +318,16 @@ async function findVideo(input, { repo }) {
 }
 
 const visitShopFields = ['category', 'phone', 'hours', 'avgPrice', 'rating', 'checks', 'verifyStatus']
+const visitRatingLevels = [1, 2, 3, 4, 5]
+
+function parseVisitRatings(ratings) {
+  if (ratings === undefined) return undefined
+  if (!ratings || typeof ratings !== 'object' || Array.isArray(ratings)) fail('探店评价格式无效')
+  const result = {}
+  if (Object.hasOwn(ratings, 'blogger')) result.blogger = oneOf(ratings.blogger, visitRatingLevels, '博主评价等级')
+  if (Object.hasOwn(ratings, 'audience')) result.audience = oneOf(ratings.audience, visitRatingLevels, '网友评价等级')
+  return result
+}
 
 function shopPhotoSource({ uploadId, thumbUploadId, fileId }) {
   return isExternalImage(fileId) ? { externalUrl: fileId } : { uploadId, thumbUploadId }
@@ -360,12 +374,14 @@ async function saveVisit(input, context) {
   if (linked.size + requestedPlaces.size !== input.shops.length || requestedPlaces.has(undefined) || requestedPlaces.has('')) {
     fail('请检查重复店铺并从腾讯地图选择新增店铺')
   }
+  const shopRatings = input.shops.map((row) => parseVisitRatings(row.visitRatings))
   const bloggerId = text(input.blogger?.id, 128, '博主编号')
   const [createdBlogger, shops] = await Promise.all([
     input.blogger && !bloggerId ? prepareBlogger({ ...input.blogger, status: 'active' }, context) : null,
     Promise.all(input.shops.map((row) => prepareVisitShop(row, status, context))),
   ])
   const video = await prepareVideo({ ...input.video, bloggerId: createdBlogger?.item.id || bloggerId, shopIds: shops.map(({ id }) => id) }, context)
+  const ratingsByShop = new Map(shops.map(({ id }, index) => [id, shopRatings[index]]))
   return repo.transaction(async (tx) => {
     // 云数据库事务一次只处理一个请求，检查和写入都需等待上一条完成。
     const completed = await tx.get('settings', requestId)
@@ -382,7 +398,7 @@ async function saveVisit(input, context) {
     for (const { staged } of shops) {
       if (staged) await writeShop(tx, staged, context)
     }
-    await writeVideo(tx, video, removeOldClaim, context)
+    await writeVideo(tx, video, removeOldClaim, context, ratingsByShop)
     await tx.put('settings', { id: requestId, videoId: video.video.id, createdAt: now })
     return { id: video.video.id }
   })
@@ -610,7 +626,9 @@ async function adminRecord(input, { repo, media }) {
     const result = { ...item, shopIds, coverLink, coverUrl: urls[item.coverFileId] || '' }
     if (!visit) return result
     const shopsById = byId(shops)
-    return { ...result, visitBlogger: blogger, visitShops: shopIds.flatMap((id) => shopsById.has(id) ? [shopOption(shopsById.get(id))] : []) }
+    const visitShops = links.flatMap(({ shopId, visitRatings }) => shopsById.has(shopId)
+      ? [{ ...shopOption(shopsById.get(shopId)), ...(visitRatings ? { visitRatings } : {}) }] : [])
+    return { ...result, visitBlogger: blogger, visitShops }
   }
   if (section === 'bloggers') {
     const avatarLink = isExternalImage(item.avatarFileId) ? item.avatarFileId : ''

@@ -9,8 +9,8 @@ import OpsShopForm from './components/OpsShopForm.vue'
 import PhotoPicker from './components/PhotoPicker.vue'
 import PhotoSizeBadge from './components/PhotoSizeBadge.vue'
 import VisitShopPicker from './components/VisitShopPicker.vue'
-import type { BiliVideoInfo, ContentStatus, ManagedShop, PageResult, PhotoInput, Poi, VerifyStatus, VisitBloggerChoice, VisitShopChoice } from '../../../shared/domain'
-import { chinaDate } from '../../../shared/domain'
+import type { BiliVideoInfo, ContentStatus, ManagedShop, PageResult, PhotoInput, Poi, VerifyStatus, VisitBloggerChoice, VisitRatingLevel, VisitRatings, VisitShopChoice } from '../../../shared/domain'
+import { chinaDate, visitRatingLabels, visitRatingLevels, visitRatingSources } from '../../../shared/domain'
 import { api, errorMessage } from '../../lib/api'
 import { markSectionsChanged } from '../../lib/content-revisions'
 import type { PreparedImage } from '../../lib/media'
@@ -57,6 +57,7 @@ interface ShopSelection {
   existing?: VisitShopChoice
   point?: Poi
   photos: ShopPhotoDraft[]
+  visitRatings: VisitRatings
   details?: ShopDetails
   deals?: ShopDealsDraft
   updatedAt?: string
@@ -70,6 +71,7 @@ type VisitShopInput = Partial<Poi> & Partial<Omit<ShopDetails, 'status'>> & Awai
   details?: Omit<ShopDetails, 'status'> & { status?: ContentStatus }
   status?: ContentStatus
   photos?: Awaited<ReturnType<typeof uploadShopPhotos>>
+  visitRatings: VisitRatings
 }
 interface ExistingVideo { id: string; title: string }
 const emptyBlogger = () => ({ name: '', platform: biliPlatform, profile: '', bio: '', avatarUploadId: '', avatarLink: '' })
@@ -258,7 +260,10 @@ function linkShop(shop: VisitShopChoice, record?: ShopRecord) {
     return
   }
   if (shops.value.length >= 12) { error.value = '最多关联 12 家店铺'; return }
-  const selection: ShopSelection = { key: shop.id, name: shop.name, address: shop.address, city: shop.city, existing: shop, photos: [] }
+  const selection: ShopSelection = {
+    key: shop.id, name: shop.name, address: shop.address, city: shop.city, existing: shop, photos: [],
+    visitRatings: { ...shop.visitRatings },
+  }
   if (record) fillShop(selection, record)
   shops.value.push(selection)
   showShopSearch.value = false
@@ -282,6 +287,11 @@ function setShopField(shop: ShopSelection, name: string, value: string | boolean
   if (shop.details) Object.assign(shop.details, { [name]: value })
 }
 
+function toggleVisitRating(shop: ShopSelection, source: keyof VisitRatings, level: VisitRatingLevel) {
+  if (shop.visitRatings[source] === level) delete shop.visitRatings[source]
+  else shop.visitRatings[source] = level
+}
+
 function shopEdited(shop: ShopSelection) { return !!shop.details && shopSnapshot(shop) !== shop.initial }
 
 function shopStatus(shop: ShopSelection, visitStatus: ContentStatus): ContentStatus {
@@ -293,14 +303,15 @@ function shopStatus(shop: ShopSelection, visitStatus: ContentStatus): ContentSta
 
 async function shopInput(shop: ShopSelection): Promise<VisitShopInput> {
   const dealChanges = await shopDealChanges(shop.deals)
+  const visitRatings = { ...shop.visitRatings }
   if (!shop.details || !shopEdited(shop)) {
-    return { id: shop.existing?.id, ...(Object.keys(dealChanges).length ? { updatedAt: shop.updatedAt, ...dealChanges } : {}) }
+    return { id: shop.existing?.id, visitRatings, ...(Object.keys(dealChanges).length ? { updatedAt: shop.updatedAt, ...dealChanges } : {}) }
   }
   const { status, ...fields } = shop.details
   const details = { ...fields, status: status === 'follow' ? undefined : status }
   const photos = await uploadShopPhotos(shop.photos)
-  if (shop.existing) return { id: shop.existing.id, updatedAt: shop.updatedAt, details, photos, ...dealChanges }
-  return { ...shop.point, id: undefined, poiId: shop.point?.id, ...details, photos, ...dealChanges }
+  if (shop.existing) return { id: shop.existing.id, updatedAt: shop.updatedAt, details, photos, visitRatings, ...dealChanges }
+  return { ...shop.point, id: undefined, poiId: shop.point?.id, ...details, photos, visitRatings, ...dealChanges }
 }
 async function selectPoint(point: Poi) {
   if (selectingShop.value) return
@@ -316,7 +327,7 @@ async function selectPoint(point: Poi) {
     }
     if (shops.value.length >= 12) { error.value = '最多关联 12 家店铺'; return }
     const details = shopDetails({ category: point.category, phone: (point.phone || '').split(/[;,，、]/)[0] })
-    shops.value.push({ key: point.id, name: point.name, address: point.address, city: point.city, point, photos: [], details, deals: shopDealsDraft() })
+    shops.value.push({ key: point.id, name: point.name, address: point.address, city: point.city, point, photos: [], visitRatings: {}, details, deals: shopDealsDraft() })
     editingShopKey.value = point.id
     showShopSearch.value = false
   } catch (failure) { error.value = errorMessage(failure) }
@@ -546,10 +557,23 @@ async function loadRequestedShop(id: string) {
 
           <view class="visit-section">
             <view class="visit-heading"><text class="section-title">关联店铺</text><AppButton v-if="!showShopSearch" size="small" variant="secondary" icon="plus" @click="showShopSearch = true">添加店铺</AppButton></view>
+            <text v-if="shops.length" class="rating-hint">评价选填，再点已选等级可清除</text>
             <view v-for="(shop, index) in shops" :key="shop.key" class="visit-shop">
               <view class="visit-selection">
                 <view><text>{{ shop.name }}</text><text class="micro">{{ [shop.city, shop.address].filter(Boolean).join(' · ') }}</text></view>
                 <AppButton size="small" variant="quiet" :disabled="saving || !!uploading" @click="shops.splice(index, 1)">移除</AppButton>
+              </view>
+              <view class="rating-fields">
+                <view v-for="source in visitRatingSources" :key="source.key" class="rating-field">
+                  <text class="rating-label">{{ source.label }}</text>
+                  <view class="rating-options">
+                    <button v-for="level in visitRatingLevels" :key="level" class="rating-option"
+                      :class="{ 'rating-option-selected': shop.visitRatings[source.key] === level }"
+                      :aria-label="source.label + ' ' + visitRatingLabels[level]"
+                      :aria-pressed="shop.visitRatings[source.key] === level"
+                      :disabled="saving" @tap="toggleVisitRating(shop, source.key, level)">{{ visitRatingLabels[level] }}</button>
+                  </view>
+                </view>
               </view>
               <AppButton size="small" variant="secondary" :disabled="saving || !!uploading"
                 :icon="editingShopKey === shop.key ? 'arrow-up' : 'arrow-down'" @click="toggleShopDetails(shop)">
@@ -593,6 +617,13 @@ async function loadRequestedShop(id: string) {
 .visit-heading .section-title { margin: 0; }
 .visit-selection, .visit-shop { margin: 12rpx 0; padding: 13rpx; background: var(--paper); border-radius: 12rpx; }
 .visit-shop .visit-selection { padding: 0; margin: 0 0 14rpx; }
+.rating-hint { display: block; margin-top: 10rpx; color: var(--muted); font-size: 22rpx; }
+.rating-fields { display: grid; gap: 14rpx; margin: 14rpx 0; padding: 15rpx 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.rating-field { display: grid; gap: 7rpx; }
+.rating-label { color: var(--ink); font-size: 24rpx; font-weight: 650; }
+.rating-options { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8rpx; }
+.rating-option { display: grid; place-items: center; min-height: 56rpx; padding: 0; border: 1px solid var(--line); border-radius: 10rpx; background: var(--surface); color: var(--ink); font-size: 22rpx; line-height: 1.2; white-space: nowrap; }
+.rating-option.rating-option-selected, .rating-option.rating-option-selected[disabled] { border-color: var(--brand); background: var(--brand); color: #fff; font-weight: 700; }
 .visit-selection text { display: block; }
 .source-row, .visit-actions { display: flex; gap: 12rpx; align-items: center; }
 .source-row { width: 100%; }

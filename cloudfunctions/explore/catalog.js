@@ -178,6 +178,7 @@ async function getShopDetail(input, context) {
       }) : undefined,
   ])
   const videos = graph.videosFor(shop.id).slice(0, 20)
+  const ratingsByVideo = new Map(graph.linksFor(shop.id).map(({ videoId, visitRatings }) => [videoId, visitRatings]))
   const activeOffers = settings?.meituan ? offers.filter((offer) => validOffer(offer, now)) : []
   const urls = await media.urls(images.map(({ fileId }) => fileId).concat(
     videos.map(({ coverFileId }) => coverFileId), [...graph.bloggers.values()].map(({ avatarFileId }) => avatarFileId),
@@ -190,7 +191,13 @@ async function getShopDetail(input, context) {
     verifyTime: shop.verifyTime, rating: shop.rating, images: album,
     ...(comments ? { comments } : {}),
     ...(typeof favorite === 'boolean' ? { favorite } : {}),
-    videos: videos.map((video) => publicVideo(video, urls, publicBlogger(graph.bloggers.get(video.bloggerId), urls))),
+    videos: videos.map((video) => {
+      const visitRatings = ratingsByVideo.get(video.id)
+      return {
+        ...publicVideo(video, urls, publicBlogger(graph.bloggers.get(video.bloggerId), urls)),
+        ...(visitRatings ? { visitRatings } : {}),
+      }
+    }),
     ...(shop.platformShop?.path ? { platformShop: shop.platformShop } : {}),
     offers: activeOffers.map(({ photoUploadId, photoFileId, ...offer }) => ({
       ...offer,
@@ -206,17 +213,38 @@ async function publicVideoShops(repo, videos) {
   return { shops, byVideo }
 }
 
+async function bloggerCityShopCounts(repo, bloggerId) {
+  const videos = await related(repo, 'videos', 'bloggerId', [bloggerId], { match: available })
+  const { shops } = await publicVideoShops(repo, videos)
+  const cities = new Map()
+  for (const { city } of shops.values()) {
+    if (!city) continue
+    const key = cityKey(city)
+    const entry = cities.get(key) || { name: city, count: 0 }
+    entry.count += 1
+    cities.set(key, entry)
+  }
+  return [...cities.values()]
+}
+
 async function getBlogger(input, { repo, media }) {
   const blogger = await repo.get('bloggers', input.id)
   if (!readyBlogger(blogger)) fail('该博主暂不可查看', 'NOT_FOUND')
-  const result = await eligiblePage(repo, 'videos', { match: { ...available, bloggerId: blogger.id } }, latestVideos, page(input), async (rows) => {
+  const paging = page(input)
+  const videoPage = eligiblePage(repo, 'videos', { match: { ...available, bloggerId: blogger.id } }, latestVideos, paging, async (rows) => {
     const { byVideo } = await publicVideoShops(repo, rows)
     return rows.filter((row) => byVideo.has(row.id))
   })
-  const { shops } = await publicVideoShops(repo, result.results)
+  const [result, cityShopCounts] = await Promise.all([
+    videoPage,
+    paging.offset === 0 ? bloggerCityShopCounts(repo, blogger.id) : undefined,
+  ])
   const urls = await media.urls([blogger.avatarFileId, ...result.results.map(({ coverFileId }) => coverFileId)])
   const profile = publicBlogger(blogger, urls)
-  return { blogger: profile, videos: result.results.map((video) => publicVideo(video, urls, profile)), cities: [...new Set([...shops.values()].map(({ city }) => city))], next: result.next }
+  return {
+    blogger: profile, videos: result.results.map((video) => publicVideo(video, urls, profile)), next: result.next,
+    cities: cityShopCounts?.map(({ name }) => name) || [], cityShopCounts,
+  }
 }
 
 async function getVideo(input, context) {

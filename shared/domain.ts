@@ -63,6 +63,16 @@ export interface Video {
   blogger: Blogger
 }
 
+export const visitRatingLevels = [5, 4, 3, 2, 1] as const
+export const visitRatingLabels = { 5: '夯', 4: '顶级', 3: '人上人', 2: 'NPC', 1: '拉完了' } as const
+export const visitRatingSources = [
+  { key: 'blogger', label: '博主评价' },
+  { key: 'audience', label: '网友评价' },
+] as const
+export type VisitRatingLevel = typeof visitRatingLevels[number]
+export type VisitRatings = Partial<Record<typeof visitRatingSources[number]['key'], VisitRatingLevel>>
+export interface ShopVisitVideo extends Video { visitRatings?: VisitRatings }
+
 export interface VideoDetail extends Video {
   shops: (Shop & { phone?: string })[]
   sourceUrl: string
@@ -106,7 +116,7 @@ export interface ShopDetail extends Shop {
   hours?: string
   verifyTime?: string
   images: string[]
-  videos: Video[]
+  videos: ShopVisitVideo[]
   offers: Offer[]
   platformShop?: MiniProgramTarget
 }
@@ -159,6 +169,7 @@ export interface VisitShopChoice extends AdminChoice {
   hasCover: boolean
   poiId?: string
   avgPrice?: number
+  visitRatings?: VisitRatings
 }
 export interface VisitBloggerChoice extends AdminChoice { profile?: string; status: ManagedBlogger['status'] }
 export interface BiliVideoInfo {

@@ -42,10 +42,11 @@ async function shopGraph(repo, shops, bloggerIds = []) {
   const bloggers = byId((await related(repo, 'bloggers', '_id', videos.map((video) => video.bloggerId), { match: { status: 'active' } })).filter(readyBlogger))
   const videoById = byId(videos.filter((item) => bloggers.has(item.bloggerId)))
   const linksByShop = group(links.filter(({ videoId }) => videoById.has(videoId)), 'shopId')
+  const linksFor = (shopId) => linksByShop.get(shopId) || []
   return {
-    shops: ready.filter(({ id }) => linksByShop.has(id)), bloggers,
+    shops: ready.filter(({ id }) => linksByShop.has(id)), bloggers, linksFor,
     videosFor(shopId) {
-      return (linksByShop.get(shopId) || []).map(({ videoId }) => videoById.get(videoId))
+      return linksFor(shopId).map(({ videoId }) => videoById.get(videoId))
         .sort((a, b) => b.publishedAt.localeCompare(a.publishedAt) || a.id.localeCompare(b.id))
     },
   }

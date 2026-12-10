@@ -56,6 +56,7 @@ function open() {
           }}</text>
       </view>
       <text class="title">{{ video.title }}</text>
+      <slot name="details" />
     </view>
   </button>
 </template>

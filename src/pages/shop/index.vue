@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { onLoad, onPageScroll, onResize, onShareAppMessage, onShow } from '@dcloudio/uni-app'
-import type { Comment, MiniProgramTarget, Offer, PageResult, ShopDetail } from '../../../shared/domain'
-import { chinaDate, chinaDateTime, verificationLabels } from '../../../shared/domain'
+import type { Comment, MiniProgramTarget, Offer, PageResult, ShopDetail, VisitRatings } from '../../../shared/domain'
+import { chinaDate, chinaDateTime, verificationLabels, visitRatingLabels, visitRatingSources } from '../../../shared/domain'
 import { distanceInMeters, formatDistance } from '../../../shared/geo-distance'
 import AppButton from '../../components/AppButton.vue'
 import CardWaterfall from '../../components/CardWaterfall.vue'
@@ -18,6 +18,7 @@ import { retainSignedImageUrl } from '../../lib/image-source'
 
 const shop = ref<ShopDetail>()
 const cover = computed(() => shop.value?.photo || shop.value?.images[0] || '')
+const hasVisitRatings = computed(() => shop.value?.videos.some(({ visitRatings }) => visitRatings?.blogger || visitRatings?.audience))
 const distance = computed(() => userPosition.value && shop.value
   ? formatDistance(distanceInMeters(userPosition.value, shop.value)) : '')
 const { windowWidth, statusBarHeight } = wx.getWindowInfo()
@@ -60,6 +61,13 @@ function detailRevision() {
 
 function commentsRevision() {
   return sectionRevision('comments') + sectionRevision('profiles')
+}
+
+function visitRatingRows(ratings: VisitRatings) {
+  return visitRatingSources.flatMap(({ key, label }) => {
+    const level = ratings[key]
+    return level ? [{ key, label, level, name: visitRatingLabels[level] }] : []
+  })
 }
 
 async function toggleFavorite() {
@@ -172,10 +180,8 @@ function feedback() {
   if (shop.value) wx.navigateTo({ url: '/pages/submit/index?kind=feedback&id=' + encodeURIComponent(shopId) + '&name=' + encodeURIComponent(shop.value.name) })
 }
 function updateToolbarOpacity() {
-  console.log('toolbarFadeEnd',toolbarFadeEnd)
   if (!toolbarFadeEnd) return
   const fadeStart = Math.max(0, toolbarFadeEnd - toolbarFadeDistance)
-  console.log('fadeStart',toolbarFadeEnd,fadeStart)
   const progress = (pageScrollTop - fadeStart) / (toolbarFadeEnd - fadeStart)
   const opacity = Math.min(1, Math.max(0, Math.round(progress * 24) / 24))
   if (toolbarOpacity.value === opacity) return
@@ -366,8 +372,20 @@ onShow(() => {
       </view>
       <view class="detail-card">
         <view class="section-title">他们来过这里</view>
+        <text v-if="hasVisitRatings" class="visit-rating-note">等级由运营根据视频及评论区整理</text>
         <CardWaterfall :items="shop.videos">
-          <template #default="{ item }"><VideoCard :video="item" /></template>
+          <template #default="{ item }">
+            <VideoCard :video="item">
+              <template #details>
+                <view v-if="item.visitRatings" class="video-visit-ratings">
+                  <view v-for="rating in visitRatingRows(item.visitRatings)" :key="rating.key" class="video-visit-rating">
+                    <text>{{ rating.label }}:</text>
+                    <text class="visit-rating-badge" :class="'rating-level-' + rating.level">{{ rating.name }}</text>
+                  </view>
+                </view>
+              </template>
+            </VideoCard>
+          </template>
         </CardWaterfall>
       </view>
       <view class="detail-card">
@@ -445,6 +463,15 @@ onShow(() => {
 .utility-icon { display: flex; place-items: center; width: 50rpx; height: 50rpx; border-radius: 50%; background: transparent;box-sizing: border-box;padding: 6rpx; }
 .navigation-icon { display: block; width: 40rpx; height: 40rpx; }
 .detail-card { padding: 23rpx; margin-bottom: 16rpx; background: var(--surface); border: 1px solid #EDE4DB; border-radius: 23rpx; }
+.visit-rating-note { display: block; margin: -5rpx 0 14rpx; color: var(--muted); font-size: 21rpx; }
+.video-visit-ratings { display: flex; align-items: center; justify-content: space-between; gap: 8rpx; margin-top: 9rpx; padding-top: 9rpx; border-top: 1px solid var(--line); white-space: nowrap; }
+.video-visit-rating { display: flex; flex: none; align-items: center; gap: 3rpx; color: var(--muted); font-size: 19rpx; line-height: 1.3; }
+.visit-rating-badge { padding: 2rpx 4rpx; color: #574942; font-size: 18rpx; font-weight: 600; }
+.rating-level-5 { color: #16703c; }
+.rating-level-4 { color: #245e9b; }
+.rating-level-3 { color: #885008; }
+.rating-level-2 { color: #56616e; }
+.rating-level-1 { color: #9a3040; }
 .deals-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12rpx; }
 .platform-shop-button { display: flex; align-items: center; gap: 8rpx; }
 .platform-shop-button image { width: 28rpx; height: 28rpx; }

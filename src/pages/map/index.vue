@@ -18,7 +18,7 @@ import { hasAdminAccess, loadAdminAccess } from '../../lib/admin-access'
 import { api, errorMessage } from '../../lib/api'
 import { getBloggerDirectory, getHomeBloggers, HOME_BLOGGER_COUNT, loadBloggerDirectory } from '../../lib/blogger-directory'
 import { publicCatalogRevision, sectionRevision } from '../../lib/content-revisions'
-import { appTabBarHeight } from '../../lib/layout'
+import { appTabBarHeight, compactProfileHeader, exploreHeaderHeight, exploreHeaderLayout as headerLayout } from '../../lib/layout'
 import { loadCityOverview } from '../../lib/map-overview'
 import { userPosition } from '../../lib/user-location'
 import { retainSignedImageUrl } from '../../lib/image-source'
@@ -28,7 +28,6 @@ const national = { lat: 34, lng: 110, zoom: 4 }
 const shopPinFocusZoom = 16
 const imageRefreshInterval = 10 * 60 * 1000
 const maxSelectedBloggers = 3
-const headerLayout = { brandHeight: 110, searchGap: 8, searchHeight: 86 }
 const camera = ref<CameraRequest>({ ...national })
 const scale = ref(national.zoom)
 const cityFocus = shallowRef<{ city: CityPoint; outline: CityOutline | null }>()
@@ -93,8 +92,7 @@ const pinIds = new Map<string, number>()
 function mapWindowSize(window = wx.getWindowInfo()) {
   const { windowWidth, windowHeight, statusBarHeight = 20 } = window
   const tabBarHeight = appTabBarHeight(window)
-  const headerContentHeight = headerLayout.brandHeight + headerLayout.searchGap + headerLayout.searchHeight / 2
-  const headerHeight = statusBarHeight + headerContentHeight * windowWidth / 750
+  const headerHeight = exploreHeaderHeight(window)
   const availableHeight = windowHeight - headerHeight - tabBarHeight
   return {
     width: windowWidth,
@@ -102,7 +100,7 @@ function mapWindowSize(window = wx.getWindowInfo()) {
     headerHeight,
     statusBarHeight,
     tabBarHeight,
-    compactProfile: windowHeight - tabBarHeight < windowWidth * 940 / 750,
+    compactProfile: compactProfileHeader(window, tabBarHeight),
   }
 }
 
