@@ -569,6 +569,47 @@ function locateFromMap() {
   })
 }
 
+async function loadTaglineFont() {
+  const fileID = 'cloud://cloud1-d5ghf8a8if918ca0b.636c-cloud1-d5ghf8a8if918ca0b-1539100770/ShanHaiXiaRiYanHuoW-2.ttf'
+  const [major, minor, patch] = (wx.getAppBaseInfo?.().SDKVersion ?? '0.0.0').split('.').map(Number)
+  const supportsDataUrl = major > 3 || (major === 3 && (minor > 7 || (minor === 7 && patch >= 9)))
+  try {
+    let source: string
+    if (supportsDataUrl) {
+      const { tempFilePath } = await wx.cloud.downloadFile({ fileID })
+      if (!tempFilePath) throw new Error('云存储没有返回本地字体文件')
+      const files = wx.getFileSystemManager()
+      try {
+        if (!pageActive) return
+        const data = await new Promise<string>((resolve, reject) => {
+          files.readFile({
+            filePath: tempFilePath,
+            encoding: 'base64',
+            success: ({ data }) => {
+              if (typeof data === 'string' && data) resolve(data)
+              else reject(new Error('本地字体文件为空'))
+            },
+            fail: reject,
+          })
+        })
+        source = `url("data:font/ttf;base64,${data}")`
+      } finally {
+        files.unlink({ filePath: tempFilePath, fail: () => {} })
+      }
+    } else {
+      const { fileList } = await wx.cloud.getTempFileURL({ fileList: [fileID] })
+      const file = fileList[0]
+      if (file?.status !== 0 || !file.tempFileURL?.startsWith('https://')) throw new Error('云存储没有返回 HTTPS 字体地址')
+      source = `url("${file.tempFileURL}")`
+    }
+    if (!pageActive) return
+    await wx.loadFontFace({ family: 'shanhaixia-riyanhuow', source, scopes: ['webview'] })
+    if (pageActive) fontLoaded.value = true
+  } catch (error) {
+    if (pageActive) console.warn('首页字体加载失败', error)
+  }
+}
+
 onLoad((query) => {
   wx.onWindowResize(syncWindowLayout)
   uni.$on('select-blogger', addBlogger)
@@ -583,17 +624,7 @@ onLoad((query) => {
     },
     fail: () => { if (pageActive && !locationRequest) locate() },
   })
-  wx.cloud.getTempFileURL({
-    fileList: ['cloud://cloud1-d5ghf8a8if918ca0b.636c-cloud1-d5ghf8a8if918ca0b-1539100770/ShanHaiXiaRiYanHuoW-2.ttf'],
-      success: res => {
-        console.log(res.fileList)
-        wx.loadFontFace({
-          family: 'shanhaixia-riyanhuow',
-          source: `${res.fileList[0].tempFileURL}`,
-          success: () => { fontLoaded.value = true },
-        })
-      }
-  })
+  void loadTaglineFont()
 })
 onShow(() => {
   syncWindowLayout()
