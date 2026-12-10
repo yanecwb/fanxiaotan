@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref, shallowReactive } from 'vue'
+import { computed, reactive, ref, shallowReactive, shallowRef } from 'vue'
 import { onPullDownRefresh, onShow } from '@dcloudio/uni-app'
 import AppButton from '../../components/AppButton.vue'
 import AppSearch from '../../components/AppSearch.vue'
@@ -48,13 +48,14 @@ const section = ref<Section>('shops')
 const selections = reactive(Object.fromEntries(sections.map(({ key }) => [key, {
   status: key === 'tasks' || key === 'comments' ? 'pending' : '', verifyStatus: '', bloggerId: '', query: '', submitted: '',
 }])) as Record<Section, ListSelection>)
-const lists = shallowReactive(new Map<string, ListState>())
+const lists = new Map<string, ListState>()
 const selection = computed(() => selections[section.value])
 const listKey = computed(() => {
   const { status, verifyStatus, bloggerId, submitted } = selection.value
   return JSON.stringify([section.value, status, verifyStatus, bloggerId, submitted])
 })
-const list = computed(() => lists.get(listKey.value) ?? emptyList)
+// uni-app 的集合代理会剥离 Map 内的响应式状态，当前列表单独追踪。
+const list = shallowRef(emptyList)
 const meituan = ref(false)
 const changing = ref(false)
 let settingsLoaded = false
@@ -124,6 +125,7 @@ async function load(append = false, force = false) {
   const state = lists.get(key) ?? shallowReactive({ ...emptyList })
   lists.delete(key)
   lists.set(key, state)
+  list.value = state
   trimListCache()
   if (append && (state.loading || state.cursor === null || state.revision !== revision)) return
   if (!append && !force && state.revision === revision) return
